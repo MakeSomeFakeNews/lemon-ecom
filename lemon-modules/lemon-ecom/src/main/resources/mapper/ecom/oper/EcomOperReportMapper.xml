@@ -19,7 +19,7 @@
     </select>
 
     <select id="selectOrderTotals" resultType="java.util.Map">
-        SELECT o.store_id AS "storeId", COUNT(*) AS "orders", COALESCE(SUM(o.total_base), 0) AS "sales", COALESCE(SUM(o.profit), 0) AS "profit"
+        SELECT o.store_id AS "storeId", COUNT(*) AS "orders", COALESCE(SUM(o.total_base), 0) AS "sales", COALESCE(SUM(<include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderProfit"/>), 0) AS "profit"
         FROM ecom_order o
         WHERE o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
         GROUP BY o.store_id

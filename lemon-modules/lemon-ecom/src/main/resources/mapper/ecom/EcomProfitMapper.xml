@@ -32,9 +32,9 @@
                SUM(x.share * COALESCE(o.return_fee, 0) * o.exchange_rate) AS return_fee,
                SUM(x.share * COALESCE(o.other_fee, 0) * o.exchange_rate) AS other_fee,
                SUM(x.share * COALESCE(o.refund_amount, 0) * o.exchange_rate) AS refund,
-               SUM(COALESCE(oi.cost, 0)) AS cost,
-               SUM(CASE WHEN o.fulfillment = 'PLATFORM' THEN x.share * COALESCE(o.shipping_cost, 0) ELSE 0 END) AS head_cost,
-               SUM(CASE WHEN o.fulfillment = 'PLATFORM' THEN 0 ELSE x.share * COALESCE(o.shipping_cost, 0) END) AS last_mile
+               SUM(<include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.lineCost"/>) AS cost,
+               SUM(CASE WHEN o.fulfillment = 'PLATFORM' THEN x.share * <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderShipping"/> ELSE 0 END) AS head_cost,
+               SUM(CASE WHEN o.fulfillment = 'PLATFORM' THEN 0 ELSE x.share * <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderShipping"/> END) AS last_mile
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         JOIN (<include refid="shareSelect"/>

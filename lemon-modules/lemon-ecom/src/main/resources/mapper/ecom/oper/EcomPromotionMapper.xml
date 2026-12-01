@@ -68,7 +68,7 @@
     <select id="selectSkuDaily" resultType="java.util.Map">
         SELECT CAST(o.order_time AS DATE) AS "day", COUNT(DISTINCT o.id) AS "orders", COALESCE(SUM(oi.qty), 0) AS "qty",
                COALESCE(SUM(oi.amount * o.exchange_rate), 0) AS "sales",
-               COALESCE(SUM(CASE WHEN o.item_amount &gt; 0 THEN o.profit * oi.amount / o.item_amount ELSE 0 END), 0) AS "profit"
+               COALESCE(SUM(CASE WHEN o.item_amount &gt; 0 THEN <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderProfit"/> * oi.amount / o.item_amount ELSE 0 END), 0) AS "profit"
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         WHERE <include refid="skuRange"/>

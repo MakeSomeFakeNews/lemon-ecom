@@ -9,7 +9,7 @@
 
     <!-- 订单数、销售额（本位币）、订单利润（未扣广告与费用分摊） -->
     <select id="selectKpi" resultType="map">
-        SELECT COUNT(*) AS "orders", COALESCE(SUM(o.total_base), 0) AS "sales", COALESCE(SUM(o.profit), 0) AS "profit"
+        SELECT COUNT(*) AS "orders", COALESCE(SUM(o.total_base), 0) AS "sales", COALESCE(SUM(<include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderProfit"/>), 0) AS "profit"
         FROM ecom_order o
         WHERE <include refid="range"/>
     </select>

@@ -8,6 +8,13 @@
     <sql id="taxBase">(COALESCE(o.withheld_tax, 0) + COALESCE(o.vat_amount, 0)) * o.exchange_rate</sql>
     <sql id="refundBase">COALESCE(o.refund_amount, 0) * o.exchange_rate</sql>
 
+    <!-- 订单利润：出库前还没有商品成本和物流成本，用审单时的预估利润（参考成本 + 预估运费），出库后用实际利润 -->
+    <sql id="preOutbound">o.local_status IN ('PENDING', 'ON_HOLD', 'EXCEPTION', 'OUT_OF_STOCK', 'AUDITED', 'LABELED') AND o.est_profit IS NOT NULL</sql>
+    <sql id="orderProfit">(CASE WHEN <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.preOutbound"/> THEN o.est_profit ELSE o.profit END)</sql>
+    <!-- 按订单行分摊时：x.share 为本行占订单金额的比例 -->
+    <sql id="lineCost">(CASE WHEN <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.preOutbound"/> THEN x.share * COALESCE(o.est_cost, 0) ELSE COALESCE(oi.cost, 0) END)</sql>
+    <sql id="orderShipping">(CASE WHEN <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.preOutbound"/> THEN COALESCE(o.est_shipping, 0) ELSE COALESCE(o.shipping_cost, 0) END)</sql>
+
     <sql id="orderRange">
         o.status &lt;&gt; 'CANCELLED'
         <if test="begin != null">AND o.order_time &gt;= #{begin}</if>
@@ -16,10 +23,10 @@
     </sql>
 
     <select id="selectTotals" resultType="map">
-        SELECT COUNT(*) AS orders, COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(o.profit), 0) AS profit,
+        SELECT COUNT(*) AS orders, COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(<include refid="orderProfit"/>), 0) AS profit,
                COALESCE(SUM(<include refid="refundBase"/>), 0) AS refund,
                COALESCE(SUM(<include refid="feesBase"/>), 0) AS fees,
-               COALESCE(SUM(o.cost_amount), 0) AS cost
+               COALESCE(SUM(CASE WHEN <include refid="preOutbound"/> THEN COALESCE(o.est_cost, 0) ELSE COALESCE(o.cost_amount, 0) END), 0) AS cost
         FROM ecom_order o
         WHERE <include refid="orderRange"/>
     </select>
@@ -41,7 +48,7 @@
 
     <select id="selectTrend" resultType="com.lemon.erp.modules.ecom.dto.EcomReports$TrendRow">
         <!-- day 是 H2 的关键字，别名加引号 -->
-        SELECT CAST(o.order_time AS DATE) AS "day", COUNT(*) AS orders, COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(o.profit), 0) AS profit
+        SELECT CAST(o.order_time AS DATE) AS "day", COUNT(*) AS orders, COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(<include refid="orderProfit"/>), 0) AS profit
         FROM ecom_order o
         WHERE <include refid="orderRange"/>
         GROUP BY CAST(o.order_time AS DATE)
@@ -58,9 +65,9 @@
                COALESCE(SUM(o.total_base), 0) AS sales,
                COALESCE(SUM(<include refid="feesBase"/>), 0) AS fees,
                COALESCE(SUM(<include refid="refundBase"/>), 0) AS refund,
-               COALESCE(SUM(o.cost_amount), 0) AS cost,
-               COALESCE(SUM(o.shipping_cost), 0) AS shipping,
-               COALESCE(SUM(o.profit), 0) AS profit
+               COALESCE(SUM(CASE WHEN <include refid="preOutbound"/> THEN COALESCE(o.est_cost, 0) ELSE COALESCE(o.cost_amount, 0) END), 0) AS cost,
+               COALESCE(SUM(<include refid="orderShipping"/>), 0) AS shipping,
+               COALESCE(SUM(<include refid="orderProfit"/>), 0) AS profit
         FROM ecom_store s
         LEFT JOIN ecom_order o ON o.store_id = s.id AND <include refid="orderRange"/>
         <where>
@@ -78,9 +85,9 @@
                SUM(x.line_fc * o.exchange_rate) AS sales,
                SUM(x.share * <include refid="feesBase"/>) AS fees,
                SUM(x.share * <include refid="refundBase"/>) AS refund,
-               SUM(COALESCE(oi.cost, 0)) AS cost,
-               SUM(x.share * COALESCE(o.shipping_cost, 0)) AS shipping,
-               SUM(x.line_fc * o.exchange_rate - x.share * (<include refid="taxBase"/> + <include refid="feesBase"/> + <include refid="refundBase"/> + COALESCE(o.shipping_cost, 0)) - COALESCE(oi.cost, 0)) AS profit
+               SUM(<include refid="lineCost"/>) AS cost,
+               SUM(x.share * <include refid="orderShipping"/>) AS shipping,
+               SUM(x.line_fc * o.exchange_rate - x.share * (<include refid="taxBase"/> + <include refid="feesBase"/> + <include refid="refundBase"/> + <include refid="orderShipping"/>) - <include refid="lineCost"/>) AS profit
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         JOIN ecom_store s ON s.id = o.store_id
@@ -102,7 +109,7 @@
         SELECT COALESCE(o.ship_country, '') AS country, COUNT(*) AS orders,
                <!-- 件数：按订单取（走 order_id 索引）再按国家合计，不按国家重复查询同一范围的订单 -->
                COALESCE(SUM((SELECT SUM(oi.qty) FROM ecom_order_item oi WHERE oi.order_id = o.id)), 0) AS qty,
-               COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(o.profit), 0) AS profit
+               COALESCE(SUM(o.total_base), 0) AS sales, COALESCE(SUM(<include refid="orderProfit"/>), 0) AS profit
         FROM ecom_order o
         WHERE <include refid="orderRange"/>
         GROUP BY COALESCE(o.ship_country, '')
