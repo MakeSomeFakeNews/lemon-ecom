@@ -266,10 +266,16 @@ lemon-ecom
 商务合作、定制开发、部署实施或使用中遇到问题，欢迎联系：
 
 - 电话：17701123202
-- 微信：BG7LIF
+- 微信：ZHZYM23
 - 邮箱：zmissu@163.com
 
 也欢迎在 [Issues](https://github.com/MakeSomeFakeNews/lemon-ecom/issues) 中反馈问题和建议，或提交 Pull Request 一起完善。如果觉得柠檬跨境ERP 不错，请点一个 **Star**，也欢迎推荐给身边做跨境电商的朋友。
+
+### 微信交流群
+
+用微信扫码加入柠檬ERP 交流群，交流跨境电商 ERP 的部署和使用经验。若二维码已过期，可添加上方微信联系入群。
+
+<img src="docs/wechat-group.png" width="311" alt="柠檬ERP 微信交流群二维码" />
 
 ## English
 
