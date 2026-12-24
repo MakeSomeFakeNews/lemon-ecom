@@ -1,6 +1,6 @@
 # 柠檬跨境ERP 开发文档
 
-本文档介绍柠檬跨境ERP（Lemon Ecom ERP）的功能细节、架构设计与二次开发约定。项目由开源项目柠檬ERP 衍生，保留了其仓库、采购、财务、流程中心和系统平台能力，并新增了跨境电商模块。项目简介与快速开始见根目录 [README](../README.md)。
+本文档介绍柠檬跨境ERP（Lemon Ecom ERP）的功能细节、架构设计与二次开发约定。项目由开源项目柠檬ERP 衍生，保留了其仓库、采购、财务、流程中心和系统平台能力，并新增了跨境电商模块。项目简介与快速开始见根目录 [README](../README.md)，各平台怎么接入、限制和需要真实账号核对的内容见 [platforms.md](platforms.md)，升级已有系统见 [upgrade.md](upgrade.md)。
 
 | 端 | 技术栈 |
 | --- | --- |
@@ -10,7 +10,7 @@
 
 ## 功能
 
-- **跨境电商**：平台店铺（平台、站点、结算币种、默认发货仓与平台仓、预估佣金率、补货周期与安全天数、渠道授权）、在线商品（平台 SKU 映射本地物料与多件装数量，Excel 导入）；平台订单（Excel 导入或渠道接口同步，按店铺 + SKU 匹配物料，批量出库生成销售出库、发货并回传平台、取消）、退货退款（仅退款 / 退货入库，冲减成本、重算利润）；头程货件（本地仓 → 平台仓的在途调拨，运费 / 关税分摊为单件头程成本，可接入审批）、平台仓库存（导入平台库存报告与系统库存比对）、补货建议（日均销量、可售天数、紧急 / 预警）、物流渠道（目的国 × 重量段费率、运费试算）；电商看板、平台结算（导入结算报告，费用回写订单，生成收款单核销店铺应收）、广告数据（ACOS、点击率、CPC）、利润分析（按店铺 / SKU / 国家、费用构成）（见「跨境电商」）
+- **跨境电商**：平台店铺（平台、站点、结算币种、默认发货仓与平台仓、预估佣金率、补货周期与安全天数、渠道授权）、在线商品（平台 SKU 映射本地物料与多件装数量，Excel 导入）；平台订单（Excel 导入或渠道接口同步，按店铺 + SKU 匹配物料，批量出库生成销售出库、发货并回传平台、取消）、退货退款（仅退款 / 退货入库，冲减成本、重算利润）；头程货件（本地仓 → 平台仓的在途调拨，运费 / 关税分摊为单件头程成本，可接入审批）、平台仓库存（导入平台库存报告与系统库存比对）、补货建议（日均销量、可售天数、紧急 / 预警）、物流渠道（目的国 × 重量段费率、运费试算）；电商看板、平台结算（导入结算报告，费用回写订单，生成收款单核销店铺应收）、广告数据（ACOS、点击率、CPC）、利润分析（按店铺 / SKU / 国家、费用构成）；FBA 入库计划、报关资料与出口退税测算、货代询价；亚马逊结算与流量报告自动拉取、消息通知、多渠道配送、VAT 发票、透明计划、A+ 页面（见「跨境电商」）
 - **供应链管理**：供应商（供货价格、默认供应商、物流公司标记）、客户（信用额度、账期、价格等级与执行价、关联供应商）、客户 / 供应商资料合并；采购订单（审核可接入审批流程、变更单、多币种、整单优惠、发票类型）→ 采购入库 / 退货（自动生成仓库单据、回写订单进度、生成应付，运费与订单优惠）；销售出库 / 退货直接开单（平台订单出库生成的单据也在这里查看）；进销存单据先存草稿再审核；商品速查；按再订货点的补货建议；进销存报表（销售、进货、经营状况、资产状况、商品分析、客户 RFM，代码在 ecom 模块）（见「供应链管理」）
 - **财务管理**：会计科目、凭证（审核、记账）、期末结账（自动结转损益）；科目余额表、明细账、辅助核算、资产负债表、利润表、现金流量表（小企业会计准则格式，可追溯到凭证）；应收应付（由出入库自动生成）、收付款核销（自动核销、折让 / 抹零、多收转预收预付、冲抵预收预付、冲账单、挂接应付与应收应付对冲）、账龄分析、往来汇总与对账单、发票与数电票、供应商对账；出纳日记账与资金日报、其他收入 / 费用支出单（收支类别）、账户调拨、费用报销与借款、银行对账、资金计划；固定资产与折旧、领用调拨履历、资产盘点、低值易耗品；存货成本核算（月末一次加权平均 / 移动加权 / 先进先出）、库龄分析；预算编制、执行分析与预算控制；币种汇率与期末调汇。业务单据一键生成凭证（见「财务管理」）
 - **智能（AI）**：接入国产大模型（DeepSeek、通义千问、智谱 GLM、Kimi、豆包等 OpenAI 兼容服务），按租户配置模型、功能开关与每月用量上限；AI 问数（自然语言提问，在提问人的权限范围内调用查询工具回答，流式输出）、智能录入、数据整理、智能报告；业务模块通过 `framework/ai` 契约提供查询工具、录入目标、整理来源、报告来源（见「智能（AI）」）
@@ -419,12 +419,12 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 模块（菜单 ID） | 侧边栏分组 |
 |---|---|
-| 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对）、刊登定价、产品开发 |
+| 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对、透明计划）、刊登定价（刊登中心、模板、自动调价、A+ 页面等）、产品开发 |
 | 订单管理（20，`/order`） | 订单处理（平台订单、包裹打单、扫描发货、物流跟踪）、售后客服（退货退款、售后工单、买家消息、评价管理、回复模板）、订单设置 |
-| 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析） |
-| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划、物料报关信息、报关单据、出口退税测算、头程询价）、FBA、海外仓 |
+| 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权、亚马逊通知）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析、流量转化） |
+| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划、物料报关信息、报关单据、出口退税测算、货代询价）、FBA（含多渠道配送）、海外仓 |
 | 供应链（5，`/scm`） | 补货采购（补货建议、采购计划、采购订单 / 入库 / 退货）、1688 采购、批发销售、往来单位、进销存报表 |
-| 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务）及原有财务分组 |
+| 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务、VAT 发票）及原有财务分组 |
 
 电商看板同时是登录后的首页（有 `ecom:dashboard:list` 权限时）。顶部导航显示模块全名，不再去掉「管理」后缀。进销存报表（`ecom/jxc`，接口 `/ecom/jxc/*`）也在这个模块中，菜单在「供应链」下，见「供应链管理 → 进销存报表」。
 
@@ -579,11 +579,11 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 部分 | 说明 |
 | --- | --- |
-| 连接器 SPI | `connector/ChannelConnector`：`info()` 声明授权方式 `AuthType`（OAUTH / KEYS）、授权字段 `CredentialField`、正式与沙箱地址、能力 `ConnectorCapability`（ORDERS、SHIP_CONFIRM、INVENTORY_PUSH、LISTINGS、PLATFORM_STOCK）和文档地址；按能力实现 `fetchOrders`、`confirmShipment`、`pushInventory`、`fetchListings`，OAuth 平台再实现 `authorizeUrl`、`exchangeCode`、`ensureToken`（刷新后 `ctx.updateCredentials` 加密写回）。地址一律取 `ctx.baseUrl(info)`：店铺填了自定义地址时用它（测试时指向模拟服务器），否则按环境取默认地址。`ConnectorInfo` 还可声明 `perStoreBaseUrl`（每店域名不同，如 Shopify）、`redirectNote` / `orderWindowNote`（回调地址、订单时间窗口的说明，消息键，店铺页面显示）和 `lookbackHours`（定时同步额外回看的小时数，如 Ozon 只能按创建时间过滤）；取值固定的字段用 `CredentialField.select` 声明可选值，表单显示为下拉框；连接器自己缓存的令牌、过期时间声明为 `CredentialField.cached`（表单不显示，修改店铺时始终保留）。`confirmShipment` 返回 `ShipmentResult`（CONFIRMED / PLATFORM_MANAGED 平台物流托管 / SKIPPED），平台返回运单号时框架写入订单和还没有运单号的包裹（`EcomPackageService.fillPlatformTracking`）。`OrderDraft` 的订单级 `shippingAmount` / `taxAmount` 有值时优先于明细合计。ID 约定：在线商品 `platformItemId` 为最细一级 ID、`parentItemId` 为所属商品，平台特有 ID 放 `ListingDraft.extra`（存 `ecom_listing.platform_extra`，回传库存时随 `InventoryUpdate.extra` 传回，`warehouseId` 键作为 `platformWarehouseId`）；订单明细没有父 ID 字段，仍可能是「父:子」组合编码，回传库存兼容旧的组合编码（`InventoryUpdate.parentAndChild`）。工具：签名 `ConnectorSigns`；HTTP `HttpJson`（非 2xx 抛 `ConnectorHttpException`，带状态码 / 响应头 / 响应体摘要，令牌与密钥已遮盖；429 / 503 按 Retry-After 或指数退避自动重试，最多 3 次、总等待 30 秒，`lemon.ecom.connector.http-retry.*` 可关闭；`requestRaw` 原样发送字符串请求体，供签名包含请求体的平台使用）；取值与时间换算 `ConnectorJson`（`str`、`decimal`、`unixSeconds` / `unixMillis`、`isoTime`、`firstNonBlank`、`join`，时间一律换算为服务器时区） |
-| 已实现的平台 | 亚马逊 SP-API（含静态沙箱）、速卖通、虾皮 Shopee（官方沙箱 `partner.test-stable.shopeemobile.com`）、Lazada（按站点选网关，用测试店铺）、TikTok Shop（Partner Center 测试店铺）、Temu（半托管 / 本土卖家，按区域选网关）、eBay（沙箱 `api.sandbox.ebay.com`）、Shopify（Admin GraphQL，开发商店）、沃尔玛（沙箱 `sandbox.walmartapis.com`）、Ozon（FBS / FBO）、美客多（本地店铺与跨境店铺 Global Selling）。均按官方公开文档实现，每个连接器有模拟服务器单元测试（`lemon-ecom/src/test/.../connector`，验证签名、授权、分页、报文与错误），**尚未用真实开发者账号联调**，各连接器 javadoc 中列出了需要核对的点。平台物流（Lazada、虾皮 SLS、Ozon、美客多 me2）的运单号由平台生成，不能由 ERP 回传：回传发货返回平台物流托管，能取到时带回平台运单号写入订单与包裹。虾皮 SLS、TikTok 平台物流（`shipping_type = TIKTOK`）在授权信息填写了 `shipMethod`（pickup / dropoff）时由系统安排发货，没有填写且平台上也没有安排时回传报错 `ecom.error.connectorShipmentNotArranged`；Lazada 打包后通知揽收，跨境店铺按承运商匹配中转仓。TikTok 卖家自选物流：美、英、欧、日用 Mark Package As Shipped，东南亚等站点按平台包裹调 Ship Package。一次性刷新令牌（虾皮、Lazada、TikTok、美客多）由 `TokenRefresher` 在进程内串行刷新；批量回传库存中单个商品被拒绝时其余照常回传（`PushErrors`）；放在 200 响应体中的限流码按 HTTP 429 抛出，保留订单续拉位置 |
+| 连接器 SPI | 除下述方法外可按需声明：`combinedShipment` / `wholeLineShipment` + `confirmShipments`（合并包裹、拆分件数时一次提交全部运单号，如 Temu）、`pushInventoryBatch`（返回失败的 SKU）、`ShipmentResult.retryLater`（平台还在处理，稍后自动再回传，如 Ozon）、`OrderDraft.cancelRequested`（买家申请取消，框架挂起未发货的订单，变回 false 时自动恢复）。`connector/ChannelConnector`：`info()` 声明授权方式 `AuthType`（OAUTH / KEYS）、授权字段 `CredentialField`、正式与沙箱地址、能力 `ConnectorCapability`（ORDERS、SHIP_CONFIRM、INVENTORY_PUSH、LISTINGS、PLATFORM_STOCK）和文档地址；按能力实现 `fetchOrders`、`confirmShipment`、`pushInventory`、`fetchListings`，OAuth 平台再实现 `authorizeUrl`、`exchangeCode`、`ensureToken`（刷新后 `ctx.updateCredentials` 加密写回）。地址一律取 `ctx.baseUrl(info)`：店铺填了自定义地址时用它（测试时指向模拟服务器），否则按环境取默认地址。`ConnectorInfo` 还可声明 `perStoreBaseUrl`（每店域名不同，如 Shopify）、`redirectNote` / `orderWindowNote`（回调地址、订单时间窗口的说明，消息键，店铺页面显示）和 `lookbackHours`（定时同步额外回看的小时数，如 Ozon 只能按创建时间过滤）；取值固定的字段用 `CredentialField.select` 声明可选值，表单显示为下拉框；连接器自己缓存的令牌、过期时间声明为 `CredentialField.cached`（表单不显示，修改店铺时始终保留）。`confirmShipment` 返回 `ShipmentResult`（CONFIRMED / PLATFORM_MANAGED 平台物流托管 / SKIPPED），平台返回运单号时框架写入订单和还没有运单号的包裹（`EcomPackageService.fillPlatformTracking`）。`OrderDraft` 的订单级 `shippingAmount` / `taxAmount` 有值时优先于明细合计。ID 约定：在线商品 `platformItemId` 为最细一级 ID、`parentItemId` 为所属商品，平台特有 ID 放 `ListingDraft.extra`（存 `ecom_listing.platform_extra`，回传库存时随 `InventoryUpdate.extra` 传回，`warehouseId` 键作为 `platformWarehouseId`）；订单明细没有父 ID 字段，仍可能是「父:子」组合编码，回传库存兼容旧的组合编码（`InventoryUpdate.parentAndChild`）。工具：签名 `ConnectorSigns`；HTTP `HttpJson`（非 2xx 抛 `ConnectorHttpException`，带状态码 / 响应头 / 响应体摘要，令牌与密钥已遮盖；429 / 503 按 Retry-After 或指数退避自动重试，最多 3 次、总等待 30 秒，`lemon.ecom.connector.http-retry.*` 可关闭；`requestRaw` 原样发送字符串请求体，供签名包含请求体的平台使用）；取值与时间换算 `ConnectorJson`（`str`、`decimal`、`unixSeconds` / `unixMillis`、`isoTime`、`firstNonBlank`、`join`，时间一律换算为服务器时区） |
+| 已实现的平台 | 亚马逊 SP-API（含静态沙箱）、速卖通、虾皮 Shopee（官方沙箱 `partner.test-stable.shopeemobile.com`）、Lazada（按站点选网关，用测试店铺）、TikTok Shop（Partner Center 测试店铺）、Temu（半托管 / 本土卖家，按区域选网关）、eBay（沙箱 `api.sandbox.ebay.com`）、Shopify（Admin GraphQL，开发商店）、沃尔玛（沙箱 `sandbox.walmartapis.com`）、Ozon（FBS / FBO）、美客多（本地店铺与跨境店铺 Global Selling）。均按官方公开文档实现，每个连接器有模拟服务器单元测试（`lemon-ecom/src/test/.../connector`，验证签名、授权、分页、报文与错误），**尚未用真实开发者账号联调**，各连接器 javadoc 中列出了需要核对的点。平台物流（Lazada、虾皮 SLS、Ozon、美客多 me2）的运单号由平台生成，不能由 ERP 回传：回传发货返回平台物流托管，能取到时带回平台运单号写入订单与包裹。虾皮 SLS、TikTok 平台物流（`shipping_type = TIKTOK`）在授权信息填写了 `shipMethod`（pickup / dropoff）时由系统安排发货，没有填写且平台上也没有安排时回传报错 `ecom.error.connectorShipmentNotArranged`；Lazada 打包后通知揽收，跨境店铺按承运商匹配中转仓。TikTok 卖家自选物流：美、英、欧、日用 Mark Package As Shipped，东南亚等站点按平台包裹调 Ship Package。一次性刷新令牌（虾皮、Lazada、TikTok、速卖通、美客多）由 `TokenRefresher` 刷新：经 `ConnectorContext.refreshToken` 跨线程、跨实例独占（`EcomTokenLock`，表 `ecom_token_lock`），拿到锁后先读取数据库最新的授权，别的实例已经刷新过的直接使用；批量回传库存中单个商品被拒绝时其余照常回传（`PushErrors`）；放在 200 响应体中的限流码按 HTTP 429 抛出，保留订单续拉位置 |
 | 美客多跨境店铺 | 与本地店铺共用平台 `MERCADO_LIBRE`，店铺表单「店铺类型与站点」（授权信息 `site`）选「跨境店铺」（CBT）时 `MercadoLibreConnector` 转到 `MercadoLibreGlobal`，本地店铺不受影响。**一个跨境账号建一个店铺，覆盖全部站点**（店铺站点选「全球站」GLOBAL、币种 USD）：平台的 refresh_token 只能用一次且只有最后一个有效，多个店铺共用一个账号会互相作废；库存在全局商品（CBT…）上由各站点共用，拆店会互相覆盖；同一 SKU 只需映射一次；价格与订单都是美元。代价是佣金率、店铺时区不能按站点设置，分站点利润看利润报表的「国家」维度。订单不带卖家条件按 last_updated 分段查询全部站点，已取消的另查一次，购物车订单取 `orders` 中的订单号；订单合计 = 折后单价 × 数量（美元，对应账单 `transaction_amount_usd`），平台不提供可信的税额、买家运费归属未说明，都不计入。平台仓（Full）按运单或站点用户的物流方式识别。me2 由平台生成运单号，me1 回传。库存回传到全局商品：旧模式 `PUT /global/items`，User Products 模式 `PUT /global/user-products/{id}`（ID 在 `platform_extra.userProductId`，平台在 200 / 206 响应体中返回的部分失败按失败处理）。按净收益定价的店铺，同步在线商品时不用平台售价覆盖 ERP 价格 |
 | 授权 | OAuth：店铺上「授权」调 `POST /ecom/store/{id}/authorize-url` 打开平台授权页，平台回调 `GET /api/ecom/oauth/callback/{平台}`（匿名访问，按签名的 state 确定租户与店铺，30 分钟有效），换取令牌后合并保存、记录授权时间与卖家 ID。回调地址默认按请求推算，部署在反向代理后要配置 `lemon.ecom.public-url`（含 `/api` 的后端外网地址），并在平台开发者后台登记。KEYS：直接填写密钥。修改店铺时提交的授权字段与已保存的合并（留空不修改，OAuth 令牌保留） |
-| 同步 | 拉取订单（定时 `ecom.orderSync` 每 30 分钟，增量水位为上次同步时间往前重叠 2 小时。**没有拉完**时——达到连接器的分页上限、亚马逊取到一部分后被限流——连接器用 `ConnectorContext.continueOrdersAt` 记下续拉位置，保存在店铺 `order_cursor`，不推进水位，下次从中断处继续，23 小时内有效；手工指定的起始时间晚于增量水位时不推进水位。**每张订单一个事务**，写入失败（如缺少汇率）的保留内容在 `ecom_order_sync_failure`，不影响其他订单，下次同步自动重试并在店铺上提示。**已有的订单**再次取到时，除平台状态外，还没审核出库的按平台更新件数和金额、补充空的收件信息（待付款的订单平台往往不给），不覆盖人工填写的收件信息，变化后重新执行审单规则）、回传发货（发货事务提交后）、回传库存（`ecom.inventoryPush` 每 15 分钟，自发货在售已映射的商品，可售 = ⌊默认发货仓空闲库存 ÷ 多件装⌋ − 保留数量，只推变化的）、拉取在线商品（`ecom.listingSync` 每天，不覆盖已有映射，SKU 等于物料编码时自动映射）、令牌维护（`ecom.tokenRefresh` 每小时，失败标记需重新授权），日志 `ecom_sync_log` 保留 90 天（`ecom.syncLogClean`） |
+| 同步 | 拉取订单（定时 `ecom.orderSync` 每 30 分钟，增量水位为上次同步时间往前重叠 2 小时。**没有拉完**时——达到连接器的分页上限、亚马逊取到一部分后被限流——连接器用 `ConnectorContext.continueOrdersAt` 记下续拉位置，保存在店铺 `order_cursor`，不推进水位，下次从中断处继续，23 小时内有效；手工指定的起始时间晚于增量水位时不推进水位。**每张订单一个事务**，写入失败（如缺少汇率）的保留内容在 `ecom_order_sync_failure`，不影响其他订单，下次同步自动重试并在店铺上提示。**已有的订单**再次取到时，除平台状态外，还没审核出库的按平台更新件数和金额、补充空的收件信息（待付款的订单平台往往不给），不覆盖人工填写的收件信息，变化后重新执行审单规则）、回传发货（发货事务提交后；网络错误、限流、平台故障由 `ecom.shipRetry` 按 5 分钟到 8 小时退避自动重试，最多 5 次，授权失效或平台明确拒绝的提示人工处理）、回传库存（`ecom.inventoryPush` 每 15 分钟，自发货在售已映射的商品，可售 = ⌊默认发货仓空闲库存 ÷ 多件装⌋ − 保留数量，空闲库存扣除未发货包裹的占用和未分配包裹的订单需求、合计共用该仓的全部店铺，只推变化的；一个 SKU 失败不影响其他）、拉取在线商品（`ecom.listingSync` 每天，不覆盖已有映射，SKU 等于物料编码时自动映射）、令牌维护（`ecom.tokenRefresh` 每小时，失败标记需重新授权），日志 `ecom_sync_log` 保留 90 天（`ecom.syncLogClean`） |
 | 页面 | 平台店铺：按连接器声明动态生成授权表单（敏感字段密码框、已设置提示、OAuth 字段只读）、环境开关、高级设置（自定义地址）、同步开关；操作授权、同步订单、同步商品、回传库存、测试授权、同步日志。渠道接入（`/ecom/channel`）：按平台列出各店铺授权状态、环境、各能力最近一次结果与 24 小时失败次数，以及全部同步日志 |
 
 新增平台：实现 `ChannelConnector` 并注册为 Bean，在 `EcomPlatform` 与字典 `ecom_platform` 中加入平台（前端 `npm run gen:enums`，`locales/en-US/dict.js` 补英文），授权字段的显示名称写进 `ecom.properties`（`ecom.label.cred.<平台>.*`）；订单、库存、店铺页面不用改。测试 `EcomSyncHubTests`（用测试连接器覆盖授权、回调、同步、库存回传、商品同步、令牌刷新）。
@@ -758,7 +758,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 英国（UK，GBP） | 同上，英国列 | 同德国 | 每立方英尺；同上 |
 | 日本（JP，JPY） | 日本站 2025 年 4 月改定后的配送代行手数料（售价 1,000 日元以上一档）、在庫保管手数料与長期在庫追加手数料 | 小型、标准 1–4（标准 2–4 按三辺合計）、大型 1–8、特大型 1–4b，按实重 | 每立方米；超龄 271–300 / 301–330 / 331–365 / 365 天以上 |
 
-未内置的规则：服装 / 鞋包 / 危险品 / 锂电池附加费、低价 FBA（欧洲）与售价 1,000 日元以下的优惠档（日本）、欧洲特殊大件、德国参加中欧计划（CEP，每件少 0.26 欧元）、旺季附加费、仓储利用率附加费、日本 365 天以上每件最低 20 日元（2026-04-15 起）。**维护**：平台调价时在「FBA 费用核查 → 尺寸分段与费率」修改分段与重量段费率、在「FBA 库存健康 → 仓储费费率」修改月度 / 超龄费率（按租户生效；内置行可直接修改）；需要的附加规则可另建分段（如参加 CEP 的德国站把各档减 0.26）。新版本的内置费率通过 `sql/upgrade/` 升级脚本按 站点 + 分段编码 更新 `builtin = 1` 的行，不覆盖租户自建的行。欧洲、日本的费率按公开费率表和公开资料整理，启用前请与 Seller Central 的费率页面核对一次。
+未内置的规则：服装 / 鞋包 / 危险品 / 锂电池附加费、低价 FBA（欧洲）与售价 1,000 日元以下的优惠档（日本）、欧洲特殊大件、德国参加中欧计划（CEP，每件少 0.26 欧元）、旺季附加费、仓储利用率附加费、日本 365 天以上每件最低 20 日元（2026-04-15 起）。**维护**：平台调价时在「FBA 费用核查 → 尺寸分段与费率」修改分段与重量段费率、在「FBA 库存健康 → 仓储费费率」修改月度 / 超龄费率（按租户生效；内置行可直接修改）；需要的附加规则可另建分段（如参加 CEP 的德国站把各档减 0.26）。新版本的内置费率通过 `lemon-admin/src/main/resources/db/upgrade/` 升级脚本按 站点 + 分段编码 更新 `builtin = 1` 的行，不覆盖租户自建的行。欧洲、日本的费率按公开费率表和公开资料整理，启用前请与 Seller Central 的费率页面核对一次。
 
 **需要用真实卖家账号核对**（见 `AmazonReportsClient` 类注释）：报告与 FBA 角色权限、分类账的日期范围上限、没有数据时报告返回 DONE 空文件还是 CANCELLED、各报告的实际表头与日期格式、新版入库接口创建的货件上 `QuantityReceived` 是否仍返回。
 
@@ -1445,6 +1445,7 @@ lemon-ecom
 │       └── validation          校验分组 Create / Update
 ├── lemon-framework             框架层：基础设施，不依赖任何业务模块
 │   └── framework
+│       ├── upgrade             数据库升级 SchemaUpgrader（见「数据库升级」）
 │       ├── cache               CacheService（Redis / 内存两种实现，按 lemon.cache.type 切换）
 │       ├── config              MyBatis-Plus、Security、JWT、异步 / 定时 / 重试、上传、静态资源
 │       ├── security            JWT 过滤器、会话 TokenService、@ss 权限判断；datascope 数据权限
@@ -1459,12 +1460,12 @@ lemon-ecom
 │   ├── lemon-wms               仓库管理：仓库、库位、物料、出入库 / 调拨 / 盘点、库存、批次与序列号、实时成本
 │   ├── lemon-scm               供应链：供应商、客户、采购订单、出入库与退货、直接开单、商品速查、价格
 │   ├── lemon-fin               财务：科目、凭证、结账、账簿报表、应收应付、收付款、资产、成本、预算、币种汇率
-│   ├── lemon-ecom              跨境电商：店铺、在线商品、平台订单、退货退款、头程货件、物流渠道、平台结算、广告、平台仓库存、补货、看板与利润分析；进销存报表（jxc）
+│   ├── lemon-ecom              跨境电商：店铺、在线商品、平台订单、退货退款、头程货件、物流渠道、平台结算、广告、平台仓库存、补货、看板与利润分析；进销存报表（jxc）；子包 customs 报关、freight 货代询价、fba/inbound 入库计划、mcf 多渠道配送、notify 亚马逊通知、feed、vat、transparency、aplus、traffic
 │   └── lemon-ai                智能：大模型客户端（OpenAI 兼容）、AI 设置与用量、AI 问数、智能录入、数据整理、智能报告、AI 能力注册表（只依赖 framework）
 │       （每个模块：src/main/java/.../modules/<模块>/{controller,service,mapper,entity,dto,model}
 │                   src/main/resources/mapper/<模块>/*.xml、i18n/<模块>.properties）
 ├── lemon-admin                 启动模块：组装全部业务模块，打包为 lemon-ecom.jar；集成测试
-│   └── src/main                LemonErpApplication、application.yml / -dev / -prod
+│   └── src/main                LemonErpApplication、application.yml / -dev / -prod；db/upgrade 数据库升级脚本
 ├── lemon-mp                    微信小程序（uni-app + Vue 3），见「小程序」与 lemon-mp/README.md
 ├── lemon-web                   前端（Vite + Vue 3 + Ant Design Vue）
 │   └── src
@@ -1476,6 +1477,7 @@ lemon-ecom
 │       ├── locales                     语言包（zh-CN / en-US，按模块拆分）
 │       └── router / store / directives / utils / constants
 ├── docker                      Dockerfile、docker-compose 与镜像构建脚本
+├── docs                        开发文档、平台对接与联调清单、升级说明
 └── sql
     └── init.sql                建表 + 初始数据（MySQL，H2 兼容）
 ```
