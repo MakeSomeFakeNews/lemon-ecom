@@ -69,9 +69,15 @@ public record AmzMessage(String notificationId, AmzNotificationType type, String
                 marketplace = text(p, "MarketplaceId");
                 key = text(p, "Sku");
             }
+            case FULFILLMENT_ORDER_STATUS -> key = text(pick(p, "Order"), "OrderId");
             default -> key = null;
         }
-        return new AmzMessage(id, type, type.name(), text(p, "SellerId"), marketplace, key, time, p);
+        return new AmzMessage(id, type, type.name(), seller(p), marketplace, key, time, p);
+    }
+
+    private static String seller(JsonNode p) {
+        String id = text(p, "SellerId");
+        return id == null ? text(p, "MerchantId") : id;
     }
 
     /** 取字段，兼容首字母大小写 */

@@ -1310,6 +1310,7 @@ export default {
     'REPORT_PROCESSING_FINISHED': 'Report Finished', // 报告完成
     'FBA_INVENTORY_AVAILABILITY_CHANGES': 'FBA Inventory Changed', // FBA 库存变化
     'LISTINGS_ITEM_STATUS_CHANGE': 'Listing Status Changed', // 商品状态变化
+    'FULFILLMENT_ORDER_STATUS': 'Fulfillment Status Changed', // 配送状态变化
   },
   // 通知处理状态
   ecom_amz_notification_status: {
@@ -1317,5 +1318,21 @@ export default {
     'DONE': 'Done', // 已处理
     'IGNORED': 'Ignored', // 已忽略
     'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送状态
+  ecom_mcf_status: {
+    'SUBMITTING': 'Submitting', // 提交中
+    'SUBMITTED': 'Submitted', // 已提交
+    'OUTBOUND': 'Shipped by Amazon', // 亚马逊已发货
+    'SHIPPED': 'Shipped', // 已发货
+    'EXCEPTION': 'Needs Attention', // 需人工处理
+    'CANCELLED': 'Cancelled', // 已取消
+    'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送时效
+  ecom_mcf_speed: {
+    'STANDARD': 'Standard', // 标准
+    'EXPEDITED': 'Expedited', // 加急
+    'PRIORITY': 'Priority', // 优先
   },
 }

@@ -687,4 +687,8 @@ export default {
   630: 'Amazon Notifications', // 亚马逊通知
   6300: 'Manage Queues & Subscriptions', // 维护队列与订阅
   6301: 'Receive / Reprocess Notifications', // 收取 / 重新处理通知
+  // 亚马逊多渠道配送（MCF）
+  631: 'Multi-Channel Fulfillment', // 多渠道配送
+  6310: 'Submit / Sync Fulfillment', // 提交 / 同步配送
+  6311: 'Cancel / Handle Exceptions', // 取消 / 处理异常
 }

@@ -207,6 +207,7 @@ export const AmzNotificationType = Object.freeze({
   REPORT_PROCESSING_FINISHED: 'REPORT_PROCESSING_FINISHED', // 报告完成
   FBA_INVENTORY_AVAILABILITY_CHANGES: 'FBA_INVENTORY_AVAILABILITY_CHANGES', // FBA 库存变化
   LISTINGS_ITEM_STATUS_CHANGE: 'LISTINGS_ITEM_STATUS_CHANGE', // 在线商品状态变化
+  FULFILLMENT_ORDER_STATUS: 'FULFILLMENT_ORDER_STATUS', // 多渠道配送状态变化
 })
 
 /** com.lemon.erp.modules.ecom.fba.model.AmzReportStatus（字典 ecom_amz_report_status） */
@@ -1367,6 +1368,24 @@ export const MarginGroup = Object.freeze({
   MATERIAL: 'MATERIAL',
   CUSTOMER: 'CUSTOMER',
   MONTH: 'MONTH',
+})
+
+/** com.lemon.erp.modules.ecom.mcf.model.McfSpeed（字典 ecom_mcf_speed） */
+export const McfSpeed = Object.freeze({
+  STANDARD: 'STANDARD', // 标准
+  EXPEDITED: 'EXPEDITED', // 加急
+  PRIORITY: 'PRIORITY', // 优先
+})
+
+/** com.lemon.erp.modules.ecom.mcf.model.McfStatus（字典 ecom_mcf_status） */
+export const McfStatus = Object.freeze({
+  SUBMITTING: 'SUBMITTING', // 提交中
+  SUBMITTED: 'SUBMITTED', // 已提交
+  OUTBOUND: 'OUTBOUND', // 亚马逊已发货
+  SHIPPED: 'SHIPPED', // 已发货
+  EXCEPTION: 'EXCEPTION', // 需人工处理
+  CANCELLED: 'CANCELLED', // 已取消
+  FAILED: 'FAILED', // 失败
 })
 
 /** com.lemon.erp.modules.system.model.MenuType（字典 sys_menu_type） */

@@ -45,7 +45,8 @@ export default {
     ANY_OFFER_CHANGED: '更新竞品价格，并在卖家数增加时提醒跟卖（每 5 分钟最多一条）',
     REPORT_PROCESSING_FINISHED: '报告生成后立即取回，不用等待轮询',
     FBA_INVENTORY_AVAILABILITY_CHANGES: '更新平台仓库存和 FBA 库存健康的数量',
-    LISTINGS_ITEM_STATUS_CHANGE: '更新在线商品的在售、下架状态'
+    LISTINGS_ITEM_STATUS_CHANGE: '更新在线商品的在售、下架状态',
+    FULFILLMENT_ORDER_STATUS: '多渠道配送的状态变化时立即同步，取回运单号'
   },
   log: {
     receiveTime: '收到时间',

@@ -49,6 +49,7 @@ public class EcomOrderBatchService {
     private final EcomPackageMapper packageMapper;
     private final EcomPackageItemMapper packageItemMapper;
     private final EcomPackageService packageService;
+    private final com.lemon.erp.modules.ecom.mcf.service.McfPackageGuard mcfGuard;
     private final EcomLogisticsService logisticsService;
     private final WmsWarehouseService warehouseService;
     private final EcomOutboundSupport outboundSupport;
@@ -119,6 +120,7 @@ public class EcomOrderBatchService {
                 if (merged) {
                     throw new BizException("ecom.error.ops.splitMergedPackage", p.getPackageNo());
                 }
+                mcfGuard.check(p);
             }
             packageService.releaseOrder(id);
             EcomOrder fresh = orderMapper.selectById(id);

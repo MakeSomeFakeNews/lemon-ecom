@@ -881,8 +881,20 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | REPORT_PROCESSING_FINISHED | 立即 `AmzReportService.poll`，非本系统创建的报告忽略 |
 | FBA_INVENTORY_AVAILABILITY_CHANGES | 按站点更新平台仓库存快照和 FBA 库存健康的数量 |
 | LISTINGS_ITEM_STATUS_CHANGE | 更新在线商品状态 |
+| FULFILLMENT_ORDER_STATUS | 立即同步对应的多渠道配送单 |
 
 新增一种通知：在 `AmzNotificationType` 登记（报文版本、是否 EventBridge、是否只取最新）和字典 `ecom_amz_notification_type`，在 `AmzMessage.parse` 中取对象标识，实现一个 `AmzNotificationHandler`（要能重复执行）。
+
+### 亚马逊多渠道配送
+
+代码在 `ecom/mcf`，接口 `/ecom/mcf`，页面 `views/ecom/mcf`（菜单「物流管理 → FBA → 多渠道配送」，权限 `ecom:mcf:*`），语言包 `ecomMcf.js`。其他平台的自发货订单（以及手工单、补发单）用某个亚马逊店铺的 FBA 库存配送，入口在「包裹打单」（待打单的包裹）和「平台订单」（待打单、缺货的订单）的「FBA 配送」。接入方式与海外仓出库相同：配送单（`ecom_mcf_order`）对应一个包裹，拿到运单号后包裹走现有的发货流程。
+
+- **接口**：`AmazonOutboundClient`，Fulfillment Outbound API v2020-07-01。2026-07-04 版已发布，旧版在官方文档中标为旧版但没有下线日期；以后迁移只改这个类。
+- **SKU**（`McfSourceResolver`）：包裹中的物料按该亚马逊店铺「平台仓配送、单品」的在线商品换算成 SKU 与件数，要能整除多件装数量；有多个时优先选平台可售数量够的，可在页面改选。
+- **提交**：先预览费用与时效（不产生费用），用户二次确认；提交时服务端重新预览，费用高于确认金额时不提交。登记配送单、把包裹发货仓改为该店铺的平台仓、检查系统库存在一个事务中完成，之后才调用亚马逊。超时、5xx 等结果不确定时按订单号查询，仍不确定的保持「提交中」由同步确认，不会重复下单；明确被拒绝的记为失败并恢复发货仓。
+- **库存与费用**：库存只在包裹发货时从平台仓扣减一次，待打单的包裹占用平台仓的空闲库存。亚马逊把配送单也列为一张订单（销售渠道 NON_AMAZON），提交的订单号带前缀 `LMCF-`，`AmazonSpConnector` 拉取订单时按卖家订单号识别并跳过，不会再次导入出库。预估费用折算本位币后作为包裹运费计入订单物流成本；亚马逊结算中的实际配送费记在亚马逊店铺名下，不会自动冲减预估数。
+- **拦截**：`McfPackageGuard` 在打单、填写运单号、取消、合并、拆分、改发货仓前检查，已提交的包裹要先取消配送单。订单被买家或本地取消、包裹随之取消时，下次同步自动请求亚马逊取消。
+- **同步**：定时任务 `ecom.mcfSync` 每 15 分钟，或收到 `FULFILLMENT_ORDER_STATUS` 通知时。亚马逊拆成多个包裹时，包裹用第一个运单号，全部运单号记在配送单上；只配送了一部分（CompletePartialled）的为「需人工处理」，可按整单发货或结束配送单。
 
 ## 财务管理
 

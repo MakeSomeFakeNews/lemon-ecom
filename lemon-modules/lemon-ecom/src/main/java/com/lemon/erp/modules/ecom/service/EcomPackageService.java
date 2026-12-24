@@ -113,6 +113,7 @@ public class EcomPackageService {
     private final TransactionTemplate transactionTemplate;
     private final ApplicationEventPublisher eventPublisher;
     private final com.lemon.erp.modules.ecom.owh.service.OwhPackageGuard owhGuard;
+    private final com.lemon.erp.modules.ecom.mcf.service.McfPackageGuard mcfGuard;
     private final EcomOrderLogService logService;
 
     // ---------------------------------------------------------------- 查询
@@ -405,6 +406,7 @@ public class EcomPackageService {
                 if (p.getStatus() != EcomPackageStatus.WAIT_LABEL) {
                     throw new BizException("ecom.error.ops.mergeLabeled", o.getPlatformOrderNo(), p.getPackageNo());
                 }
+                mcfGuard.check(p);
                 if (warehouse != null && !warehouse.equals(p.getWarehouseId())) {
                     throw new BizException("ecom.error.ops.mergeWarehouseDiffers", o.getPlatformOrderNo());
                 }
@@ -462,6 +464,7 @@ public class EcomPackageService {
             if (merged) {
                 throw new BizException("ecom.error.ops.splitMergedPackage", p.getPackageNo());
             }
+            mcfGuard.check(p);
             setStatus(p.getId(), EcomPackageStatus.CANCELLED);
             released.add(p.getId());
         }
@@ -537,6 +540,7 @@ public class EcomPackageService {
         }
         // 海外仓的包裹推送海外仓出库单，不在本地申请运单号
         owhGuard.checkLocalLabel(p);
+        mcfGuard.check(p);
         List<EcomPackageItem> items = packageItemMapper.selectByPackageIds(List.of(id));
         List<EcomOrder> orders = ordersOf(items);
         checkOrders(p, orders);
@@ -604,6 +608,7 @@ public class EcomPackageService {
         if (p == null) {
             throw new BizException("ecom.error.ops.packageNotFound");
         }
+        mcfGuard.check(p);
         boolean online = p.getStatus() == EcomPackageStatus.LABELED && p.getCarrierOrderNo() != null;
         if (p.getStatus() != EcomPackageStatus.WAIT_LABEL && (p.getStatus() != EcomPackageStatus.LABELED || online)) {
             throw new BizException("ecom.error.ops.packageStatusNotAllow", p.getPackageNo());
@@ -1006,6 +1011,7 @@ public class EcomPackageService {
         }
         // 已推送海外仓的包裹先取消海外仓出库单
         owhGuard.checkCancel(p);
+        mcfGuard.check(p);
         if (p.getStatus() == EcomPackageStatus.LABELED && p.getCarrier() != null && p.getCarrierOrderNo() != null) {
             EcomLogisticsChannel channel = logisticsService.get(p.getChannelId());
             carrierRegistry.require(p.getCarrier()).cancel(logisticsService.carrierContext(channel),

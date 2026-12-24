@@ -18,7 +18,9 @@ public enum AmzNotificationType {
     /** FBA 库存变化：更新平台仓库存快照 */
     FBA_INVENTORY_AVAILABILITY_CHANGES("1.0", false, true),
     /** 在线商品状态变化：亚马逊只投递到 EventBridge，需要在 AWS 中建规则转发到队列 */
-    LISTINGS_ITEM_STATUS_CHANGE("1.0", true, true);
+    LISTINGS_ITEM_STATUS_CHANGE("1.0", true, true),
+    /** 多渠道配送状态变化：立即同步对应的配送单 */
+    FULFILLMENT_ORDER_STATUS("2026-07-04", false, true);
 
     private final String payloadVersion;
     /** 只支持 EventBridge 目的地 */
