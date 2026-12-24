@@ -15,23 +15,23 @@ defineProps({ label: String, required: Boolean })
 
 <style lang="scss">
 .l-field {
-  padding: 20rpx 0;
-  border-bottom: 1rpx solid $l-border;
-  &:last-child {
-    border-bottom: none;
-  }
+  padding: 16rpx 0;
   &__label {
-    font-size: 26rpx;
-    color: $l-text-2;
     margin-bottom: 12rpx;
+    font-size: 26rpx;
+    font-weight: 500;
+    color: $l-text-2;
   }
   &__required {
-    color: $l-danger;
     margin-right: 4rpx;
+    color: $l-danger;
   }
   &__control {
+    padding: 0 24rpx;
     font-size: 28rpx;
     color: $l-text;
+    background: $l-fill;
+    border-radius: $l-radius-m;
   }
 }
 </style>

@@ -4,7 +4,7 @@ export default [
     key: 'approval',
     group: 'office',
     title: 'approval.entry',
-    color: '#1677ff',
+    icon: 'clipboard-check',
     url: '/pages/approval/index',
     tab: true,
     perm: ['wf:task:todo', 'wf:task:done', 'wf:instance:mine', 'wf:copy:list'],
@@ -14,7 +14,7 @@ export default [
     key: 'approval-start',
     group: 'office',
     title: 'approval.start.entry',
-    color: '#13c2c2',
+    icon: 'file-plus-2',
     url: '/pkg-approval/start/index',
     perm: 'wf:start:list',
     links: ['/workflow/start']

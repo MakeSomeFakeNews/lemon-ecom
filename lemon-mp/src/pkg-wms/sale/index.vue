@@ -1,119 +1,121 @@
 <template>
   <view>
-    <l-empty v-if="disabled" :text="t('wms.sale.disabled')" />
+    <l-empty v-if="disabled" icon="lock" :text="t('wms.sale.disabled')" />
     <block v-else>
-      <!-- 表头：客户、仓库、业务员、日期 -->
-      <view class="m-card">
-        <view class="m-input" @click="openSheet('customer')">
-          <text class="m-input__label">{{ t('wms.sale.customer') }}</text>
-          <text class="m-input__value" :class="{ 'l-placeholder': !customer }">{{ customer ? `${customer.code} ${customer.name}` : t('common.pleaseSelect') }}</text>
+      <!-- 客户、仓库；其余不常改的字段在「更多信息」中，这里显示摘要 -->
+      <view class="td-head">
+        <view class="td-head__row">
+          <view class="td-head__cell td-head__cell--main" @click="sheet.open('customer')">
+            <view class="td-head__label"><text>{{ t('wms.sale.customer') }}</text><l-icon name="chevron-down" :size="26" color="#8893a5" /></view>
+            <view class="td-head__value" :class="{ 'td-head__value--empty': !customer }">{{ customer ? customer.name : t('wms.sale.sheet.customer') }}</view>
+          </view>
+          <picker class="td-head__cell" :range="warehouses" range-key="name" :value="warehouseIndex" @change="changeWarehouse">
+            <view class="td-head__label"><text>{{ t('wms.common.warehouse') }}</text><l-icon name="chevron-down" :size="26" color="#8893a5" /></view>
+            <view class="td-head__value" :class="{ 'td-head__value--empty': !warehouseName }">{{ warehouseName || t('trade.form.pickWarehouse') }}</view>
+          </picker>
         </view>
-        <picker :range="warehouses" range-key="name" :value="warehouseIndex" @change="changeWarehouse">
-          <view class="m-input">
-            <text class="m-input__label">{{ t('wms.common.warehouse') }}</text>
-            <text class="m-input__value" :class="{ 'l-placeholder': !warehouseId }">{{ warehouseName || t('common.pleaseSelect') }}</text>
-          </view>
-        </picker>
-        <view class="m-input" @click="openSheet('salesman')">
-          <text class="m-input__label">{{ t('wms.sale.salesman') }}</text>
-          <text class="m-input__value" :class="{ 'l-placeholder': !salesman }">{{ salesman ? salesman.title : t('wms.sale.salesmanDefault') }}</text>
+        <view class="td-head__more" @click="moreOpen = true">
+          <text>{{ t('trade.form.more') }}</text>
+          <text class="td-head__summary">{{ moreSummary }}</text>
+          <l-icon name="chevron-right" :size="30" color="#b6bfcc" />
         </view>
-        <!-- 发票类型（业务字典 scm_invoice_kind）：选择后明细税率统一调整为该税率，可逐行再改；不选时新明细为默认税率 -->
-        <picker :range="invoiceKindChoices" range-key="label" :value="invoiceKindIndex" @change="changeInvoiceKind">
-          <view class="m-input">
-            <text class="m-input__label">{{ t('wms.sale.invoiceKind') }}</text>
-            <text class="m-input__value" :class="{ 'l-placeholder': !invoiceKind }">{{ invoiceKindChoices[invoiceKindIndex].label }}</text>
-          </view>
-        </picker>
-        <picker mode="date" :value="bizDate" @change="changeDate">
-          <view class="m-input">
-            <text class="m-input__label">{{ t('wms.sale.bizDate') }}</text>
-            <text class="m-input__value">{{ bizDate }}</text>
-          </view>
-        </picker>
       </view>
 
-      <!-- 商品：扫码或搜索 -->
-      <view class="sale__scan">
-        <view class="sale__scan-input"><l-scan-input :placeholder="t('wms.sale.scanTip')" @scan="onScan" /></view>
-        <text class="m-link sale__search" @click="openSheet('material')">{{ t('wms.sale.searchMaterial') }}</text>
+      <!-- 商品：扫码、输入或从列表选择 -->
+      <view class="td-scan">
+        <view class="td-scan__row">
+          <view class="td-scan__input"><l-scan-input :placeholder="t('trade.form.scanPh')" @scan="onScan" /></view>
+          <view class="td-scan__pick" @click="sheet.open('material')">
+            <l-icon name="package-search" :size="38" color="#1677ff" />
+            <text>{{ t('trade.form.pick') }}</text>
+          </view>
+        </view>
+        <view v-if="tip.text" class="td-scan__tip" :class="{ 'td-scan__tip--fail': !tip.ok }">
+          <l-icon :name="tip.ok ? 'circle-check' : 'circle-alert'" :size="32" :color="tip.ok ? '#0b7d4f' : '#c62f34'" />
+          <text class="td-scan__text">{{ tip.text }}</text>
+        </view>
       </view>
-      <view v-if="tip.text" class="m-tip" :class="{ 'm-tip--fail': !tip.ok }">{{ tip.text }}</view>
 
-      <SaleRow
-        v-for="row in rows"
-        :key="row.key"
-        :row="row"
-        :active="row === activeRow"
-        :line-warehouse="lineWarehouse"
-        :warehouses="warehouses"
-        :warehouse-id="rowWarehouse(row)"
-        :promo-line="promoLine(row)"
-        @activate="activeRow = row"
-        @remove="removeRow(row)"
-        @remove-serial="(s) => removeSerial(row, s)"
-        @reference="openReference(row)"
-        @changed="fillPrices([row])"
-        @warehouse="reloadSlots(row)"
-      />
-      <!-- 买赠赠品：按促销预览自动带出，可选仓库、库位批次；明细可选仓库时可拆成多行从不同仓库出（数量合计等于赠品数量） -->
-      <SaleRow
-        v-for="row in giftRows"
-        :key="row.key"
-        :row="row"
-        :active="row === activeRow"
-        :line-warehouse="lineWarehouse"
-        :warehouses="warehouses"
-        :warehouse-id="rowWarehouse(row)"
-        :gift-split="giftGroup(row).length > 1"
-        :gift-first="giftGroup(row)[0] === row"
-        @activate="activeRow = row"
-        @remove="removeGiftSplit(row)"
-        @remove-serial="(s) => removeSerial(row, s)"
-        @split="splitGift(row)"
-        @gift-qty="(v) => changeGiftQty(row, v)"
-        @warehouse="reloadSlots(row)"
-      />
-      <l-empty v-if="!rows.length" :text="t('wms.sale.emptyRows')" />
+      <l-empty v-if="!rows.length" icon="scan-barcode" :text="t('wms.sale.emptyRows')">
+        <button class="l-btn l-btn--ghost td-pick" @click="sheet.open('material')">{{ t('wms.sale.sheet.material') }}</button>
+      </l-empty>
+      <view v-else class="td-card">
+        <view class="td-card__head">
+          <text>{{ t('trade.form.goods') }}</text>
+          <text class="td-card__count">{{ countText }}</text>
+        </view>
+        <SaleRow
+          v-for="row in rows"
+          :key="row.key"
+          :row="row"
+          :active="row === activeRow"
+          :line-warehouse="lineWarehouse"
+          :warehouses="warehouses"
+          :warehouse-id="rowWarehouse(row)"
+          :promo-line="promoLine(row)"
+          @activate="activeRow = row"
+          @remove="removeRow(row)"
+          @remove-serial="(s) => removeSerial(row, s)"
+          @reference="openReference(row)"
+          @changed="fillPrices([row])"
+          @warehouse="reloadSlots(row)"
+        />
+        <!-- 买赠赠品：按促销预览自动带出，可选仓库、库位批次；明细可选仓库时可拆成多行从不同仓库出（数量合计等于赠品数量） -->
+        <SaleRow
+          v-for="row in giftRows"
+          :key="row.key"
+          :row="row"
+          :active="row === activeRow"
+          :line-warehouse="lineWarehouse"
+          :warehouses="warehouses"
+          :warehouse-id="rowWarehouse(row)"
+          :gift-split="giftGroup(row).length > 1"
+          :gift-first="giftGroup(row)[0] === row"
+          @activate="activeRow = row"
+          @remove="removeGiftSplit(row)"
+          @remove-serial="(s) => removeSerial(row, s)"
+          @split="splitGift(row)"
+          @gift-qty="(v) => changeGiftQty(row, v)"
+          @warehouse="reloadSlots(row)"
+        />
+      </view>
 
       <!-- 合计、整单优惠 / 抹零 -->
-      <view v-if="rows.length" class="m-card">
-        <view class="m-row sale__sum">
-          <text>{{ t('wms.sale.total') }}</text>
-          <text>{{ money(totalAmount) }}</text>
+      <view v-if="rows.length" class="td-card td-card--pad">
+        <view class="td-cell">
+          <text class="td-cell__label">{{ t('trade.form.goodsTotal') }}</text>
+          <text class="td-cell__value td-cell__value--strong">{{ money(totalAmount) }}</text>
         </view>
-        <view v-if="promoDiscount > 0" class="m-row sale__sum sale__promo">
-          <text>{{ t('wms.sale.promoTotal') }}</text>
-          <text>-{{ money(promoDiscount) }}</text>
+        <view v-if="promoDiscount > 0" class="td-cell">
+          <text class="td-cell__label">{{ t('wms.sale.promoTotal') }}</text>
+          <text class="td-cell__value td-cell__value--strong td-cell__value--good">-{{ money(promoDiscount) }}</text>
         </view>
-        <view class="m-input">
-          <text class="m-input__label">{{ t('wms.sale.wholeDiscount') }}</text>
-          <input :value="wholeDiscount" type="digit" :placeholder="t('wms.sale.wholeDiscountPh')" placeholder-class="l-placeholder" @blur="(e) => changeDiscount(e.detail.value)" />
+        <view class="td-cell">
+          <text class="td-cell__label">{{ t('wms.sale.wholeDiscount') }}</text>
+          <input class="td-cell__input" :value="wholeDiscount" type="digit" :placeholder="t('wms.sale.wholeDiscountPh')" placeholder-class="l-placeholder" @blur="onDiscount" />
         </view>
-        <view class="sale__rounds">
-          <text class="sale__round" @click="roundDown(0.1)">{{ t('wms.sale.roundFen') }}</text>
-          <text class="sale__round" @click="roundDown(1)">{{ t('wms.sale.roundJiao') }}</text>
-          <text class="sale__round" @click="roundDown(10)">{{ t('wms.sale.roundYuan') }}</text>
-          <text v-if="wholeDiscount" class="sale__round" @click="wholeDiscount = null">{{ t('wms.common.clear') }}</text>
-        </view>
-        <view class="m-input">
-          <text class="m-input__label">{{ t('common.remark') }}</text>
-          <input v-model="remark" maxlength="255" :placeholder="t('wms.sale.optional')" placeholder-class="l-placeholder" />
+        <view class="td-rounds">
+          <text v-if="wholeDiscount" class="td-rounds__item td-rounds__item--clear" @click="wholeDiscount = null">{{ t('wms.common.clear') }}</text>
+          <text class="td-rounds__item" @click="roundDown(0.1)">{{ t('wms.sale.roundFen') }}</text>
+          <text class="td-rounds__item" @click="roundDown(1)">{{ t('wms.sale.roundJiao') }}</text>
+          <text class="td-rounds__item" @click="roundDown(10)">{{ t('wms.sale.roundYuan') }}</text>
         </view>
       </view>
 
-      <SaleFreight v-if="rows.length" ref="freightRef" />
-
-      <view class="l-footer-space" />
-      <view class="l-footer">
-        <view class="m-footer-info">
-          {{ t('wms.sale.payable') }}<text class="m-strong">{{ money(payable) }}</text>
+      <view class="l-footer-space" :class="{ 'td-footer-space--stack': modes.length > 1 }" />
+      <view class="l-footer" :class="{ 'td-footer--stack': modes.length > 1 }">
+        <view class="td-total">
+          <view class="td-total__line">
+            <text>{{ t('wms.sale.payable') }}</text>
+            <text class="td-total__amount">¥{{ money(payable) }}</text>
+          </view>
+          <view v-if="rows.length" class="td-total__sub">{{ footerSub }}</view>
         </view>
         <!-- 保存方式：保存即审核，或存草稿 / 保存并审核（业务参数「进销存单据先存草稿」） -->
         <button
           v-for="m in modes"
           :key="m.mode"
-          class="l-btn sale__save"
+          class="l-btn"
           :class="{ 'l-btn--ghost': m.ghost }"
           :loading="saving === m.mode"
           :disabled="!!saving || !rows.length"
@@ -124,41 +126,68 @@
       </view>
     </block>
 
+    <MorePopup
+      v-model:show="moreOpen"
+      v-model:remark="remark"
+      :biz-date="bizDate"
+      :date-label="t('wms.sale.bizDate')"
+      :kinds="invoiceKindChoices"
+      :kind-index="invoiceKindIndex"
+      @date="changeDate"
+      @kind="changeInvoiceKind"
+    >
+      <view class="td-cell" @click="sheet.open('salesman')">
+        <text class="td-cell__label">{{ t('wms.sale.salesman') }}</text>
+        <text class="td-cell__value" :class="{ 'td-cell__value--muted': !salesman }">{{ salesman ? salesman.title : t('wms.sale.salesmanDefault') }}</text>
+        <l-icon name="chevron-right" :size="32" color="#b6bfcc" />
+      </view>
+      <template #after>
+        <SaleFreight :freight="freight" @carrier="sheet.open('carrier')" />
+      </template>
+    </MorePopup>
     <SearchSheet
-      :open="!!sheet"
+      :open="!!sheet.type"
       :title="sheetTitle"
-      :items="sheetItems"
-      :loading="sheetLoading"
-      :has-more="sheetHasMore"
-      :empty-option="sheet === 'salesman' ? t('wms.sale.salesmanDefault') : ''"
-      @search="searchSheet"
-      @more="searchSheet(sheetKeyword, true)"
+      :items="sheet.items"
+      :loading="sheet.loading"
+      :has-more="sheet.hasMore"
+      :initial="sheet.initial"
+      :empty-option="sheetEmptyOption"
+      :selected-id="sheetSelectedId"
+      :thumb="sheet.type === 'material'"
+      :multiple="sheet.type === 'material'"
+      :counts="pickedCounts"
+      @search="(k) => sheet.search(k)"
+      @more="sheet.more()"
       @select="selectSheet"
-      @close="sheet = ''"
+      @close="sheet.close()"
     />
     <PriceRefSheet ref="refSheet" @pick="pickPrice" />
   </view>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
-import { OPTION_PAGE_SIZE, customerOptions, defaultPrices, materialOptions, warehouseOptions } from '@/api/wms'
+import { OPTION_PAGE_SIZE, carrierOptions, customerOptions, defaultPrices, materialOptions, warehouseOptions } from '@/api/wms'
 import { pageIdentityUsers } from '@/api/workflow'
 import { useTitle } from '@/composables/useTitle'
 import { bizRule, loadBizRules } from '@/store/bizRules'
-import { useDict } from '@/store/dict'
 import { ensureLogin } from '@/utils/session'
-import { fileUrl } from '@/utils/request'
 import { money, qty, today } from '@/utils/format'
 import { qty4, resolveScan, rowKey, useScanTip } from '../mobile'
 import { baseQty, basePrice, lineAmount, loadSlots, loadUnits, overStock, ratioOf } from './lines'
 import { useGiftRows } from './gifts'
+import { useFreight } from './freight'
 import SaleRow from './SaleRow.vue'
 import SaleFreight from './SaleFreight.vue'
+import MorePopup from '../components/MorePopup.vue'
 import SearchSheet from '../components/SearchSheet.vue'
 import PriceRefSheet from '../components/PriceRefSheet.vue'
+import { FreightSettle } from '@web/constants/enums'
+import { loadMaterials, partnerItems, useSheet } from '../components/useSheet'
+import { useInvoiceKind } from '../components/useInvoiceKind'
 import { saveModes, saveTrade } from '../tradeSave'
 
 /**
@@ -188,40 +217,15 @@ const activeRow = ref(null)
 const wholeDiscount = ref(null)
 /** 正在保存的方式（draft / post），空为没有在保存 */
 const saving = ref('')
-/** 运费（SaleFreight） */
-const freightRef = ref()
+/** 「更多信息」弹层：业务员、日期、发票类型、备注、运费 */
+const moreOpen = ref(false)
+const { freight, check: checkFreight, payload: freightPayload, reset: resetFreight } = useFreight()
+const { invoiceKind, invoiceKindChoices, invoiceKindIndex, newRowTaxRate, changeInvoiceKind } = useInvoiceKind(rows)
 
 const warehouseIndex = computed(() => Math.max(0, warehouses.value.findIndex((w) => w.id === warehouseId.value)))
 const warehouseName = computed(() => warehouses.value.find((w) => w.id === warehouseId.value)?.name)
 /** 业务参数：销售出库明细可选仓库（默认开启，与后端一致） */
 const lineWarehouse = computed(() => bizRule('scm.salesOut.lineWarehouse', true) === true)
-/** 业务参数：默认税率（%），新明细的税率；读取失败时为空，由后端按默认税率处理（issue #82） */
-const defaultTaxRate = computed(() => {
-  const v = bizRule('scm.defaultTaxRate', null)
-  return v == null || v === '' ? null : Number(v)
-})
-
-/** 发票类型（业务字典，扩展值为税率）：与 Web 端一致，选择后明细税率（赠品行除外）统一调整，之后可逐行修改 */
-const dict = useDict('scm_invoice_kind')
-const invoiceKind = ref(null)
-const kindRate = (d) => (d && d.extValue != null && d.extValue !== '' ? Number(d.extValue) : null)
-const invoiceKindChoices = computed(() => [
-  { value: null, label: t('wms.sale.invoiceKindNone') },
-  ...dict.scm_invoice_kind.map((d) => ({ value: d.value, label: kindRate(d) != null ? `${d.label}（${kindRate(d)}%）` : d.label }))
-])
-const invoiceKindIndex = computed(() => Math.max(0, invoiceKindChoices.value.findIndex((k) => k.value === invoiceKind.value)))
-/** 新明细的税率：发票类型的税率，没有时为默认税率 */
-const newRowTaxRate = () => kindRate(dict.scm_invoice_kind.find((d) => d.value === invoiceKind.value)) ?? defaultTaxRate.value
-function changeInvoiceKind(e) {
-  const k = invoiceKindChoices.value[Number(e.detail.value)]
-  invoiceKind.value = k.value
-  const rate = kindRate(dict.scm_invoice_kind.find((d) => d.value === k.value))
-  if (rate == null) return
-  const goods = rows.value.filter((r) => !r.gift)
-  goods.forEach((r) => (r.taxRate = rate))
-  if (goods.length) uni.showToast({ title: t('wms.sale.invoiceKindApplied', { n: goods.length, rate }), icon: 'none' })
-}
-
 onLoad(async () => {
   if (!(await ensureLogin())) return
   await loadBizRules(['scm.directDoc.enabled', 'scm.salesOut.lineWarehouse', 'scm.tradeDoc.draft', 'scm.defaultTaxRate'])
@@ -257,73 +261,74 @@ function changeWarehouse(e) {
   })
 }
 
-function changeDate(e) {
-  bizDate.value = e.detail.value
+function changeDate(date) {
+  bizDate.value = date
   fillPrices(rows.value)
 }
 
 const allRows = () => [...rows.value, ...giftRows.value]
 
-// 客户 / 业务员 / 商品的搜索弹层
-const sheet = ref('')
-const sheetItems = ref([])
-const sheetLoading = ref(false)
-const sheetTitle = computed(() => (sheet.value ? t(`wms.sale.sheet.${sheet.value}`) : ''))
-// 商品主图（物料资料中排在第一张的图片）作为缩略图
-const materialItem = (m) => ({ id: m.id, title: m.name, sub: [m.code, m.spec, m.unit].filter(Boolean).join(' · '), image: m.imageUrl ? fileUrl(m.imageUrl) : '', raw: m })
+/** 「更多信息」的摘要：日期和已填写的字段 */
+const moreSummary = computed(() =>
+  [
+    bizDate.value,
+    salesman.value?.title,
+    invoiceKind.value && invoiceKindChoices.value[invoiceKindIndex.value].label,
+    freight.amount > 0 && t('trade.form.freightN', { amount: money(freight.amount) }),
+    remark.value
+  ]
+    .filter(Boolean)
+    .join(' · ')
+)
 
-function openSheet(type) {
-  sheetItems.value = []
-  sheetHasMore.value = false
-  sheet.value = type
-}
-
-/** 搜索弹层：客户、业务员、商品按关键字分页查询，more 为加载下一页（上拉）；只采用最后一次查询的结果 */
-const sheetKeyword = ref('')
-const sheetHasMore = ref(false)
-let sheetPage = 1
-let sheetSeq = 0
-async function searchSheet(keyword, more = false) {
-  const type = sheet.value
-  const seq = ++sheetSeq
-  const page = more ? sheetPage + 1 : 1
-  if (!more) sheetKeyword.value = keyword
-  sheetLoading.value = true
-  try {
-    let items = []
-    let hasMore = false
-    if (type === 'customer') {
-      const list = (await customerOptions(keyword, page).catch(() => [])) || []
-      items = list.map((c) => ({ id: c.id, title: `${c.code} ${c.name}`, raw: c }))
-      hasMore = list.length >= OPTION_PAGE_SIZE
-    } else if (type === 'salesman') {
-      const res = await pageIdentityUsers({ current: page, size: OPTION_PAGE_SIZE, username: keyword || undefined }).catch(() => null)
-      items = (res?.records || []).map((u) => ({ id: u.id, title: u.nickname || u.username, sub: [u.username, u.deptName].filter(Boolean).join(' · ') }))
-      hasMore = page * OPTION_PAGE_SIZE < (res?.total || 0)
-    } else if (type === 'material') {
-      const list = (await materialOptions(keyword, page).catch(() => [])) || []
-      items = list.map(materialItem)
-      hasMore = list.length >= OPTION_PAGE_SIZE
+// 客户 / 业务员 / 商品 / 承运商的搜索弹层
+const sheet = useSheet({
+  async customer(keyword, page) {
+    const list = (await customerOptions(keyword, page).catch(() => [])) || []
+    return { items: partnerItems(list), hasMore: list.length >= OPTION_PAGE_SIZE }
+  },
+  async salesman(keyword, page) {
+    const res = await pageIdentityUsers({ current: page, size: OPTION_PAGE_SIZE, username: keyword || undefined }).catch(() => null)
+    return {
+      items: (res?.records || []).map((u) => ({ id: u.id, title: u.nickname || u.username, sub: [u.username, u.deptName].filter(Boolean).join(' · ') })),
+      hasMore: page * OPTION_PAGE_SIZE < (res?.total || 0)
     }
-    if (seq !== sheetSeq || type !== sheet.value) return
-    sheetPage = page
-    sheetItems.value = more ? [...sheetItems.value, ...items.filter((it) => !sheetItems.value.some((x) => x.id === it.id))] : items
-    sheetHasMore.value = hasMore
-  } finally {
-    if (seq === sheetSeq) sheetLoading.value = false
-  }
-}
+  },
+  async carrier(keyword, page) {
+    const list = (await carrierOptions(keyword, page).catch(() => null))?.options || []
+    return { items: partnerItems(list), hasMore: list.length >= OPTION_PAGE_SIZE }
+  },
+  material: loadMaterials
+})
+const sheetTitle = computed(() => {
+  if (!sheet.type) return ''
+  return sheet.type === 'carrier' ? t('wms.sale.freightCarrier') : t(`wms.sale.sheet.${sheet.type}`)
+})
+/** 可以不选的：业务员取默认，运费现付时承运商可不填 */
+const sheetEmptyOption = computed(() => {
+  if (sheet.type === 'salesman') return t('wms.sale.salesmanDefault')
+  return sheet.type === 'carrier' && freight.settle === FreightSettle.CASH ? t('wms.sale.freightNoCarrier') : ''
+})
+const sheetSelectedId = computed(() => ({ customer: customer.value?.id, salesman: salesman.value?.id, carrier: freight.carrier?.id })[sheet.type] ?? null)
+/** 选择商品时显示已加入的数量 */
+const pickedCounts = computed(() => Object.fromEntries(rows.value.map((r) => [r.materialId, `${qty(r.qty)} ${r.unitName || r.unit || ''}`])))
 
+/** 选择商品后弹层不关闭，可连续添加（序列号物料关闭，接着扫描序列号） */
 function selectSheet(item) {
-  const type = sheet.value
-  sheet.value = ''
+  const type = sheet.type
+  if (type === 'material') {
+    addMaterial(item.raw, 1)
+    if (item.raw.serialEnabled === 1) sheet.close()
+    return
+  }
+  sheet.close()
   if (type === 'customer') {
     customer.value = item?.raw || null
     fillPrices(rows.value)
   } else if (type === 'salesman') {
     salesman.value = item
-  } else if (type === 'material' && item) {
-    addMaterial(item.raw, 1)
+  } else if (type === 'carrier') {
+    freight.carrier = item
   }
 }
 
@@ -349,14 +354,13 @@ async function onScan(code) {
   if (exact || list.length === 1) return addMaterial(exact || list[0], 1)
   if (!list.length) return tip.show(t('wms.common.unknownCode', { code }), false)
   // 多个候选：打开搜索弹层选择
-  openSheet('material')
-  sheetItems.value = list.map(materialItem)
+  sheet.open('material', code)
 }
 
 /** 新的明细行（qty、price 为所选单位的数量、单价） */
 function newRow(m, extra) {
   return {
-    key: rowKey(), materialId: m.id, materialCode: m.code, materialName: m.name, spec: m.spec, unit: m.unit,
+    key: rowKey(), materialId: m.id, materialCode: m.code, materialName: m.name, spec: m.spec, unit: m.unit, imageUrl: m.imageUrl,
     batchEnabled: m.batchEnabled, serialEnabled: m.serialEnabled, qty: 0, price: null, taxRate: newRowTaxRate(),
     unitName: null, unitRatio: 1, units: [], warehouseId: null,
     priceSource: null, priceAuto: true, slots: [], slotIndex: 0, slotsLoading: false, serials: [], gift: false,
@@ -417,6 +421,8 @@ function removeSerial(row, s) {
 async function fillPrices(list) {
   const targets = list.filter((r) => r.priceAuto && !r.gift)
   if (!targets.length || !customer.value) return
+  // 连续点数量步进时只采用每行最后一次查询的结果
+  const seqs = targets.map((r) => (r.priceSeq = (r.priceSeq || 0) + 1))
   const res = await defaultPrices({
     kind: 'SALES',
     partnerId: customer.value.id,
@@ -426,7 +432,7 @@ async function fillPrices(list) {
   }).catch(() => [])
   targets.forEach((r, i) => {
     const p = res?.[i]?.materialId === r.materialId ? res[i] : (res || []).find((x) => x.materialId === r.materialId)
-    if (!p || !r.priceAuto || p.price == null) return
+    if (!p || !r.priceAuto || p.price == null || r.priceSeq !== seqs[i]) return
     r.price = qty4(Number(p.price) * ratioOf(r))
     // 选了发票类型时税率按发票类型，否则按价格来源的税率
     if (invoiceKind.value) r.taxRate = newRowTaxRate()
@@ -439,7 +445,7 @@ const refSheet = ref()
 let refRow = null
 function openReference(row) {
   refRow = row
-  refSheet.value.open({ materialId: row.materialId, materialName: row.materialName, partnerId: customer.value?.id })
+  refSheet.value.open({ materialId: row.materialId, materialName: row.materialName, imageUrl: row.imageUrl, partnerId: customer.value?.id })
 }
 function pickPrice(p) {
   if (!refRow) return
@@ -492,10 +498,15 @@ const promoDiscount = computed(() => Number(promo.value?.discountAmount) || 0)
 const discountBase = computed(() => Math.round((totalAmount.value - promoDiscount.value) * 100) / 100)
 const payable = computed(() => Math.round((discountBase.value - (Number(wholeDiscount.value) || 0)) * 100) / 100)
 
-function changeDiscount(v) {
-  const n = v === '' ? 0 : Number(v)
-  if (!Number.isFinite(n) || n <= 0) return (wholeDiscount.value = null)
-  wholeDiscount.value = Math.min(Math.round(n * 100) / 100, Math.max(discountBase.value, 0))
+/** 整单优惠不超过合计；超出、负数时先清空再赋值，保证输入框显示实际采用的金额 */
+async function onDiscount(e) {
+  const n = Number(e.detail.value) || 0
+  const value = n > 0 ? Math.min(Math.round(n * 100) / 100, Math.max(discountBase.value, 0)) : null
+  if (value !== n) {
+    wholeDiscount.value = null
+    await nextTick()
+  }
+  wholeDiscount.value = value
 }
 
 /** 抹零：优惠后合计向下取整到 unit（0.1 / 1 / 10），差额累加到优惠（按分计算避免浮点误差） */
@@ -505,6 +516,13 @@ function roundDown(unit) {
   const off = cents % Math.round(unit * 100)
   if (off) wholeDiscount.value = Math.round((Number(wholeDiscount.value) || 0) * 100 + off) / 100
 }
+
+/** 种数、件数（基本单位） */
+const countText = computed(() => t('trade.form.count', { n: rows.value.length, qty: qty(rows.value.reduce((s, r) => s + baseQty(r), 0)) }))
+const footerSub = computed(() => {
+  const off = Math.round((totalAmount.value - payable.value) * 100) / 100
+  return off > 0 ? `${countText.value} · ${t('trade.form.discounted', { amount: money(off) })}` : countText.value
+})
 
 // ---------------------------------------------------------------- 保存
 function toast(title) {
@@ -548,27 +566,38 @@ function giftItems(r) {
 
 /** mode：draft 存草稿 / post 保存并审核（见 tradeSave.js） */
 async function submit(mode) {
-  if (!customer.value) return toast(t('wms.sale.selectCustomer'))
+  /** 提示并选中有问题的行 */
+  const failRow = (r, title) => {
+    activeRow.value = r
+    toast(title)
+  }
+  if (!customer.value) {
+    sheet.open('customer')
+    return toast(t('wms.sale.selectCustomer'))
+  }
   if (!warehouseId.value) return toast(t('wms.common.selectWarehouseFirst'))
   if (promoPending.value) return toast(t('wms.sale.promoLoading'))
   for (const r of rows.value) {
-    if (!(baseQty(r) > 0)) return toast(t('wms.sale.inputQty', { name: r.materialName }))
-    if (r.price == null) return toast(t('wms.sale.inputPrice', { name: r.materialName }))
+    if (!(baseQty(r) > 0)) return failRow(r, t('wms.sale.inputQty', { name: r.materialName }))
+    if (r.price == null) return failRow(r, t('wms.sale.inputPrice', { name: r.materialName }))
   }
   for (const r of allRows()) {
     if (r.slotsLoading) return toast(t('common.loading'))
-    if (!r.slots.length) return toast(t('wms.sale.noStockOf', { name: r.materialName }))
+    if (!r.slots.length) return failRow(r, t('wms.sale.noStockOf', { name: r.materialName }))
     if (r.gift && !(Number(r.qty) > 0)) continue
-    if (r.gift && !giftItems(r)) return toast(t('wms.sale.giftStockShort', { name: r.materialName, n: qty(r.qty) }))
+    if (r.gift && !giftItems(r)) return failRow(r, t('wms.sale.giftStockShort', { name: r.materialName, n: qty(r.qty) }))
     if (r.gift && r.serialEnabled === 1 && r.serials.length !== Number(r.qty)) {
-      return toast(t('wms.sale.giftSerialCount', { name: r.materialName, n: qty(r.qty) }))
+      return failRow(r, t('wms.sale.giftSerialCount', { name: r.materialName, n: qty(r.qty) }))
     }
   }
   const mismatch = mismatchRow()
   if (mismatch) return toast(t('wms.sale.giftQtyMismatch', { name: mismatch.materialName, n: qty(mismatch.giftTotal) }))
   if (payable.value < 0) return toast(t('wms.sale.discountTooLarge'))
-  const freightError = freightRef.value?.check()
-  if (freightError) return toast(freightError)
+  const freightError = checkFreight()
+  if (freightError) {
+    moreOpen.value = true
+    return toast(freightError)
+  }
   saving.value = mode
   try {
     await saveTrade(
@@ -582,7 +611,7 @@ async function submit(mode) {
         remark: remark.value || null,
         wholeDiscount: wholeDiscount.value || null,
         invoiceKind: invoiceKind.value || null,
-        ...(freightRef.value?.payload() || {}),
+        ...freightPayload(),
         items: [...rows.value.map((r) => toItem(r)), ...giftRows.value.filter((r) => Number(r.qty) > 0).flatMap(giftItems)]
       }),
       { then: reset }
@@ -598,7 +627,7 @@ function reset() {
   giftRows.value = []
   activeRow.value = null
   wholeDiscount.value = null
-  freightRef.value?.reset()
+  resetFreight()
   remark.value = ''
   promo.value = null
   tip.text = ''
@@ -606,45 +635,5 @@ function reset() {
 </script>
 
 <style lang="scss">
-@import '../mobile.scss';
-
-.sale {
-  &__scan {
-    display: flex;
-    align-items: center;
-  }
-  &__scan-input {
-    flex: 1;
-    min-width: 0;
-  }
-  &__search {
-    padding-right: 24rpx;
-  }
-  &__save {
-    padding: 0 16rpx;
-    font-size: 28rpx;
-  }
-  &__promo {
-    margin-top: 8rpx;
-    font-size: 24rpx;
-    color: $l-success;
-  }
-  &__sum {
-    padding: 8rpx 0;
-    font-size: 28rpx;
-  }
-  &__rounds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16rpx;
-    margin-top: 16rpx;
-  }
-  &__round {
-    padding: 8rpx 24rpx;
-    border-radius: 28rpx;
-    border: 1rpx solid $l-primary;
-    color: $l-primary;
-    font-size: 24rpx;
-  }
-}
+@import '../components/trade.scss';
 </style>

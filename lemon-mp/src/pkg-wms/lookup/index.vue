@@ -1,85 +1,76 @@
 <template>
   <view class="lk">
-    <!-- 顶部：搜索（输入法语音输入，配置了同声传译插件时可按住说话）、查询价格设置 -->
+    <!-- 顶部：搜索（扫码、输入法语音输入，配置了同声传译插件时可按住说话）、显示哪种价格 -->
     <view class="lk-top">
-      <view class="l-search lk-search">
-        <input
-          v-model="keyword"
-          :placeholder="t('lookup.searchPh')"
-          placeholder-class="l-placeholder"
-          confirm-type="search"
-          @input="onInput"
-          @confirm="search"
-        />
-        <text v-if="keyword" class="lk-clear" @click="clear">×</text>
+      <l-search v-model="keyword" :placeholder="t('lookup.searchPh')" scan @search="search">
+        <view v-if="voice" class="lk-voice" :class="{ 'lk-voice--on': recording }" @touchstart.prevent="voiceStart" @touchend="voiceEnd" @touchcancel="voiceEnd">
+          <l-icon name="mic" :size="34" color="#ffffff" />
+          <text class="lk-voice__text">{{ recording ? t('lookup.voiceRelease') : t('lookup.voiceHold') }}</text>
+        </view>
+      </l-search>
+      <view class="lk-bar" @click="openSetting">
+        <text class="lk-bar__label">{{ t('lookup.showPrice') }}</text>
+        <text class="lk-bar__value">{{ priceLabel }}</text>
+        <l-icon name="chevron-down" :size="28" color="#1677ff" />
       </view>
-      <view v-if="voice" class="lk-voice" :class="{ 'lk-voice--on': recording }" @touchstart.prevent="voiceStart" @touchend="voiceEnd" @touchcancel="voiceEnd">
-        {{ recording ? t('lookup.voiceRelease') : t('lookup.voiceHold') }}
-      </view>
-    </view>
-    <view class="lk-bar">
-      <text class="l-muted lk-bar-tip">{{ priceDenied ? t('lookup.priceDenied') : t('lookup.tapTip') }}</text>
-      <text class="m-link" @click="openSetting">{{ priceLabel }} ▾</text>
+      <view v-if="priceDenied" class="lk-denied">{{ t('lookup.priceDenied') }}</view>
     </view>
 
-    <!-- 列表：序号、商品描述（名称 + 规格）、库存、价格；点击各列联查，长按更多 -->
-    <view class="lk-head">
-      <text class="lk-c-index">{{ t('lookup.colIndex') }}</text>
-      <text class="lk-c-name">{{ t('lookup.colName') }}</text>
-      <text class="lk-c-qty">{{ t('lookup.colQty') }}</text>
-      <text v-if="showPrice" class="lk-c-price">{{ t('lookup.colPrice') }}</text>
-    </view>
-    <view v-for="(r, i) in rows" :key="r.materialId" class="lk-row" @longpress="more(r)">
-      <text class="lk-c-index l-muted">{{ i + 1 }}</text>
-      <view class="lk-c-name" @click="imageRef.open(r)">
-        <image v-if="r.imageUrl" class="lk-img" :src="fileUrl(r.imageUrl)" mode="aspectFill" />
-        <view class="lk-name-text">
-          <text class="lk-name">{{ r.name }}</text>
-          <text class="lk-spec">{{ [r.spec, r.code].filter(Boolean).join(' · ') }}</text>
+    <l-skeleton v-if="!loaded" />
+    <!-- 每个商品：图片看大图，库存、价格两块各自打开对应的分段；点名称打开详情 -->
+    <view v-for="r in rows" :key="r.materialId" class="m-card lk-item">
+      <view class="lk-head">
+        <view @click="detailRef.open(r, 'image')"><l-thumb :src="r.imageUrl" :size="96" /></view>
+        <view class="lk-text" @click="detailRef.open(r, 'stock')">
+          <view class="lk-name">{{ r.name }}</view>
+          <view class="m-sub">{{ subOf(r) }}</view>
         </view>
       </view>
-      <view class="lk-c-qty" @click="stockRef.open(r)">
-        <text class="lk-qty" :class="{ 'lk-qty--zero': !(Number(r.qty) > 0) }">{{ qty(r.qty) }}</text>
-        <text class="lk-unit">{{ r.unit }}</text>
-      </view>
-      <view v-if="showPrice" class="lk-c-price" @click="priceRef.open(r, kindOfPrice(shownPrice))">
-        <text class="lk-price">{{ price(r.price) }}</text>
+      <view class="lk-tiles">
+        <view class="lk-tile" hover-class="lk-tile--hover" @click="detailRef.open(r, 'stock')">
+          <view class="lk-tile__main">
+            <view class="lk-tile__label">{{ t('lookup.colQty') }}</view>
+            <view class="lk-tile__value" :class="{ 'lk-tile__value--zero': !(Number(r.qty) > 0) }">{{ Number(r.qty) > 0 ? qty(r.qty) : t('lookup.noStock') }}<text v-if="Number(r.qty) > 0" class="lk-tile__unit">{{ r.unit }}</text></view>
+          </view>
+          <l-icon name="chevron-right" :size="28" color="#b6bfcc" />
+        </view>
+        <view v-if="showPrice" class="lk-tile" hover-class="lk-tile--hover" @click="openPrice(r)">
+          <view class="lk-tile__main">
+            <view class="lk-tile__label">{{ priceLabel }}</view>
+            <view class="lk-tile__value lk-tile__value--price">{{ price(r.price) }}</view>
+          </view>
+          <l-icon v-if="canTrace" name="chevron-right" :size="28" color="#b6bfcc" />
+        </view>
       </view>
     </view>
-    <l-empty v-if="loaded && !rows.length" />
+    <l-empty v-if="loaded && !rows.length && status !== 'loading'" icon="package-search" :text="keyword ? t('lookup.empty', { text: keyword }) : t('lookup.emptyAll')" />
     <l-load-more v-if="rows.length" :status="status" />
 
     <LookupSettingSheet ref="settingRef" @change="changePrice" />
-    <LookupStockSheet ref="stockRef" />
-    <LookupPriceSheet ref="priceRef" />
-    <LookupImageSheet ref="imageRef" />
+    <LookupDetailSheet ref="detailRef" />
   </view>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onLoad, onReachBottom } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
 import { OrderKind, QuickPrice } from '@web/constants/enums'
 import { getLookupSetting, lookupPriceOptions, searchLookup } from '@/api/lookup'
 import { useTitle } from '@/composables/useTitle'
-import { hasPerm } from '@/store/user'
 import { ensureLogin } from '@/utils/session'
-import { fileUrl } from '@/utils/request'
 import { price, qty } from '@/utils/format'
 import { canViewKind, kindOfPrice } from './lookup'
 import { startVoice, stopVoice, voiceAvailable } from './voice'
 import LookupSettingSheet from './LookupSettingSheet.vue'
-import LookupStockSheet from './LookupStockSheet.vue'
-import LookupPriceSheet from './LookupPriceSheet.vue'
-import LookupImageSheet from './LookupImageSheet.vue'
+import LookupDetailSheet from './LookupDetailSheet.vue'
 
 /**
  * 商品速查（issue #97）：给客户报价时快速查商品的库存和价格。
- * 搜索规则同物料下拉（名称、规格、编码、条码、拼音首字母、去掉分隔符的缩写）；价格列显示个人设置 quickLookup 中选择的一种价格
+ * 搜索规则同物料下拉（名称、规格、编码、条码、拼音首字母、去掉分隔符的缩写），可扫码；价格显示个人设置 quickLookup 中选择的一种价格
  * （与 Web 端「供应链 - 销售 - 商品速查」共用，后端按权限过滤，没有权限只显示数量）。
- * 有商品图片（issue #94）的显示主图缩略图。小程序没有双击：点击商品看图片、点击库存看各仓库 / 批次分布、点击价格看历史参考（进货类价格看进价历史，其他看售价历史），
- * 长按一行弹出全部联查（含售价 / 进价历史、经营历史）
+ * 有商品图片（issue #94）的显示主图缩略图。点「库存」看各仓库 / 批次分布，点「价格」看历史参考（进货类价格看进价历史，其他看售价历史），
+ * 点图片看全部图片；都在同一个详情弹层（LookupDetailSheet）中，用分段切换，经营历史在库存分段中
  */
 const { t } = useI18n()
 useTitle('lookup.entry')
@@ -98,12 +89,13 @@ const voice = voiceAvailable()
 const recording = ref(false)
 
 const settingRef = ref()
-const stockRef = ref()
-const priceRef = ref()
-const imageRef = ref()
+const detailRef = ref()
 
 const selected = computed(() => setting.value || QuickPrice.LAST_SALES)
 const showPrice = computed(() => !!shownPrice.value)
+/** 能看售价或进价历史时价格才可以点开 */
+const canTrace = computed(() => canViewKind(OrderKind.SALES) || canViewKind(OrderKind.PURCHASE))
+const subOf = (r) => [r.spec, r.code].filter(Boolean).join(' · ')
 const priceLabel = computed(() => {
   if (selected.value === QuickPrice.NONE) return t('lookup.noPrice')
   return shownLabel.value || options.value.find((o) => o.type === selected.value)?.label || t('lookup.colPrice')
@@ -143,20 +135,19 @@ async function load(p) {
   }
 }
 
+let searched = ''
 function search() {
   clearTimeout(timer)
+  searched = keyword.value
   load(1)
 }
 
-function onInput() {
+// 边输入边搜索；回车、清空、扫码、语音已经直接搜索过的不重复
+watch(keyword, (v) => {
   clearTimeout(timer)
-  timer = setTimeout(search, 400)
-}
+  if (v !== searched) timer = setTimeout(search, 400)
+})
 
-function clear() {
-  keyword.value = ''
-  search()
-}
 onBeforeUnmount(() => clearTimeout(timer))
 
 function openSetting() {
@@ -168,18 +159,12 @@ function changePrice(type) {
   search()
 }
 
-/** 长按：全部联查 */
-function more(r) {
-  const actions = [
-    { label: t('lookup.actions.image'), run: () => imageRef.value.open(r) },
-    { label: t('lookup.actions.stock'), run: () => stockRef.value.open(r) },
-    canViewKind(OrderKind.SALES) ? { label: t('lookup.actions.sales'), run: () => priceRef.value.open(r, OrderKind.SALES) } : null,
-    canViewKind(OrderKind.PURCHASE) ? { label: t('lookup.actions.purchase'), run: () => priceRef.value.open(r, OrderKind.PURCHASE) } : null,
-    hasPerm('wms:stock:list')
-      ? { label: t('lookup.actions.history'), run: () => uni.navigateTo({ url: `/pkg-wms/stock/history?materialId=${r.materialId}&name=${encodeURIComponent(r.name)}` }) }
-      : null
-  ].filter(Boolean)
-  uni.showActionSheet({ itemList: actions.map((a) => a.label), success: ({ tapIndex }) => actions[tapIndex]?.run() })
+/** 价格历史：没有对应方向的权限时打开另一个方向 */
+function openPrice(r) {
+  if (!canTrace.value) return
+  const kind = kindOfPrice(shownPrice.value)
+  const other = kind === OrderKind.SALES ? OrderKind.PURCHASE : OrderKind.SALES
+  detailRef.value.open(r, canViewKind(kind) ? kind : other)
 }
 
 // ---------------------------------------------------------------- 语音（同声传译插件，见 voice.js）
@@ -209,129 +194,118 @@ function voiceEnd() {
 .lk {
   padding-bottom: env(safe-area-inset-bottom);
 }
+/* 吸顶（--window-top 为 H5 标题栏高度，小程序中为 0） */
 .lk-top {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  padding: 20rpx 24rpx 0;
-}
-.lk-search {
-  flex: 1;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  input {
-    flex: 1;
-  }
-}
-.lk-clear {
-  padding: 0 8rpx 0 16rpx;
-  font-size: 36rpx;
-  color: $l-text-3;
+  position: sticky;
+  top: var(--window-top, 0);
+  z-index: 5;
+  background: $l-bg;
 }
 .lk-voice {
   flex-shrink: 0;
-  padding: 16rpx 20rpx;
-  font-size: 24rpx;
+  display: flex;
+  align-items: center;
+  height: 76rpx;
+  padding: 0 24rpx;
   color: #fff;
   background: $l-primary;
-  border-radius: $l-radius;
+  border-radius: $l-radius-m;
   &--on {
     background: $l-danger;
+  }
+  &__text {
+    margin-left: 8rpx;
+    font-size: 26rpx;
   }
 }
 .lk-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  padding: 16rpx 24rpx;
-}
-.lk-bar-tip {
-  flex: 1;
-  min-width: 0;
-  font-size: 22rpx;
-}
-.lk-head,
-.lk-row {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  padding: 18rpx 24rpx;
-}
-.lk-head {
-  font-size: 24rpx;
-  color: $l-text-3;
-}
-.lk-row {
-  margin: 0 24rpx 12rpx;
-  padding: 20rpx 16rpx;
-  background: #fff;
-  border-radius: $l-radius;
-}
-.lk-c-index {
-  width: 48rpx;
-  flex-shrink: 0;
-  text-align: center;
-  font-size: 24rpx;
-}
-.lk-c-name {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-.lk-name-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.lk-img {
-  flex-shrink: 0;
-  width: 80rpx;
-  height: 80rpx;
-  border-radius: 8rpx;
-  background: #f5f5f5;
-}
-.lk-c-qty {
-  width: 140rpx;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-.lk-c-price {
-  width: 160rpx;
-  flex-shrink: 0;
-  text-align: right;
-}
-.lk-name {
-  font-size: 28rpx;
-  font-weight: 600;
-  word-break: break-all;
-}
-.lk-spec {
-  margin-top: 4rpx;
-  font-size: 22rpx;
-  color: $l-text-3;
-  word-break: break-all;
-}
-.lk-qty {
-  font-size: 30rpx;
-  font-weight: 600;
-  &--zero {
-    color: $l-danger;
+  height: 76rpx;
+  padding: 0 32rpx;
+  font-size: 26rpx;
+  &__label {
+    color: $l-text-3;
+  }
+  &__value {
+    margin: 0 6rpx 0 16rpx;
+    font-weight: 600;
+    color: $l-primary;
   }
 }
-.lk-unit {
-  font-size: 22rpx;
-  color: $l-text-3;
+.lk-denied {
+  margin: 0 24rpx 12rpx;
+  padding: 16rpx 24rpx;
+  border-radius: $l-radius-m;
+  font-size: 26rpx;
+  color: #b56200;
+  background: $l-warning-soft;
 }
-.lk-price {
+.lk-item {
+  margin-top: 0;
+}
+.lk-head {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+.lk-text {
+  flex: 1;
+  min-width: 0;
+}
+.lk-name {
   font-size: 30rpx;
   font-weight: 600;
-  color: $l-primary;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.lk-tiles {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+.lk-tile {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 14rpx 12rpx 14rpx 20rpx;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &--hover {
+    opacity: 0.6;
+  }
+  &__main {
+    flex: 1;
+    min-width: 0;
+  }
+  &__label {
+    font-size: 24rpx;
+    color: $l-text-3;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  &__value {
+    font-size: 40rpx;
+    font-weight: 700;
+    line-height: 1.3;
+    font-family: $l-num;
+    word-break: break-all;
+    &--price {
+      color: $l-primary;
+    }
+    &--zero {
+      font-size: 32rpx;
+      line-height: 52rpx;
+      color: $l-danger;
+    }
+  }
+  &__unit {
+    margin-left: 8rpx;
+    font-size: 24rpx;
+    font-weight: 400;
+    color: $l-text-3;
+  }
 }
 </style>

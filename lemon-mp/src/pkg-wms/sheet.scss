@@ -1,4 +1,4 @@
-/* 底部弹层（components/SearchSheet、PriceRefSheet 共用）：小程序组件样式隔离，各组件分别引入 */
+/* 底部弹层（商品速查 lookup 的弹层共用）：小程序组件样式隔离，各组件分别引入 */
 .ss-mask {
   position: fixed;
   left: 0;
@@ -8,7 +8,7 @@
   z-index: 100;
   display: flex;
   align-items: flex-end;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(15, 25, 45, 0.5);
 }
 .ss-panel {
   width: 100%;
@@ -16,12 +16,12 @@
   display: flex;
   flex-direction: column;
   background: $l-bg;
-  border-radius: 24rpx 24rpx 0 0;
+  border-radius: 32rpx 32rpx 0 0;
   overflow: hidden;
 }
 .ss-title {
   padding: 28rpx 32rpx 0;
-  font-size: 30rpx;
+  font-size: 32rpx;
   font-weight: 600;
 }
 .ss-btn {
@@ -52,8 +52,8 @@
   width: 80rpx;
   height: 80rpx;
   margin-right: 20rpx;
-  border-radius: 8rpx;
-  background: #f5f5f5;
+  border-radius: $l-radius-m;
+  background: $l-fill;
 }
 .ss-name {
   font-size: 28rpx;

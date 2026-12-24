@@ -3,14 +3,17 @@
     <view class="login__brand">
       <image class="login__logo" src="/static/logo.png" mode="aspectFit" />
       <text class="login__name">{{ systemName || t('common.appName') }}</text>
+      <text class="login__slogan">{{ t('common.login.slogan') }}</text>
     </view>
+
+    <view class="login__sheet">
 
     <!-- 绑定了多个租户的账号：选择租户 -->
     <view v-if="mode === 'choose'" class="login__panel">
       <view class="login__subtitle">{{ t('common.login.chooseTenant') }}</view>
       <view v-for="tn in tenants" :key="tn.id" class="login__tenant" @click="choose(tn)">
         <text>{{ tn.name || t('common.login.platformTenant') }}</text>
-        <text class="login__arrow">›</text>
+        <l-icon name="chevron-right" :size="36" color="#b6bfcc" />
       </view>
       <view class="login__link" @click="toBind">{{ t('common.login.otherAccount') }}</view>
     </view>
@@ -19,15 +22,20 @@
     <view v-else-if="mode === 'form'" class="login__panel">
       <view class="login__tip">{{ wechat ? t('common.login.bindTip') : t('common.login.h5Tip') }}</view>
       <view v-if="tenantEnabled" class="login__input">
+        <l-icon name="building-2" :size="40" color="#8893a5" />
         <input v-model="form.tenantName" :placeholder="t('common.login.tenantPh')" placeholder-class="l-placeholder" />
       </view>
       <view class="login__input">
+        <l-icon name="user" :size="40" color="#8893a5" />
         <input v-model="form.username" :placeholder="t('common.login.usernamePh')" placeholder-class="l-placeholder" />
       </view>
       <view class="login__input">
-        <input v-model="form.password" password :placeholder="t('common.login.passwordPh')" placeholder-class="l-placeholder" />
+        <l-icon name="lock" :size="40" color="#8893a5" />
+        <input v-model="form.password" :password="!plain" :placeholder="t('common.login.passwordPh')" placeholder-class="l-placeholder" />
+        <view class="login__eye" @click="plain = !plain"><l-icon :name="plain ? 'eye' : 'eye-off'" :size="40" color="#8893a5" /></view>
       </view>
       <view v-if="needCaptcha" class="login__input login__captcha">
+        <l-icon name="shield" :size="40" color="#8893a5" />
         <input v-model="form.captchaCode" :placeholder="t('common.login.captchaPh')" placeholder-class="l-placeholder" maxlength="8" />
         <image v-if="captchaImage" :src="captchaImage" class="login__captcha-img" mode="aspectFit" @click="refreshCaptcha" />
       </view>
@@ -43,7 +51,8 @@
       <view class="login__link" @click="wechatLogin(true)">{{ t('common.login.otherAccount') }}</view>
     </view>
 
-    <view class="login__foot">{{ t('common.login.agreement') }}</view>
+      <view class="login__foot">{{ t('common.login.agreement') }}</view>
+    </view>
   </view>
 </template>
 
@@ -68,6 +77,8 @@ wechat = true
 /** wechat 微信登录 / form 账号密码 / choose 选择租户 */
 const mode = ref(wechat ? 'wechat' : 'form')
 const busy = ref(false)
+/** 显示密码明文 */
+const plain = ref(false)
 const key = ref('')
 /** 会话标识的获取时间：后端 10 分钟内有效，快过期时提交前重新获取 */
 let keyTime = 0
@@ -176,77 +187,93 @@ function toast(title) {
 
 <style lang="scss">
 .login {
-  min-height: 100vh;
-  padding: 0 56rpx;
-  box-sizing: border-box;
-  background: linear-gradient(180deg, #e6f4ff 0%, #fff 45%);
   display: flex;
   flex-direction: column;
+  min-height: 100vh;
+  background: linear-gradient(160deg, $l-brand-from 10%, $l-brand-to 100%);
   &__brand {
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding-top: 220rpx;
-    padding-bottom: 72rpx;
+    padding: 200rpx 48rpx 80rpx;
+    color: #fff;
   }
   &__logo {
-    width: 128rpx;
-    height: 128rpx;
+    width: 136rpx;
+    height: 136rpx;
   }
   &__name {
-    margin-top: 24rpx;
-    font-size: 40rpx;
+    margin-top: 28rpx;
+    font-size: 44rpx;
     font-weight: 600;
+  }
+  &__slogan {
+    margin-top: 8rpx;
+    font-size: 26rpx;
+    color: rgba(255, 255, 255, 0.72);
+  }
+  &__sheet {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 56rpx 48rpx 0;
+    background: #fff;
+    border-radius: 48rpx 48rpx 0 0;
   }
   &__panel {
     flex: 1;
   }
   &__subtitle {
-    font-size: 30rpx;
-    font-weight: 600;
     margin-bottom: 24rpx;
+    font-size: 34rpx;
+    font-weight: 600;
   }
   &__tip {
-    font-size: 24rpx;
-    color: $l-text-3;
     margin-bottom: 32rpx;
+    font-size: 26rpx;
     line-height: 1.6;
+    color: $l-text-3;
   }
   &__input {
     display: flex;
     align-items: center;
-    height: 96rpx;
+    height: 100rpx;
     margin-bottom: 24rpx;
     padding: 0 28rpx;
-    background: #f5f6f8;
-    border-radius: 48rpx;
+    background: $l-fill;
+    border-radius: $l-radius-m;
     input {
       flex: 1;
-      font-size: 28rpx;
+      min-width: 0;
+      margin-left: 20rpx;
+      font-size: 30rpx;
     }
+  }
+  &__eye {
+    padding: 16rpx 0 16rpx 16rpx;
   }
   &__captcha-img {
     width: 200rpx;
     height: 72rpx;
   }
   &__submit {
+    height: 96rpx;
     margin-top: 40rpx;
+    font-size: 32rpx;
+    line-height: 96rpx;
   }
   &__tenant {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     padding: 32rpx 28rpx;
     margin-bottom: 20rpx;
-    background: #fff;
-    border-radius: $l-radius;
-    box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
+    background: $l-fill;
+    border-radius: $l-radius-m;
     font-size: 30rpx;
   }
-  &__arrow {
-    color: #bfbfbf;
-  }
   &__link {
-    margin-top: 36rpx;
+    margin-top: 32rpx;
     text-align: center;
     font-size: 28rpx;
     color: $l-primary;

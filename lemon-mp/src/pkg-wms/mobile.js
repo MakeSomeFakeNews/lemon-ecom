@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { nextTick, reactive } from 'vue'
 import { t } from '@/locales'
 import { vibrate } from '@/composables/useAction'
 import { materialByBarcode, suggestPutaway } from '@/api/wms'
@@ -11,26 +11,76 @@ import { materialByBarcode, suggestPutaway } from '@/api/wms'
  * 扫码解析：先按库位编码匹配当前仓库的库位，再按物料条码 / 包装条码 / 物料编码查物料；都不匹配时由页面按序列号等处理
  *
  * @param locations 当前仓库的库位选项 [{ id, code, name }]
- * @returns {{ type: 'location', location } | { type: 'material', material, unit, ratio } | { type: 'unknown', code }}
+ * @returns {{ type: 'location', location } | { type: 'material', material, unit, ratio } | { type: 'unknown', code, failed }}
+ *   failed 为 true 表示查询条码的接口失败（断网等），不能当作「没有这个条码」处理
  */
 export async function resolveScan(code, locations = []) {
   const location = locations.find((l) => l.code === code)
   if (location) return { type: 'location', location }
-  const hit = await materialByBarcode(code).catch(() => null)
+  let failed = false
+  const hit = await materialByBarcode(code).catch(() => {
+    failed = true
+    return null
+  })
   if (hit?.material) return { type: 'material', material: hit.material, unit: hit.unit, ratio: Number(hit.ratio) || 1 }
-  return { type: 'unknown', code }
+  return { type: 'unknown', code, failed }
 }
 
-/** 扫码结果提示：显示在扫码框下方，成功短震、失败长震。模板中 tip.text / tip.ok */
+/** 扫码结果提示：显示在扫码框下方，成功短震、失败长震。模板中 tip.text / tip.ok；tip.cls 为结果条 .m-result 的类，每次扫码交替，重新播放闪烁动画 */
 export function useScanTip() {
-  const tip = reactive({ text: '', ok: true })
+  const tip = reactive({ text: '', ok: true, cls: '' })
+  let n = 0
   tip.show = (text, ok = true) => {
     tip.text = text
     tip.ok = ok
+    tip.cls = `m-result--${ok ? 'ok' : 'fail'} m-result--flash${++n % 2}`
     vibrate(ok)
   }
   return tip
 }
+
+/** 连续扫码按扫描的先后逐个处理：前一次还在查询条码时，后一次排队，避免「物料、库位」的先后颠倒 */
+export function useScanQueue(handler) {
+  let last = Promise.resolve()
+  return (code) => {
+    last = last.then(() => handler(code)).catch(() => {})
+    return last
+  }
+}
+
+/**
+ * 把扫到的行滚动到扫码区（.m-head，吸顶）下方；已经完整显示在扫码区和底部操作栏之间时不滚动
+ *
+ * @param id 行元素的 id
+ */
+export async function locateRow(id) {
+  await nextTick()
+  const info = uni.getSystemInfoSync()
+  const windowTop = info.windowTop || 0
+  const footer = uni.upx2px(150)
+  uni.createSelectorQuery()
+    .select(`#${id}`)
+    .boundingClientRect()
+    .select('.m-head')
+    .boundingClientRect()
+    .selectViewport()
+    .scrollOffset(() => {})
+    .exec(([row, head, view]) => {
+      if (!row || !view) return
+      if (row.top >= (head?.bottom || windowTop) && row.bottom <= windowTop + info.windowHeight - footer) return
+      uni.pageScrollTo({ scrollTop: Math.max(0, view.scrollTop + row.top - windowTop - (head?.height || 0) - 8), duration: 200 })
+    })
+}
+
+/** 确认提示，返回是否确认（放弃未保存的录入等） */
+export function confirmDiscard(content) {
+  return new Promise((resolve) =>
+    uni.showModal({ title: t('common.tip'), content, confirmText: t('common.ok'), cancelText: t('common.cancel'), success: (r) => resolve(r.confirm), fail: () => resolve(false) })
+  )
+}
+
+/** 完成比例（进度条宽度） */
+export const percentOf = (n, total) => `${Number(total) > 0 ? Math.min(100, Math.round((Number(n) / Number(total)) * 100)) : 0}%`
 
 /** 四位小数舍入（数量累加时避免浮点误差） */
 export const qty4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000

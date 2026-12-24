@@ -1,160 +1,96 @@
 <template>
   <!-- 运费（与 Web 端销售出库一致）：本公司承担 / 代垫运费（客户承担），付给承运商现付（选付款账户，生成费用支出单）或月结（选承运商，生成应付） -->
-  <view class="m-card">
-    <view class="m-input">
-      <text class="m-input__label">{{ t('wms.sale.freight') }}</text>
-      <input :value="amount" type="digit" :placeholder="t('wms.sale.optional')" placeholder-class="l-placeholder" @blur="(e) => changeAmount(e.detail.value)" />
+  <view>
+    <view class="td-cell" :class="{ 'td-cell--last': !hasFreight }">
+      <text class="td-cell__label">{{ t('wms.sale.freight') }}</text>
+      <input class="td-cell__input" :value="amountText" type="digit" :placeholder="t('wms.sale.optional')" placeholder-style="color:#b6bfcc" @input="onAmount" @blur="onAmountBlur" />
     </view>
-    <block v-if="amount > 0">
-      <picker :range="bearerLabels" :value="bearerIndex" @change="(e) => (bearer = BEARERS[e.detail.value])">
-        <view class="m-input">
-          <text class="m-input__label">{{ t('wms.sale.freightBearer') }}</text>
-          <text class="m-input__value">{{ bearerLabels[bearerIndex] }}</text>
+    <view v-if="hasFreight" class="freight">
+      <picker :range="bearerLabels" :value="bearerIndex" @change="onBearer">
+        <view class="td-cell">
+          <text class="td-cell__label">{{ t('wms.sale.freightBearer') }}</text>
+          <text class="td-cell__value">{{ bearerLabels[bearerIndex] }}</text>
+          <l-icon name="chevron-right" :size="32" color="#b6bfcc" />
         </view>
       </picker>
-      <picker :range="settleLabels" :value="settleIndex" @change="(e) => (settle = SETTLES[e.detail.value])">
-        <view class="m-input">
-          <text class="m-input__label">{{ t('wms.sale.freightSettle') }}</text>
-          <text class="m-input__value">{{ settleLabels[settleIndex] }}</text>
+      <picker :range="settleLabels" :value="settleIndex" @change="onSettle">
+        <view class="td-cell">
+          <text class="td-cell__label">{{ t('wms.sale.freightSettle') }}</text>
+          <text class="td-cell__value">{{ settleLabels[settleIndex] }}</text>
+          <l-icon name="chevron-right" :size="32" color="#b6bfcc" />
         </view>
       </picker>
-      <picker v-if="settle === FreightSettle.CASH" :range="accounts" range-key="label" :value="accountIndex" @change="(e) => (accountId = accounts[e.detail.value]?.id || null)">
-        <view class="m-input">
-          <text class="m-input__label">{{ t('wms.sale.freightAccount') }}</text>
-          <text class="m-input__value" :class="{ 'l-placeholder': !accountId }">{{ accountLabel || t('common.pleaseSelect') }}</text>
+      <picker v-if="isCash" :range="freight.accounts" range-key="label" :value="accountIndex" @change="onAccount">
+        <view class="td-cell">
+          <text class="td-cell__label">{{ t('wms.sale.freightAccount') }}</text>
+          <text class="td-cell__value" :class="{ 'td-cell__value--warn': !accountLabel }">{{ accountLabel || t('common.pleaseSelect') }}</text>
+          <l-icon name="chevron-right" :size="32" color="#b6bfcc" />
         </view>
       </picker>
-      <view class="m-input" @click="carrierOpen = true">
-        <text class="m-input__label">{{ t('wms.sale.freightCarrier') }}</text>
-        <text class="m-input__value" :class="{ 'l-placeholder': !carrier }">
-          {{ carrier ? carrier.title : settle === FreightSettle.MONTHLY ? t('common.pleaseSelect') : t('wms.sale.optional') }}
-        </text>
+      <view class="td-cell td-cell--last" @click="emit('carrier')">
+        <text class="td-cell__label">{{ t('wms.sale.freightCarrier') }}</text>
+        <text class="td-cell__value" :class="{ 'td-cell__value--muted': !freight.carrier && isCash, 'td-cell__value--warn': !freight.carrier && !isCash }">{{ carrierText }}</text>
+        <l-icon name="chevron-right" :size="32" color="#b6bfcc" />
       </view>
-      <view class="freight__hint">{{ hint }}</view>
-    </block>
-    <SearchSheet
-      :open="carrierOpen"
-      :title="t('wms.sale.freightCarrier')"
-      :items="carrierItems"
-      :loading="carrierLoading"
-      :has-more="carrierHasMore"
-      :empty-option="settle === FreightSettle.CASH ? t('wms.sale.freightNoCarrier') : ''"
-      @search="searchCarrier"
-      @more="searchCarrier(carrierKeyword, true)"
-      @select="selectCarrier"
-      @close="carrierOpen = false"
-    />
+    </view>
+    <view v-if="hasFreight" class="freight__hint">{{ hint }}</view>
   </view>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from '@/locales'
-import { OPTION_PAGE_SIZE, carrierOptions, cashAccounts } from '@/api/wms'
 import { FreightBearer, FreightSettle } from '@web/constants/enums'
-import SearchSheet from '../components/SearchSheet.vue'
 
-/**
- * 快速开单的运费：通过 ref 调用 check()（返回错误提示，没有为空串）、payload()（请求中的运费字段，没有运费时为空对象）、reset()。
- * 本公司承担现付生成费用支出单（类别「销售运费」，来源为该出库单），月结生成承运商应付；代垫运费另生成客户应收（应收 = 货款 + 代垫运费）
- */
+/** 运费录入（「更多信息」弹层中）：直接修改 freight（见 freight.js 的 useFreight），carrier 事件由页面打开承运商选择 */
+const props = defineProps({ freight: { type: Object, required: true } })
+const emit = defineEmits(['carrier'])
 const { t } = useI18n()
 const BEARERS = [FreightBearer.COMPANY, FreightBearer.CUSTOMER]
 const SETTLES = [FreightSettle.CASH, FreightSettle.MONTHLY]
 
-const amount = ref(0)
-const bearer = ref(FreightBearer.COMPANY)
-const settle = ref(FreightSettle.CASH)
-const accountId = ref(null)
-const carrier = ref(null)
-const accounts = ref([])
-
+const hasFreight = computed(() => props.freight.amount > 0)
+const isCash = computed(() => props.freight.settle === FreightSettle.CASH)
 const bearerLabels = computed(() => BEARERS.map((b) => t(`wms.sale.freightBearers.${b}`)))
-const bearerIndex = computed(() => Math.max(0, BEARERS.indexOf(bearer.value)))
+const bearerIndex = computed(() => Math.max(0, BEARERS.indexOf(props.freight.bearer)))
 const settleLabels = computed(() => SETTLES.map((s) => t(`wms.sale.freightSettles.${s}`)))
-const settleIndex = computed(() => Math.max(0, SETTLES.indexOf(settle.value)))
-const accountIndex = computed(() => Math.max(0, accounts.value.findIndex((a) => a.id === accountId.value)))
-const accountLabel = computed(() => accounts.value.find((a) => a.id === accountId.value)?.label)
+const settleIndex = computed(() => Math.max(0, SETTLES.indexOf(props.freight.settle)))
+const accountIndex = computed(() => Math.max(0, props.freight.accounts.findIndex((a) => a.id === props.freight.accountId)))
+const accountLabel = computed(() => props.freight.accounts.find((a) => a.id === props.freight.accountId)?.label)
+const carrierText = computed(() => props.freight.carrier?.title || (isCash.value ? t('wms.sale.optional') : t('common.pleaseSelect')))
 const hint = computed(() => {
-  const cash = settle.value === FreightSettle.CASH
-  if (bearer.value === FreightBearer.CUSTOMER) return cash ? t('wms.sale.freightHintCustomerCash') : t('wms.sale.freightHintCustomerMonthly')
-  return cash ? t('wms.sale.freightHintCompanyCash') : t('wms.sale.freightHintCompanyMonthly')
+  if (props.freight.bearer === FreightBearer.CUSTOMER) return isCash.value ? t('wms.sale.freightHintCustomerCash') : t('wms.sale.freightHintCustomerMonthly')
+  return isCash.value ? t('wms.sale.freightHintCompanyCash') : t('wms.sale.freightHintCompanyMonthly')
 })
 
-function changeAmount(v) {
-  const n = Number(v)
-  amount.value = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0
+/** 输入框的文字：输入过程中（如 12.）保持原样，离开时按金额整理 */
+const amountText = ref(props.freight.amount > 0 ? String(props.freight.amount) : '')
+function onAmount(e) {
+  amountText.value = e.detail.value
+  const n = Number(e.detail.value)
+  props.freight.amount = Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0
+}
+function onAmountBlur() {
+  amountText.value = props.freight.amount > 0 ? String(props.freight.amount) : ''
 }
 
-// 有运费时加载付款账户（现金 / 银行末级科目），只有一个时默认选中
-watch(amount, async (v) => {
-  if (!(v > 0) || accounts.value.length) return
-  accounts.value = (await cashAccounts().catch(() => [])) || []
-  if (!accountId.value && accounts.value.length === 1) accountId.value = accounts.value[0].id
-})
-
-const carrierOpen = ref(false)
-const carrierItems = ref([])
-const carrierLoading = ref(false)
-const carrierHasMore = ref(false)
-const carrierKeyword = ref('')
-let carrierPage = 1
-let carrierSeq = 0
-/** 承运商按关键字分页查询，more 为加载下一页 */
-async function searchCarrier(keyword, more = false) {
-  const seq = ++carrierSeq
-  const page = more ? carrierPage + 1 : 1
-  if (!more) carrierKeyword.value = keyword
-  carrierLoading.value = true
-  try {
-    const res = await carrierOptions(keyword, page).catch(() => null)
-    if (seq !== carrierSeq) return
-    const items = (res?.options || []).map((s) => ({ id: s.id, title: `${s.code} ${s.name}` }))
-    carrierPage = page
-    carrierItems.value = more ? [...carrierItems.value, ...items.filter((it) => !carrierItems.value.some((x) => x.id === it.id))] : items
-    carrierHasMore.value = items.length >= OPTION_PAGE_SIZE
-  } finally {
-    if (seq === carrierSeq) carrierLoading.value = false
-  }
-}
-function selectCarrier(item) {
-  carrier.value = item
-  carrierOpen.value = false
-}
-
-function check() {
-  if (!(amount.value > 0)) return ''
-  if (settle.value === FreightSettle.CASH && !accountId.value) return t('wms.sale.freightSelectAccount')
-  if (settle.value === FreightSettle.MONTHLY && !carrier.value) return t('wms.sale.freightSelectCarrier')
-  return ''
-}
-
-function payload() {
-  if (!(amount.value > 0)) return {}
-  return {
-    freight: amount.value,
-    freightBearer: bearer.value,
-    freightSettle: settle.value,
-    freightAccountId: settle.value === FreightSettle.CASH ? accountId.value : null,
-    carrierSupplierId: carrier.value?.id || null
-  }
-}
-
-/** 保存后清空运费（账户、付款方式保留，便于连续开单） */
-function reset() {
-  amount.value = 0
-  carrier.value = null
-}
-
-defineExpose({ check, payload, reset })
+const onBearer = (e) => (props.freight.bearer = BEARERS[e.detail.value])
+const onSettle = (e) => (props.freight.settle = SETTLES[e.detail.value])
+const onAccount = (e) => (props.freight.accountId = props.freight.accounts[e.detail.value]?.id || null)
 </script>
 
 <style lang="scss">
-@import '../mobile.scss';
+@import '../components/trade.scss';
 
-.freight__hint {
-  margin-top: 12rpx;
-  font-size: 24rpx;
-  color: $l-text-3;
+.freight {
+  padding: 0 24rpx;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &__hint {
+    margin-top: 12rpx;
+    font-size: 24rpx;
+    line-height: 36rpx;
+    color: $l-text-3;
+  }
 }
 </style>

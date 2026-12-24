@@ -1,29 +1,28 @@
-/** Quick lookup (lookup.xxx): search, price setting, images, stock by location, selling / purchase price history, trades, price reference */
+/** Quick lookup (lookup.xxx): search, price setting, product sheet (stock by location, selling / purchase price history, images), trades, price reference */
 export default {
   entry: 'Quick Lookup',
-  searchPh: 'Name / spec / initials, keyboard voice input works',
-  voice: 'Voice',
+  searchPh: 'Name / spec / initials / barcode',
   voiceHold: 'Hold to talk',
-  voiceRelease: 'Release to finish',
+  voiceRelease: 'Release',
   voiceFail: 'Nothing recognized',
   voiceDenied: 'Please allow microphone access',
-  colIndex: '#',
-  colName: 'Product',
   colQty: 'Stock',
   colPrice: 'Price',
   noPrice: 'No price',
-  priceDenied: 'No permission for the selected price, showing quantities only',
-  tapTip: 'Tap product for images, stock for locations, price for history; long press for more',
-  actions: {
-    image: 'Product Images',
-    stock: 'Stock by Location',
-    sales: 'Selling Price History',
-    purchase: 'Purchase Price History',
-    history: 'Movement History'
+  priceDenied: 'No permission for this price, showing stock only',
+  showPrice: 'Price shown',
+  empty: 'No products match "{text}". Try the spec, code or initials',
+  emptyAll: 'No products yet. Add them in Materials on the web',
+  noStock: 'Out of stock',
+  tab: {
+    stock: 'Stock',
+    sales: 'Selling',
+    purchase: 'Purchase',
+    image: 'Images'
   },
   setting: {
-    title: 'Displayed Price',
-    tip: 'Choose one price to show in the results, or none to show quantities only. Visible prices depend on your role; grey ones are not permitted',
+    title: 'Price to Show',
+    tip: 'Choose one price for the search results. Your choice is remembered; grey ones are not permitted',
     purchase: 'Purchase',
     cost: 'Cost',
     sales: 'Sales',
@@ -32,29 +31,28 @@ export default {
     saved: 'Saved'
   },
   image: {
-    title: 'Images of {name}',
-    empty: 'No images (upload product images in Materials on the web)'
+    empty: 'No images. Upload them in Materials on the web'
   },
   stock: {
-    title: 'Stock of {name}',
     batch: 'Batch {batch}',
     expiry: 'Expires {date}',
     frozen: 'Frozen {n}',
-    total: 'Total {n}',
-    history: 'Movement History'
+    total: 'All warehouses',
+    excluded: 'Includes {n} in defective or consignment warehouses, which search results leave out',
+    empty: 'No stock in any warehouse',
+    history: 'Movement history'
   },
   price: {
-    title: '{name}',
-    sales: 'Selling',
-    purchase: 'Purchase',
-    recent: 'Last #{n}',
+    recent: 'Last 3 trades',
     latest: 'Latest',
     max: 'Highest',
     min: 'Lowest',
     none: 'No records',
+    noSales: 'No sales yet',
+    noPurchase: 'No purchases yet',
     noPermission: 'No permission to view this price',
-    moreTrades: 'More Trades',
-    moreContent: 'More',
+    moreTrades: 'All trades',
+    moreContent: 'Price reference (quotes, customers…)',
     scope: 'Based on documents you can see; prices are tax-inclusive before discounts'
   },
   trades: {
@@ -63,6 +61,7 @@ export default {
     start: 'Start date',
     end: 'End date',
     keywordPh: 'Partner code, name or phone',
+    empty: 'No matching trades',
     qty: 'Qty {n}',
     prepared: 'Prepared {name}',
     reviewed: 'Reviewed {name}'
@@ -73,11 +72,12 @@ export default {
     quotations: 'Quotes',
     sales: 'Sales',
     purchases: 'Purchases',
-    customerCompare: 'Customers',
-    supplierCompare: 'Suppliers',
+    customerCompare: 'By customer',
+    supplierCompare: 'By supplier',
     noPermission: 'No permission to view price reference',
-    last: 'Latest {price} ({date})',
-    min: 'Lowest {price} ({date})',
-    max: 'Highest {price} ({date})'
+    empty: 'No matching records',
+    last: 'Latest',
+    min: 'Lowest',
+    max: 'Highest'
   }
 }

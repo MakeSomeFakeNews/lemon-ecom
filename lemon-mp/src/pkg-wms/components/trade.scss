@@ -1,0 +1,276 @@
+/* 开单页面（快速开单、快速入库、草稿）的公共样式：页面和组件分别引入（小程序组件样式隔离） */
+
+/* 往来单位 + 仓库：一张卡片两格，下方为「更多信息」摘要 */
+.td-head {
+  margin: 20rpx 24rpx 0;
+  background: #fff;
+  border-radius: $l-radius;
+  box-shadow: $l-shadow;
+  &__row {
+    display: flex;
+  }
+  &__cell {
+    flex: 1;
+    min-width: 0;
+    padding: 24rpx 24rpx 20rpx;
+    box-sizing: border-box;
+    &:active {
+      opacity: 0.6;
+    }
+    &--main {
+      flex: 1.35;
+      border-right: 1rpx solid $l-border;
+    }
+  }
+  &__label {
+    display: flex;
+    align-items: center;
+    gap: 4rpx;
+    font-size: 24rpx;
+    color: $l-text-3;
+  }
+  &__value {
+    display: -webkit-box;
+    margin-top: 6rpx;
+    overflow: hidden;
+    font-size: 28rpx;
+    font-weight: 600;
+    line-height: 40rpx;
+    word-break: break-word;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    &--empty {
+      color: $l-primary;
+    }
+  }
+  &__more {
+    display: flex;
+    align-items: center;
+    height: 80rpx;
+    padding: 0 24rpx;
+    border-top: 1rpx solid $l-border;
+    font-size: 26rpx;
+    color: $l-text-2;
+    &:active {
+      opacity: 0.6;
+    }
+  }
+  &__summary {
+    flex: 1;
+    min-width: 0;
+    margin: 0 8rpx 0 24rpx;
+    overflow: hidden;
+    color: $l-text-3;
+    text-align: right;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+/* 扫码 / 选商品：滚动时吸顶 */
+.td-scan {
+  position: sticky;
+  top: var(--window-top);
+  z-index: 5;
+  padding-bottom: 4rpx;
+  background: $l-bg;
+  &__row {
+    display: flex;
+    align-items: center;
+    padding-right: 24rpx;
+  }
+  &__input {
+    flex: 1;
+    min-width: 0;
+  }
+  &__pick {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 100rpx;
+    height: 100rpx;
+    margin-left: -4rpx;
+    padding: 0 12rpx;
+    box-sizing: border-box;
+    border-radius: $l-radius;
+    font-size: 22rpx;
+    line-height: 30rpx;
+    color: $l-primary;
+    background: $l-primary-soft;
+    &:active {
+      opacity: 0.7;
+    }
+  }
+  &__tip {
+    display: flex;
+    align-items: center;
+    gap: 12rpx;
+    margin: 0 24rpx 16rpx;
+    padding: 14rpx 20rpx;
+    border-radius: $l-radius-m;
+    font-size: 26rpx;
+    color: #0b7d4f;
+    background: $l-success-soft;
+    &--fail {
+      color: #c62f34;
+      background: $l-danger-soft;
+    }
+  }
+  &__text {
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+  }
+}
+
+/* 商品清单、合计卡片 */
+.td-card {
+  margin: 0 24rpx 20rpx;
+  overflow: hidden;
+  background: #fff;
+  border-radius: $l-radius;
+  box-shadow: $l-shadow;
+  &--pad {
+    padding: 8rpx 28rpx 24rpx;
+  }
+  &__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24rpx 28rpx 20rpx;
+    font-size: 30rpx;
+    font-weight: 600;
+  }
+  &__count {
+    font-size: 24rpx;
+    font-weight: 400;
+    color: $l-text-3;
+  }
+}
+
+/* 设置行：左侧名称，右侧值或输入框 */
+.td-cell {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  font-size: 28rpx;
+  border-bottom: 1rpx solid $l-border;
+  &--last {
+    border-bottom: none;
+  }
+  &__label {
+    flex-shrink: 0;
+    max-width: 280rpx;
+    margin-right: 24rpx;
+    color: $l-text-2;
+  }
+  &__value {
+    flex: 1;
+    min-width: 0;
+    padding: 16rpx 0;
+    line-height: 40rpx;
+    text-align: right;
+    word-break: break-word;
+    color: $l-text;
+    &--muted {
+      color: $l-text-3;
+    }
+    &--warn {
+      color: #b56200;
+    }
+    &--strong {
+      font-family: $l-num;
+      font-weight: 600;
+    }
+    &--good {
+      color: $l-success;
+    }
+  }
+  &__input {
+    flex: 1;
+    min-width: 0;
+    height: 88rpx;
+    font-size: 28rpx;
+    text-align: right;
+  }
+  &__suffix {
+    margin-left: 8rpx;
+    color: $l-text-3;
+  }
+}
+
+/* 抹零 */
+.td-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 16rpx;
+  margin-top: 16rpx;
+  &__item {
+    height: 72rpx;
+    padding: 0 28rpx;
+    border-radius: 36rpx;
+    font-size: 26rpx;
+    line-height: 72rpx;
+    color: $l-primary;
+    background: $l-primary-soft;
+    &:active {
+      opacity: 0.7;
+    }
+    &--clear {
+      color: $l-text-2;
+      background: $l-fill;
+    }
+  }
+}
+
+/* 底部：合计 + 保存；有两个保存按钮（存草稿、保存并审核）时合计单独一行 */
+.td-total {
+  flex: 1.1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  &__line {
+    display: flex;
+    align-items: baseline;
+    font-size: 24rpx;
+    line-height: 48rpx;
+    color: $l-text-2;
+    white-space: nowrap;
+  }
+  &__amount {
+    margin-left: 8rpx;
+    font-size: 40rpx;
+    font-weight: 600;
+    font-family: $l-num;
+    color: $l-text;
+  }
+  &__sub {
+    overflow: hidden;
+    font-size: 22rpx;
+    line-height: 32rpx;
+    color: $l-text-3;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+.td-footer--stack {
+  flex-wrap: wrap;
+  .td-total {
+    flex: none;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+}
+.td-footer-space--stack {
+  height: calc(204rpx + env(safe-area-inset-bottom));
+}
+.td-pick {
+  min-width: 280rpx;
+  padding: 0 40rpx;
+}

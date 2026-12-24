@@ -31,32 +31,34 @@ const tone = computed(() => TONES[props.color] || 'default')
 <style lang="scss">
 .l-tag {
   display: inline-block;
-  padding: 2rpx 14rpx;
-  border-radius: 8rpx;
+  flex-shrink: 0;
+  padding: 0 14rpx;
+  border-radius: $l-radius-s;
   font-size: 22rpx;
-  line-height: 36rpx;
+  font-weight: 500;
+  line-height: 38rpx;
   white-space: nowrap;
   color: $l-text-2;
-  background: #f5f5f5;
+  background: $l-fill;
   &--success {
-    color: #389e0d;
-    background: #f6ffed;
+    color: #0b7d4f;
+    background: $l-success-soft;
   }
   &--danger {
-    color: #cf1322;
-    background: #fff1f0;
+    color: #c62f34;
+    background: $l-danger-soft;
   }
   &--warning {
-    color: #d46b08;
-    background: #fff7e6;
+    color: #b56200;
+    background: $l-warning-soft;
   }
   &--primary {
-    color: #0958d9;
-    background: #e6f4ff;
+    color: #0b5cd6;
+    background: $l-primary-soft;
   }
   &--purple {
-    color: #531dab;
-    background: #f9f0ff;
+    color: #5a42bd;
+    background: $l-purple-soft;
   }
 }
 </style>

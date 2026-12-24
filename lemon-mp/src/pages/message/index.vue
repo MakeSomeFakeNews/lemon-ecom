@@ -1,25 +1,28 @@
 <template>
   <view>
-    <view class="msg__bar">
+    <view class="l-sticky msg__bar">
       <l-segmented v-model="tab" :options="tabs" class="msg__seg" @change="paged.refresh()" />
-      <text class="msg__all" @click="readAll">{{ t('common.message.readAll') }}</text>
+      <view class="msg__all" @click="readAll"><l-icon name="circle-check" :size="32" color="#1677ff" /><text class="msg__all-text">{{ t('common.message.readAll') }}</text></view>
     </view>
     <!-- 通知公告：有未读时提示，点击进入公告列表 -->
     <view v-if="noticeUnread" class="msg__notice" @click="openNotices">
+      <l-icon name="megaphone" :size="40" color="#b56200" />
       <text class="msg__notice-title">{{ t('notice.title') }}</text>
       <text class="msg__notice-count">{{ t('notice.unreadN', { n: noticeUnread }) }}</text>
-      <text class="msg__notice-arrow">›</text>
+      <l-icon name="chevron-right" :size="32" color="#b56200" />
     </view>
-    <view v-for="m in paged.list" :key="m.id" class="l-item" @click="open(m)">
-      <view class="l-item__head">
-        <view v-if="!m.readFlag" class="msg__dot" />
-        <text class="l-item__title">{{ m.title }}</text>
-        <l-tag v-if="m.category" :text="dictText(dict.sys_message_category, m.category)" :color="dictColor(dict.sys_message_category, m.category)" />
+    <l-skeleton v-if="!paged.loaded" />
+    <view v-for="m in paged.list" :key="m.id" class="l-item msg__item" @click="open(m)">
+      <view class="msg__icon" :class="{ 'msg__icon--read': m.readFlag }"><l-icon :name="ICONS[m.category] || 'bell'" :size="40" :color="m.readFlag ? '#8893a5' : '#1677ff'" /></view>
+      <view class="msg__main">
+        <view class="l-item__head">
+          <text class="l-item__title" :class="{ 'msg__title--read': m.readFlag }">{{ m.title }}</text>
+          <text class="msg__time">{{ shortTime(m.createTime) }}</text>
+        </view>
+        <view v-if="m.content" class="l-item__desc msg__content">{{ m.content }}</view>
       </view>
-      <view v-if="m.content" class="l-item__desc msg__content">{{ m.content }}</view>
-      <view class="l-item__desc">{{ shortTime(m.createTime) }}</view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length" />
+    <l-empty v-if="paged.loaded && !paged.list.length" icon="bell" />
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />
   </view>
 </template>
@@ -33,7 +36,6 @@ import { noticeUnreadCount } from '@/api/notice'
 import { usePaged } from '@/composables/usePaged'
 import { runAction } from '@/composables/useAction'
 import { useTitle } from '@/composables/useTitle'
-import { dictColor, dictText, useDict } from '@/store/dict'
 import { ensureLogin } from '@/utils/session'
 import { setMessageBadge } from '@/utils/tabbar'
 import { shortTime } from '@/utils/format'
@@ -41,7 +43,8 @@ import { entryOfLink, openEntry } from '@/config/entries'
 
 const { t } = useI18n()
 useTitle('common.tab.message')
-const dict = useDict('sys_message_category')
+/** 消息分类的图标 */
+const ICONS = { APPROVAL: 'clipboard-check', NOTICE: 'megaphone', ALERT: 'triangle-alert', REMIND: 'clock', SYSTEM: 'info' }
 const tab = ref('unread')
 const tabs = computed(() => [
   { label: t('common.message.unread'), value: 'unread' },
@@ -95,51 +98,74 @@ function readAll() {
   &__bar {
     display: flex;
     align-items: center;
-    background: #fff;
-    position: sticky;
-    top: 0;
-    z-index: 5;
   }
   &__seg {
     flex: 1;
   }
   &__all {
-    padding: 0 28rpx;
+    display: flex;
+    align-items: center;
+    padding: 20rpx 28rpx 0 0;
+  }
+  &__all-text {
+    margin-left: 8rpx;
     font-size: 26rpx;
     color: $l-primary;
-  }
-  &__dot {
-    width: 14rpx;
-    height: 14rpx;
-    border-radius: 50%;
-    background: $l-danger;
   }
   &__notice {
     display: flex;
     align-items: center;
-    gap: 16rpx;
-    margin: 16rpx 24rpx 0;
+    margin: 20rpx 24rpx 0;
     padding: 24rpx 28rpx;
-    border-radius: 12rpx;
-    background: #fff7e6;
+    border-radius: $l-radius;
+    background: $l-warning-soft;
   }
   &__notice-title {
     flex: 1;
-    font-size: 28rpx;
+    margin-left: 20rpx;
     font-weight: 600;
-    color: #d46b08;
+    color: #b56200;
   }
   &__notice-count {
+    margin-right: 8rpx;
     font-size: 26rpx;
-    color: #d46b08;
+    color: #b56200;
   }
-  &__notice-arrow {
-    font-size: 34rpx;
-    color: #d46b08;
+  &__item {
+    display: flex;
+  }
+  &__icon {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 80rpx;
+    height: 80rpx;
+    margin-right: 24rpx;
+    border-radius: $l-radius-m;
+    background: $l-primary-soft;
+    &--read {
+      background: $l-fill;
+    }
+  }
+  &__main {
+    flex: 1;
+    min-width: 0;
+  }
+  &__title--read {
+    font-weight: 400;
+    color: $l-text-2;
+  }
+  &__time {
+    flex-shrink: 0;
+    font-size: 24rpx;
+    color: $l-text-3;
   }
   &__content {
-    color: $l-text-2;
-    font-size: 26rpx;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
   }
 }
 </style>

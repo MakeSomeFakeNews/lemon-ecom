@@ -1,14 +1,16 @@
 <template>
   <view class="l-empty">
-    <text class="l-empty__icon">○</text>
+    <view class="l-empty__icon"><l-icon :name="icon" :size="72" color="#9fb2cf" :stroke="1.5" /></view>
     <text class="l-empty__text">{{ text || t('common.empty') }}</text>
+    <view v-if="$slots.default" class="l-empty__action"><slot /></view>
   </view>
 </template>
 
 <script setup>
 import { useI18n } from '@/locales'
 
-defineProps({ text: String })
+/** 空状态：说明现在为什么是空的、可以做什么；操作按钮放在默认插槽 */
+defineProps({ text: String, icon: { type: String, default: 'inbox' } })
 const { t } = useI18n()
 </script>
 
@@ -17,16 +19,25 @@ const { t } = useI18n()
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 96rpx 0;
-  color: $l-text-3;
+  padding: 120rpx 48rpx;
   &__icon {
-    font-size: 72rpx;
-    line-height: 1;
-    margin-bottom: 16rpx;
-    color: #d9d9d9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 144rpx;
+    height: 144rpx;
+    margin-bottom: 24rpx;
+    border-radius: 50%;
+    background: #e9eef7;
   }
   &__text {
     font-size: 26rpx;
+    line-height: 1.6;
+    text-align: center;
+    color: $l-text-3;
+  }
+  &__action {
+    margin-top: 32rpx;
   }
 }
 </style>

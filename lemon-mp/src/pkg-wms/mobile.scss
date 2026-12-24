@@ -1,10 +1,11 @@
-/* 扫码作业页面的公共样式 */
+/* 扫码作业、开单页面的公共样式（页面与组件分别引入） */
 .m-card {
   margin: 20rpx 24rpx;
-  padding: 24rpx 28rpx;
+  padding: 28rpx;
   background: #fff;
   border-radius: $l-radius;
   border: 4rpx solid transparent;
+  box-shadow: $l-shadow;
   &--active {
     border-color: $l-primary;
   }
@@ -17,8 +18,10 @@
 }
 .m-title {
   flex: 1;
+  min-width: 0;
   font-size: 30rpx;
   font-weight: 600;
+  line-height: 1.4;
   word-break: break-all;
 }
 /* 一行左右两端：左侧长文字换行，右侧（日期等）不换行、不被挤压 */
@@ -32,7 +35,7 @@
   white-space: nowrap;
 }
 .m-sub {
-  margin-top: 8rpx;
+  margin-top: 6rpx;
   font-size: 24rpx;
   color: $l-text-3;
 }
@@ -41,12 +44,17 @@
   font-size: 26rpx;
   color: $l-primary;
 }
+/* 扫码结果提示条 */
 .m-tip {
-  margin: -8rpx 24rpx 8rpx;
+  margin: 0 24rpx 20rpx;
+  padding: 18rpx 24rpx;
+  border-radius: $l-radius-m;
   font-size: 26rpx;
-  color: $l-success;
+  color: #0b7d4f;
+  background: $l-success-soft;
   &--fail {
-    color: $l-danger;
+    color: #c62f34;
+    background: $l-danger-soft;
   }
 }
 .m-current {
@@ -61,11 +69,11 @@
   display: flex;
   align-items: center;
   margin-top: 16rpx;
-  padding: 0 20rpx;
-  height: 72rpx;
-  border: 1rpx solid #d9d9d9;
-  border-radius: 12rpx;
+  padding: 0 24rpx;
+  height: 80rpx;
+  border-radius: $l-radius-m;
   font-size: 28rpx;
+  background: $l-fill;
   &__label {
     flex-shrink: 0;
     margin-right: 16rpx;
@@ -74,10 +82,11 @@
   input,
   .m-input__value {
     flex: 1;
+    min-width: 0;
     font-size: 28rpx;
   }
   &--disabled {
-    background: #fafafa;
+    opacity: 0.6;
   }
 }
 .m-serials {
@@ -91,13 +100,36 @@
 }
 .m-serial {
   padding: 4rpx 16rpx;
-  border-radius: 8rpx;
-  background: #f5f5f5;
+  border-radius: $l-radius-s;
+  background: $l-fill;
   color: $l-text;
   font-size: 24rpx;
   &::after {
     content: ' ×';
     color: $l-text-3;
+  }
+}
+/* 数量步进：- 数字 + */
+.m-stepper {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &__btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 76rpx;
+    height: 76rpx;
+  }
+  &__input {
+    width: 108rpx;
+    height: 76rpx;
+    font-size: 32rpx;
+    font-weight: 600;
+    font-family: $l-num;
+    text-align: center;
   }
 }
 .m-footer-info {
@@ -108,7 +140,9 @@
   color: $l-text-2;
   .m-strong {
     margin: 0 8rpx;
-    font-size: 32rpx;
+    font-size: 38rpx;
+    font-weight: 600;
+    font-family: $l-num;
     color: $l-text;
   }
 }
@@ -117,5 +151,241 @@
   font-weight: 600;
 }
 .qty-short {
-  color: #fa8c16;
+  color: $l-warning;
+}
+/* ---- 扫码作业（收货、上架、盘点）---- */
+/* 吸顶的扫码区：扫码框 + 上次扫码结果，滚动时一直可见（--window-top 为 H5 标题栏高度，小程序中为 0） */
+.m-head {
+  position: sticky;
+  top: var(--window-top, 0);
+  z-index: 5;
+  padding: 1rpx 0 8rpx;
+  background: $l-bg;
+}
+/* 扫码结果：整条实色，远看也能分辨成功 / 失败；每次扫码闪一下 */
+.m-result {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: -4rpx 24rpx 12rpx;
+  padding: 18rpx 24rpx;
+  border-radius: $l-radius-m;
+  font-size: 28rpx;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #fff;
+  word-break: break-all;
+  &--ok {
+    background: $l-success;
+  }
+  &--fail {
+    background: $l-danger;
+  }
+  &--flash0 {
+    animation: m-flash0 0.35s ease-out;
+  }
+  &--flash1 {
+    animation: m-flash1 0.35s ease-out;
+  }
+  &__text {
+    flex: 1;
+    min-width: 0;
+  }
+}
+@keyframes m-flash0 {
+  from {
+    opacity: 0.2;
+  }
+}
+@keyframes m-flash1 {
+  from {
+    opacity: 0.2;
+  }
+}
+/* 当前库位 / 筛选条件：图标 + 文字 + 清除 */
+.m-bar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin: 0 24rpx;
+  min-height: 72rpx;
+  font-size: 26rpx;
+  color: $l-text-2;
+  &__text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  &__strong {
+    font-weight: 600;
+    color: $l-text;
+  }
+  &__act {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 72rpx;
+    padding: 0 8rpx;
+    color: $l-primary;
+  }
+}
+/* 进度：大数字 + 进度条 */
+.m-progress {
+  margin-top: 20rpx;
+  &__nums {
+    display: flex;
+    align-items: baseline;
+    font-size: 24rpx;
+    color: $l-text-3;
+  }
+  &__label {
+    flex: 1;
+    min-width: 0;
+  }
+  &__value {
+    font-size: 44rpx;
+    font-weight: 700;
+    line-height: 1.2;
+    font-family: $l-num;
+    color: $l-text;
+  }
+  &__total {
+    margin-left: 8rpx;
+    font-size: 28rpx;
+    font-family: $l-num;
+  }
+  &__track {
+    height: 12rpx;
+    margin-top: 12rpx;
+    border-radius: 6rpx;
+    background: $l-fill;
+    overflow: hidden;
+  }
+  &__bar {
+    height: 100%;
+    border-radius: 6rpx;
+    background: $l-primary;
+    transition: width 0.2s;
+    &--done {
+      background: $l-success;
+    }
+  }
+}
+/* 选择行：标签 + 值 + 箭头，整行可点 */
+.m-pick {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  min-height: 80rpx;
+  margin-top: 16rpx;
+  padding: 0 24rpx;
+  border-radius: $l-radius-m;
+  font-size: 28rpx;
+  background: $l-fill;
+  &__label {
+    flex-shrink: 0;
+    color: $l-text-3;
+  }
+  &__value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: right;
+    font-weight: 500;
+    &--empty {
+      font-weight: 400;
+      color: $l-text-4;
+    }
+  }
+}
+/* 作业行：左侧商品，右侧已完成 / 应完成，下面为数量步进 */
+.m-work {
+  &__name {
+    font-size: 30rpx;
+    font-weight: 600;
+    line-height: 1.4;
+    word-break: break-all;
+  }
+  &__count {
+    flex-shrink: 0;
+    font-size: 26rpx;
+    font-family: $l-num;
+    color: $l-text-3;
+    text-align: right;
+  }
+  &__done {
+    font-size: 40rpx;
+    font-weight: 700;
+    line-height: 1.2;
+    color: $l-text;
+    &--ok {
+      color: $l-success;
+    }
+    &--zero {
+      color: $l-text-4;
+    }
+  }
+  &__act {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16rpx;
+    margin-top: 16rpx;
+  }
+  &__meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10rpx;
+  }
+}
+/* 行内的小操作（收满、与账面一致），触控区 72rpx */
+.m-mini {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 72rpx;
+  padding: 0 24rpx;
+  border-radius: $l-radius-m;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: $l-primary;
+  background: $l-primary-soft;
+}
+/* 已扫描的序列号：点击移除 */
+.m-sn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  min-height: 56rpx;
+  padding: 0 16rpx;
+  border-radius: $l-radius-s;
+  font-size: 24rpx;
+  color: $l-text;
+  background: $l-fill;
+}
+/* 底部操作栏左侧的数字 */
+.m-foot-stat {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 140rpx;
+  max-width: 240rpx;
+  font-size: 22rpx;
+  line-height: 1.3;
+  color: $l-text-3;
+  &__value {
+    font-size: 40rpx;
+    font-weight: 700;
+    line-height: 1.1;
+    font-family: $l-num;
+    color: $l-text;
+  }
 }

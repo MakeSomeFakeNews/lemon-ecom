@@ -8,6 +8,7 @@ export default {
     mine: 'Me'
   },
   group: {
+    ecom: 'E-commerce',
     office: 'Office',
     sales: 'Sales',
     warehouse: 'Warehouse'
@@ -52,6 +53,16 @@ export default {
   serverError: 'Server error ({status})',
   onlyOnPc: 'Please handle this item on a computer',
   hello: 'Hello, {name}',
+  greeting: {
+    morning: 'Good morning, {name}',
+    noon: 'Good afternoon, {name}',
+    afternoon: 'Good afternoon, {name}',
+    evening: 'Good evening, {name}'
+  },
+  expand: 'Show all {n}',
+  collapse: 'Collapse',
+  pcOnly: 'Desktop',
+  version: 'Version {v}',
   todo: 'To-dos',
   noTodo: 'Nothing to do',
   business: 'Business overview',
@@ -59,6 +70,7 @@ export default {
   noEntries: 'No features available. Please ask your administrator for access',
   pickImage: 'Add image',
   login: {
+    slogan: 'Orders, stock and approvals on the go',
     title: 'Sign in',
     wechat: 'Sign in with WeChat',
     otherAccount: 'Use another account',

@@ -1,28 +1,29 @@
 <template>
-  <view v-if="visible" class="ss-mask" @click.self="close">
-    <view class="ss-panel">
-      <view class="ss-title">{{ t('wms.sale.refTitle', { name: material?.materialName || '' }) }}</view>
-      <view class="pr-tip l-muted">{{ t('wms.sale.refTip') }}</view>
-      <scroll-view scroll-y class="ss-list">
-        <view v-if="loading" class="ss-loading l-muted">{{ t('common.loading') }}</view>
-        <view v-else-if="!allowed" class="ss-loading l-muted">{{ t('wms.sale.refNoPermission') }}</view>
-        <block v-else>
-          <view v-for="sec in sections" :key="sec.key">
-            <view class="pr-section">{{ sec.title }}</view>
-            <view v-for="(r, i) in sec.rows" :key="i" class="ss-row" @click="pick(r.price)">
-              <view class="pr-row">
-                <text class="ss-name">{{ r.bizDate }}{{ sec.showPartner ? ` · ${r.partnerName}` : '' }}</text>
-                <text class="pr-price">{{ price(r.price) }}</text>
-              </view>
-              <text class="ss-sub">{{ [r.docNo, t('wms.sale.refQty', { n: qty(r.qty) })].filter(Boolean).join(' · ') }}</text>
-            </view>
-            <view v-if="!sec.rows.length" class="pr-empty l-muted">{{ t('common.empty') }}</view>
-          </view>
-        </block>
-      </scroll-view>
-      <view class="ss-cancel" @click="close">{{ t('common.cancel') }}</view>
+  <l-popup v-model:show="visible" :title="t('wms.sale.priceRef')" height="75vh">
+    <view v-if="material" class="pr-goods">
+      <l-thumb :src="material.imageUrl" :size="80" />
+      <view class="pr-goods__text">
+        <view class="pr-goods__name">{{ material.materialName }}</view>
+        <view class="pr-goods__tip">{{ t('wms.sale.refTip') }}</view>
+      </view>
     </view>
-  </view>
+    <view v-if="loading" class="pr-hint">{{ t('common.loading') }}</view>
+    <l-empty v-else-if="!allowed" icon="lock" :text="t('wms.sale.refNoPermission')" />
+    <block v-else>
+      <view v-for="sec in sections" :key="sec.key" class="pr-section">
+        <view class="pr-section__title">{{ sec.title }}</view>
+        <view v-for="(r, i) in sec.rows" :key="i" class="pr-row" @click="pick(r.price)">
+          <view class="pr-row__text">
+            <view v-if="sec.showPartner" class="pr-row__name">{{ r.partnerName }}</view>
+            <view class="pr-row__date" :class="{ 'pr-row__name': !sec.showPartner }">{{ r.bizDate }} · {{ t('wms.sale.refQty', { n: qty(r.qty) }) }}</view>
+            <view v-if="r.docNo" class="pr-row__date">{{ r.docNo }}</view>
+          </view>
+          <text class="pr-row__price">{{ price(r.price) }}</text>
+        </view>
+        <view v-if="!sec.rows.length" class="pr-hint">{{ t('trade.form.noHistory') }}</view>
+      </view>
+    </block>
+  </l-popup>
 </template>
 
 <script setup>
@@ -33,7 +34,7 @@ import { price, qty } from '@/utils/format'
 
 /**
  * 简化的价格参考（与 Web 端 PriceReference 相同的接口，只取销售历史）：该客户的历史售价、最近售价（全部客户），点击价格选用。
- * 价格为含税、基本单位、本位币。用法：ref.open({ materialId, materialName, partnerId })，监听 pick(price)
+ * 价格为含税、基本单位、本位币。用法：ref.open({ materialId, materialName, imageUrl, partnerId })，监听 pick(price)
  */
 const emit = defineEmits(['pick'])
 const { t } = useI18n()
@@ -94,31 +95,74 @@ defineExpose({
 </script>
 
 <style lang="scss">
-@import '../sheet.scss';
-
-.pr-tip {
-  padding: 8rpx 32rpx 16rpx;
-  font-size: 24rpx;
+.pr-goods {
+  display: flex;
+  align-items: center;
+  padding: 20rpx;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &__text {
+    flex: 1;
+    min-width: 0;
+    margin-left: 20rpx;
+  }
+  &__name {
+    font-size: 28rpx;
+    font-weight: 600;
+    line-height: 40rpx;
+  }
+  &__tip {
+    margin-top: 4rpx;
+    font-size: 24rpx;
+    line-height: 34rpx;
+    color: $l-text-3;
+  }
 }
 .pr-section {
-  padding: 16rpx 32rpx 12rpx;
-  font-size: 26rpx;
-  font-weight: 600;
-  color: $l-text-2;
+  margin-top: 28rpx;
+  &__title {
+    font-size: 26rpx;
+    font-weight: 600;
+    color: $l-text-2;
+  }
 }
 .pr-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
+  min-height: 104rpx;
+  padding: 18rpx 0;
+  box-sizing: border-box;
+  border-bottom: 1rpx solid $l-border;
+  &:active {
+    opacity: 0.6;
+  }
+  &__text {
+    flex: 1;
+    min-width: 0;
+    margin-right: 20rpx;
+  }
+  &__date {
+    font-size: 24rpx;
+    line-height: 36rpx;
+    color: $l-text-3;
+  }
+  &__name {
+    font-size: 28rpx;
+    line-height: 40rpx;
+    color: $l-text;
+    word-break: break-word;
+  }
+  &__price {
+    flex-shrink: 0;
+    font-size: 34rpx;
+    font-weight: 600;
+    font-family: $l-num;
+    color: $l-primary;
+  }
 }
-.pr-price {
-  font-size: 30rpx;
-  font-weight: 600;
-  color: $l-primary;
-}
-.pr-empty {
-  padding: 0 32rpx 16rpx;
+.pr-hint {
+  padding: 28rpx 0;
   font-size: 24rpx;
+  color: $l-text-3;
 }
 </style>

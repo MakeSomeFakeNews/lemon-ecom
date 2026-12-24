@@ -1,40 +1,40 @@
 <template>
   <view>
-    <!-- 条件：日期范围、单位编号 / 名称 / 电话 -->
-    <view class="m-card">
-      <view class="m-title">{{ name }}</view>
+    <!-- 条件：单位编号 / 名称 / 电话、日期范围 -->
+    <view class="lt-top">
+      <l-search v-model="keyword" :placeholder="t('lookup.trades.keywordPh')" @search="paged.refresh()" />
       <view class="lt-dates">
-        <picker mode="date" :value="start" @change="(e) => change('start', e.detail.value)">
-          <view class="lt-date" :class="{ 'l-placeholder': !start }">{{ start || t('lookup.trades.start') }}</view>
+        <picker mode="date" :value="start" :end="end" class="lt-date" @change="change('start', $event.detail.value)">
+          <view class="lt-date__value" :class="{ 'lt-date__value--empty': !start }">{{ start || t('lookup.trades.start') }}</view>
         </picker>
-        <text class="l-muted">—</text>
-        <picker mode="date" :value="end" @change="(e) => change('end', e.detail.value)">
-          <view class="lt-date" :class="{ 'l-placeholder': !end }">{{ end || t('lookup.trades.end') }}</view>
+        <text class="lt-to">{{ t('wms.history.to') }}</text>
+        <picker mode="date" :value="end" :start="start" class="lt-date" @change="change('end', $event.detail.value)">
+          <view class="lt-date__value" :class="{ 'lt-date__value--empty': !end }">{{ end || t('lookup.trades.end') }}</view>
         </picker>
-        <text v-if="start || end" class="m-link" @click="clearDates">{{ t('wms.common.clear') }}</text>
+        <view v-if="start || end" class="lt-clear" @click="clearDates"><l-icon name="circle-x" :size="36" color="#8893a5" /></view>
       </view>
-      <view class="l-search lt-search">
-        <input v-model="keyword" :placeholder="t('lookup.trades.keywordPh')" placeholder-class="l-placeholder" confirm-type="search" @confirm="paged.refresh()" />
-        <text class="m-link" @click="paged.refresh()">{{ t('common.search') }}</text>
-      </view>
+      <view class="lt-name">{{ name }}</view>
     </view>
 
+    <l-skeleton v-if="!paged.loaded" />
     <!-- 明细：日期、数量、单价、单位名称、单位编号、制单、复核 -->
-    <view v-for="(r, i) in paged.list" :key="`${r.docId}-${i}`" class="m-card">
-      <view class="m-row">
-        <text class="m-grow">{{ r.bizDate }}</text>
-        <text class="lt-price">{{ price(r.price) }}</text>
+    <view v-for="(r, i) in paged.list" :key="`${r.docId}-${i}`" class="m-card lt-item">
+      <view class="m-row lt-row">
+        <view class="m-grow">
+          <view class="lt-partner">{{ r.partnerName }}</view>
+          <view class="m-sub">{{ r.bizDate }} · {{ r.partnerCode }}</view>
+        </view>
+        <view class="lt-right">
+          <view class="lt-price">{{ price(r.price) }}</view>
+          <view class="m-sub">{{ t('lookup.trades.qty', { n: qty(r.qty) }) }}</view>
+        </view>
       </view>
-      <view class="m-row m-sub">
-        <text class="m-grow">{{ r.partnerName }} · {{ r.partnerCode }}</text>
-        <text class="m-nowrap">{{ t('lookup.trades.qty', { n: qty(r.qty) }) }}</text>
-      </view>
-      <view class="m-row m-sub">
-        <text class="m-grow">{{ r.docNo }}</text>
-        <text class="m-nowrap">{{ [r.createByName ? t('lookup.trades.prepared', { name: r.createByName }) : '', r.postByName ? t('lookup.trades.reviewed', { name: r.postByName }) : ''].filter(Boolean).join(' · ') }}</text>
+      <view class="lt-foot">
+        <text class="m-nowrap">{{ r.docNo }}</text>
+        <text class="lt-people">{{ peopleOf(r) }}</text>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length" />
+    <l-empty v-if="paged.loaded && !paged.list.length && paged.status !== 'loading'" icon="receipt-text" :text="t('lookup.trades.empty')" />
     <l-load-more v-if="paged.list.length" :status="paged.status" />
   </view>
 </template>
@@ -53,6 +53,8 @@ import { price, qty } from '@/utils/format'
  * 参数：materialId、kind（SALES / PURCHASE）、name（显示用）
  */
 const { t } = useI18n()
+const peopleOf = (r) =>
+  [r.createByName ? t('lookup.trades.prepared', { name: r.createByName }) : '', r.postByName ? t('lookup.trades.reviewed', { name: r.postByName }) : ''].filter(Boolean).join(' · ')
 const materialId = ref(null)
 const kind = ref(OrderKind.SALES)
 const name = ref('')
@@ -91,29 +93,79 @@ function clearDates() {
 <style lang="scss">
 @import '../mobile.scss';
 
+.lt-top {
+  position: sticky;
+  top: var(--window-top, 0);
+  z-index: 5;
+  background: $l-bg;
+}
 .lt-dates {
   display: flex;
   align-items: center;
-  gap: 16rpx;
-  margin-top: 16rpx;
+  padding: 16rpx 24rpx 0;
 }
 .lt-date {
-  padding: 12rpx 20rpx;
-  font-size: 26rpx;
-  background: $l-bg;
-  border-radius: $l-radius;
-}
-.lt-search {
-  display: flex;
-  align-items: center;
-  margin: 16rpx 0 0;
-  input {
-    flex: 1;
+  flex: 1;
+  min-width: 0;
+  &__value {
+    height: 72rpx;
+    border-radius: $l-radius-m;
+    font-size: 26rpx;
+    line-height: 72rpx;
+    text-align: center;
+    background: #fff;
+    &--empty {
+      color: $l-text-3;
+    }
   }
 }
-.lt-price {
+.lt-to {
+  padding: 0 16rpx;
+  font-size: 26rpx;
+  color: $l-text-3;
+}
+.lt-clear {
+  display: flex;
+  align-items: center;
+  height: 72rpx;
+  padding-left: 20rpx;
+}
+.lt-name {
+  padding: 20rpx 32rpx 12rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.lt-item {
+  margin-top: 0;
+}
+.lt-row {
+  align-items: flex-start;
+}
+.lt-partner {
   font-size: 30rpx;
   font-weight: 600;
+  line-height: 1.4;
+}
+.lt-right {
+  flex-shrink: 0;
+  text-align: right;
+}
+.lt-price {
+  font-size: 40rpx;
+  font-weight: 700;
+  line-height: 1.1;
+  font-family: $l-num;
   color: $l-primary;
+}
+.lt-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4rpx 20rpx;
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid $l-border;
+  font-size: 24rpx;
+  color: $l-text-3;
 }
 </style>
