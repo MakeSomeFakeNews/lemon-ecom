@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * 美客多 Mercado Libre（拉美，api.mercadolibre.com）：订单、发货、库存、在线商品。
@@ -70,10 +71,13 @@ import java.util.Set;
  * <b>商品</b>：GET /users/{id}/items/search（search_type=scan 滚动，突破 offset 1000 的限制）+ GET /items?ids=（每次 20 个），
  * 有变体的按变体展开；同一 SKU 有多个刊登时（旧刊登迁移到新模式后关闭）以在售的为准。
  * <p>
- * <b>令牌</b>：refresh_token 只能用一次、只有最新的一个有效，同一店铺的令牌刷新不能并发。
+ * <b>令牌</b>：refresh_token 只能用一次、只有最新的一个有效，由 {@link TokenRefresher} 在进程内串行刷新。
  * <p>
- * 说明：按美客多开发者文档实现，尚未用真实卖家账号联调。没有支持的：跨境卖家（Global Selling / CBT）使用另一套接口；
- * 开通多发货地（warehouse_management）以及阿根廷、智利 Full 与 Flex 并存的商品，库存要通过 /user-products/{id}/stock 回传。需要真实账号联调确认：
+ * <b>跨境店铺</b>：以上是本地店铺（各国本地卖家账号）。授权信息 site = CBT 时为跨境店铺 Global Selling，用户、商品、订单接口都不同，
+ * 各方法转到 {@link MercadoLibreGlobal}（账号与店铺的对应关系、金额口径见该类说明），授权页为 global-selling.mercadolibre.com，令牌接口相同。
+ * <p>
+ * 说明：按美客多开发者文档实现，尚未用真实卖家账号联调。没有支持的：开通多发货地（warehouse_management）以及
+ * 阿根廷、智利 Full 与 Flex 并存的商品，库存要通过 /user-products/{id}/stock 回传。需要真实账号联调确认：
  * <ul>
  *   <li>以卖家身份搜索订单时是否真的不返回已取消的订单（多查一次不影响结果）</li>
  *   <li>me1 自配送 PUT /shipments/{id} 的字段是否与 custom 相同</li>
@@ -117,7 +121,13 @@ public class MercadoLibreConnector implements ChannelConnector {
     private static final ConnectorInfo INFO = new ConnectorInfo(EcomPlatform.MERCADO_LIBRE, AuthType.OAUTH, List.of(
             CredentialField.text("clientId", "ecom.label.cred.mercadoLibreClientId", true),
             CredentialField.secret("clientSecret", "ecom.label.cred.mercadoLibreClientSecret"),
-            CredentialField.text("site", "ecom.label.cred.mercadoLibreSite", true),
+            CredentialField.select("site", "ecom.label.cred.mercadoLibreSite", true,
+                    Stream.of(MercadoLibreGlobal.SITE, "MLM", "MLB", "MLA", "MLC", "MCO", "MLU", "MPE", "MEC", "MLV")
+                            .map(s -> new CredentialField.Option(s, "ecom.label.cred.mercadoLibreSite." + s)).toList()),
+            CredentialField.select(MercadoLibreGlobal.PRICING, "ecom.label.cred.mercadoLibrePricing", false,
+                    Stream.of(MercadoLibreGlobal.PRICING_PRICE, MercadoLibreGlobal.PRICING_NET)
+                            .map(s -> new CredentialField.Option(s, "ecom.label.cred.mercadoLibrePricing." + s)).toList()),
+            CredentialField.text(MercadoLibreGlobal.SITES, "ecom.label.cred.mercadoLibreSites", false),
             CredentialField.token("accessToken", "ecom.label.cred.accessToken"),
             CredentialField.token("refreshToken", "ecom.label.cred.refreshToken"),
             CredentialField.cached("accessTokenExpiresAt", false),
@@ -147,6 +157,9 @@ public class MercadoLibreConnector implements ChannelConnector {
 
     static String authDomain(StoreCredentials c) {
         String site = c.require("site").toUpperCase();
+        if (MercadoLibreGlobal.is(c)) {
+            return MercadoLibreGlobal.AUTH_DOMAIN;
+        }
         String domain = AUTH_DOMAINS.get(site);
         if (domain == null) {
             throw new BizException("ecom.error.mercadoLibreSiteInvalid", site);
@@ -169,6 +182,9 @@ public class MercadoLibreConnector implements ChannelConnector {
         form.put("code", code);
         form.put("redirect_uri", redirectUri);
         JsonNode resp = token(ctx, form);
+        if (MercadoLibreGlobal.is(c)) {
+            MercadoLibreGlobal.requireGlobalUser(ctx.baseUrl(INFO), HttpJson.text(resp, "access_token"));
+        }
         Map<String, String> creds = tokenValues(resp);
         String userId = HttpJson.text(resp, "user_id");
         if (userId != null) {
@@ -180,16 +196,21 @@ public class MercadoLibreConnector implements ChannelConnector {
     /** access_token 过期前 5 分钟内刷新；refresh_token 一次性，新的一并保存 */
     @Override
     public void ensureToken(ConnectorContext ctx) {
+        TokenRefresher.refresh(ctx, ctx.baseUrl(INFO), () -> tokenValid(ctx.credentials()), () -> refreshToken(ctx));
+    }
+
+    private static boolean tokenValid(StoreCredentials c) {
+        return c.get("accessToken") != null && expiresAt(c) - REFRESH_AHEAD_MILLIS > System.currentTimeMillis();
+    }
+
+    private static Map<String, String> refreshToken(ConnectorContext ctx) {
         StoreCredentials c = ctx.credentials();
-        if (c.get("accessToken") != null && expiresAt(c) - REFRESH_AHEAD_MILLIS > System.currentTimeMillis()) {
-            return;
-        }
         Map<String, String> form = new LinkedHashMap<>();
         form.put("grant_type", "refresh_token");
         form.put("client_id", c.require("clientId"));
         form.put("client_secret", c.require("clientSecret"));
         form.put("refresh_token", c.require("refreshToken"));
-        ctx.updateCredentials(tokenValues(token(ctx, form)));
+        return tokenValues(token(ctx, form));
     }
 
     private static Map<String, String> tokenValues(JsonNode resp) {
@@ -221,7 +242,7 @@ public class MercadoLibreConnector implements ChannelConnector {
     }
 
     /** 运单接口的请求头：x-format-new 为必填 */
-    private static Map<String, String> shipmentHeaders(Map<String, String> headers) {
+    static Map<String, String> shipmentHeaders(Map<String, String> headers) {
         Map<String, String> h = new HashMap<>(headers);
         h.put("x-format-new", "true");
         return h;
@@ -244,6 +265,9 @@ public class MercadoLibreConnector implements ChannelConnector {
     public List<OrderDraft> fetchOrders(ConnectorContext ctx, LocalDateTime since) {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
+        if (MercadoLibreGlobal.is(ctx)) {
+            return MercadoLibreGlobal.fetchOrders(ctx, base, headers, userId(ctx), since);
+        }
         String search = base + "/orders/search?seller=" + ConnectorSigns.enc(userId(ctx));
         long resumed = ConnectorJson.parseLong(ctx.orderCursor(), 0);
         // 较小的数字是旧版本保存的偏移量，从头取
@@ -331,7 +355,7 @@ public class MercadoLibreConnector implements ChannelConnector {
     }
 
     /** 运单内容，平台查不到时为 null */
-    private static JsonNode shipment(String base, Map<String, String> headers, String id) {
+    static JsonNode shipment(String base, Map<String, String> headers, String id) {
         try {
             return HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(id), shipmentHeaders(headers), PLATFORM);
         } catch (ConnectorHttpException e) {
@@ -343,7 +367,7 @@ public class MercadoLibreConnector implements ChannelConnector {
     }
 
     /** 最晚发货时间，平台没有给出时为 null */
-    private static LocalDateTime shipBy(String base, Map<String, String> headers, String shipmentId) {
+    static LocalDateTime shipBy(String base, Map<String, String> headers, String shipmentId) {
         try {
             return time(HttpJson.text(HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(shipmentId) + "/sla", shipmentHeaders(headers), PLATFORM),
                     "expected_date"));
@@ -364,7 +388,7 @@ public class MercadoLibreConnector implements ChannelConnector {
         return created != null && created.isAfter(LocalDateTime.now().minusHours(SHIPMENT_CREATE_HOURS));
     }
 
-    private static boolean hasTag(JsonNode o, String tag) {
+    static boolean hasTag(JsonNode o, String tag) {
         for (JsonNode t : o.path("tags")) {
             if (tag.equals(t.asString())) {
                 return true;
@@ -498,6 +522,9 @@ public class MercadoLibreConnector implements ChannelConnector {
     public ShipmentResult confirmShipment(ConnectorContext ctx, EcomOrder order, List<EcomOrderItem> items) {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
+        if (MercadoLibreGlobal.is(ctx)) {
+            return MercadoLibreGlobal.confirmShipment(base, headers, order);
+        }
         JsonNode o = HttpJson.get(base + "/orders/" + ConnectorSigns.enc(order.getPlatformOrderNo()), headers, PLATFORM);
         String shipmentId = HttpJson.text(o.path("shipping"), "id");
         if (shipmentId == null) {
@@ -553,6 +580,10 @@ public class MercadoLibreConnector implements ChannelConnector {
     public void pushInventory(ConnectorContext ctx, List<InventoryUpdate> updates) {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
+        if (MercadoLibreGlobal.is(ctx)) {
+            MercadoLibreGlobal.pushInventory(base, headers, updates);
+            return;
+        }
         // 同一刊登的变体合并为一个请求：刊登 ID → 变体 ID（没有变体为空串）→ 数量
         Map<String, Map<String, Integer>> byItem = new LinkedHashMap<>();
         List<String> failures = new ArrayList<>();
@@ -613,6 +644,9 @@ public class MercadoLibreConnector implements ChannelConnector {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
         String seller = userId(ctx);
+        if (MercadoLibreGlobal.is(ctx)) {
+            return MercadoLibreGlobal.fetchListings(ctx, base, headers, seller);
+        }
         List<String> ids = new ArrayList<>();
         String scrollId = null;
         for (int page = 0; ; page++) {

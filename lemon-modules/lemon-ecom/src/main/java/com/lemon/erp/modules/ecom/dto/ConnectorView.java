@@ -24,8 +24,11 @@ public record ConnectorView(EcomPlatform platform, AuthType authType, List<Field
                             boolean hasSandbox, Set<ConnectorCapability> capabilities, String docUrl, boolean perStoreBaseUrl,
                             String redirectNote, String orderWindowNote, int lookbackHours) {
 
-    /** 授权字段：label 为当前语言的名称 */
-    public record Field(String key, String label, boolean secret, boolean required, boolean oauth) {
+    /** 授权字段：label 为当前语言的名称；options 不为空时表单显示为下拉框 */
+    public record Field(String key, String label, boolean secret, boolean required, boolean oauth, List<Option> options) {
+    }
+
+    public record Option(String value, String label) {
     }
 
     public static ConnectorView of(ConnectorInfo info) {
@@ -40,6 +43,7 @@ public record ConnectorView(EcomPlatform platform, AuthType authType, List<Field
 
     private static Field field(CredentialField f) {
         String label = f.labelKey() == null ? f.key() : Messages.get(f.labelKey());
-        return new Field(f.key(), label, f.secret(), f.required(), f.oauth());
+        return new Field(f.key(), label, f.secret(), f.required(), f.oauth(),
+                f.options().stream().map(o -> new Option(o.value(), Messages.get(o.labelKey()))).toList());
     }
 }
