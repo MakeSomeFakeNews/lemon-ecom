@@ -43,7 +43,7 @@ import java.util.TreeMap;
  * 说明：按 Partner Center 公开文档实现，尚未用真实店铺联调。需要真实账号联调确认：
  * <ul>
  *   <li>应用需要申请 Customer Service 权限范围（seller.customer_service），未授权时返回权限错误</li>
- *   <li>会话列表是否按最新消息倒序、page_size 上限（代码用 20）、latest_message.create_time 的精度（自动识别秒 / 毫秒）</li>
+ *   <li>会话列表是否按最新消息倒序、latest_message.create_time 的精度（自动识别秒 / 毫秒）</li>
  *   <li>消息 sort_order / sort_field 参数名，以及 sender.role 的取值（BUYER、SHOP、CUSTOMER_SERVICE、SYSTEM、ROBOT）</li>
  *   <li>发送消息的 content 是否要求为 JSON 字符串（代码按字符串发送），以及买家 48 小时未发消息时 can_send_message = false 的限制</li>
  *   <li>店铺回复时限：TikTok Shop 的客服考核口径（12 / 24 小时）按站点不同</li>
@@ -55,7 +55,9 @@ public class TikTokCsConnector implements MessageConnector {
     static final String PLATFORM = "TikTok Shop";
     static final String API_BASE = "https://open-api.tiktokglobalshop.com";
     static final String CONVERSATIONS = "/customer_service/202309/conversations";
+    /** 会话每页最多 20，消息每页最多 10 */
     static final int PAGE_SIZE = 20;
+    static final int MESSAGE_PAGE_SIZE = 10;
     static final int REPLY_HOURS = 24;
 
     @Override
@@ -131,7 +133,7 @@ public class TikTokCsConnector implements MessageConnector {
         String token = null;
         for (int page = 0; page < CsConnectorSupport.MAX_PAGES; page++) {
             Map<String, String> q = new LinkedHashMap<>();
-            q.put("page_size", String.valueOf(PAGE_SIZE));
+            q.put("page_size", String.valueOf(MESSAGE_PAGE_SIZE));
             q.put("sort_field", "create_time");
             q.put("sort_order", "DESC");
             if (token != null) {

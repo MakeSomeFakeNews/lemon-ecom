@@ -11,19 +11,23 @@ import com.lemon.erp.modules.ecom.oper.entity.EcomPromotionItem;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
  * TikTok Shop Partner API 的促销（Promotion 202309）：
  * <ol>
  *   <li>POST /promotion/202309/activities（title、activity_type = FIXED_PRICE 限时价、begin_time、end_time（Unix 秒）、product_level = VARIATION）→ data.activity_id</li>
- *   <li>PUT /promotion/202309/activities/{activity_id}/products（products[{id = product_id, quantity_limit, quantity_per_user,
- *       skus[{id = sku_id, activity_price_amount}]}]）</li>
+ *   <li>PUT /promotion/202309/activities/{activity_id}/products（products[{id = product_id, quantity_limit = -1, quantity_per_user = -1,
+ *       skus[{id = sku_id, activity_price_amount, quantity_limit, quantity_per_user}]}]）：product_level = VARIATION 时限量写在 SKU 上，
+ *       商品级固定为 -1；都是必填，-1 为不限。一次最多 300 个 SKU</li>
  *   <li>取消：POST /promotion/202309/activities/{activity_id}/deactivate</li>
  * </ol>
  * 商品编码与在线商品一致：parentItemId 为 product_id、platformItemId 为 sku_id。
@@ -33,7 +37,7 @@ import java.util.TreeMap;
  * 说明：按 Partner API 公开文档实现，尚未用真实店铺联调。需要真实账号联调确认：
  * <ul>
  *   <li>闪购（FLASHSALE）需要报名平台活动，不能通过本接口直接创建，这里统一创建限时价活动；直降折扣（DIRECT_DISCOUNT）暂未使用</li>
- *   <li>activity_price_amount 的格式（字符串两位小数）与币种最小单位</li>
+ *   <li>activity_price_amount 的格式与币种最小单位（印尼盾、日元、越南盾按整数提交）</li>
  *   <li>同一 SKU 同时参加多个活动时的冲突提示</li>
  * </ul>
  */
@@ -42,6 +46,9 @@ public class TikTokPromotionConnector implements PromotionConnector {
 
     static final String PLATFORM = "TikTok Shop";
     static final String API_BASE = "https://open-api.tiktokglobalshop.com";
+    static final int SKU_BATCH = 300;
+    private static final int UNLIMITED = -1;
+    private static final Set<String> INTEGER_CURRENCIES = Set.of("IDR", "JPY", "VND");
     static final String ACTIVITIES = "/promotion/202309/activities";
 
     @Override
@@ -65,16 +72,18 @@ public class TikTokPromotionConnector implements PromotionConnector {
             }
         }
         if (!items.isEmpty()) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("activity_id", activityId);
-            body.put("products", products(items));
-            call(ctx, "PUT", ACTIVITIES + "/" + ConnectorSigns.enc(activityId) + "/products", body);
+            for (int i = 0; i < items.size(); i += SKU_BATCH) {
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("activity_id", activityId);
+                body.put("products", products(items.subList(i, Math.min(items.size(), i + SKU_BATCH)), ctx.store() == null ? null : ctx.store().getCurrency()));
+                call(ctx, "PUT", ACTIVITIES + "/" + ConnectorSigns.enc(activityId) + "/products", body);
+            }
         }
         return activityId;
     }
 
     /** 按 product_id 分组的商品与 SKU 活动价 */
-    static List<Map<String, Object>> products(List<EcomPromotionItem> items) {
+    static List<Map<String, Object>> products(List<EcomPromotionItem> items, String currency) {
         Map<String, Map<String, Object>> byProduct = new LinkedHashMap<>();
         for (EcomPromotionItem it : items) {
             if (it.getParentItemId() == null || it.getParentItemId().isBlank() || it.getPlatformItemId() == null || it.getPromoPrice() == null) {
@@ -83,12 +92,8 @@ public class TikTokPromotionConnector implements PromotionConnector {
             Map<String, Object> product = byProduct.computeIfAbsent(it.getParentItemId(), k -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("id", k);
-                if (it.getPromoQty() != null && it.getPromoQty() > 0) {
-                    m.put("quantity_limit", it.getPromoQty());
-                }
-                if (it.getLimitPerBuyer() != null && it.getLimitPerBuyer() > 0) {
-                    m.put("quantity_per_user", it.getLimitPerBuyer());
-                }
+                m.put("quantity_limit", UNLIMITED);
+                m.put("quantity_per_user", UNLIMITED);
                 m.put("skus", new ArrayList<Map<String, Object>>());
                 return m;
             });
@@ -96,7 +101,11 @@ public class TikTokPromotionConnector implements PromotionConnector {
             List<Map<String, Object>> skus = (List<Map<String, Object>>) product.get("skus");
             Map<String, Object> sku = new LinkedHashMap<>();
             sku.put("id", it.getPlatformItemId());
-            sku.put("activity_price_amount", OperConnectorSupport.money(it.getPromoPrice()));
+            sku.put("activity_price_amount", currency != null && INTEGER_CURRENCIES.contains(currency.toUpperCase(Locale.ROOT))
+                    ? it.getPromoPrice().setScale(0, RoundingMode.HALF_UP).toPlainString() : OperConnectorSupport.money(it.getPromoPrice()));
+            sku.put("quantity_limit", it.getPromoQty() != null && it.getPromoQty() > 0 ? it.getPromoQty() : UNLIMITED);
+            // 平台上限 99
+            sku.put("quantity_per_user", it.getLimitPerBuyer() != null && it.getLimitPerBuyer() > 0 ? Math.min(99, it.getLimitPerBuyer()) : UNLIMITED);
             skus.add(sku);
         }
         return new ArrayList<>(byProduct.values());

@@ -10,6 +10,8 @@ import com.lemon.erp.modules.ecom.model.EcomPlatform;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -32,7 +34,10 @@ import java.util.TreeMap;
  *       product_attributes、package_weight），返回 data.product_id 与 skus[].id</li>
  *   <li>改价：POST /product/202309/products/{product_id}/prices/update（skus[id、price]）；下架：POST /product/202309/products/deactivate</li>
  * </ul>
- * 授权复用店铺的渠道授权（appKey、appSecret、accessToken、shopCipher），签名与订单接口相同；库存仓库 ID 取在线商品附加信息 / 授权信息 warehouseId。
+ * 类目树版本 category_version：美国、东南亚、欧盟、英国、日本为 v2（7 级，东南亚 2026-01-12 起创建商品只接受 v2），其他站点 v1；
+ * 查询类目、属性与创建商品要使用同一版本。价格小数位按币种：印尼盾、日元、越南盾只接受整数。
+ * 授权复用店铺的渠道授权（appKey、appSecret、accessToken、shopCipher），签名与订单接口相同；库存仓库 ID（必填）取其他参数 / 授权信息 warehouseId，
+ * 都没有时取平台的默认发货仓。
  * 商品属性按名称提交（values[].name），可选值能匹配到时同时带上 ID。包裹重量（kg）取属性 / 其他参数 weight（默认 0.5）。
  * <p>
  * 说明：按 Partner Center 公开文档实现，尚未用真实店铺联调。需要真实账号联调确认：
@@ -51,7 +56,14 @@ public class TikTokPublishConnector implements PublishConnector {
     static final String UPLOAD = "/product/202309/images/upload";
     static final String PRODUCTS = "/product/202309/products";
     static final String DEACTIVATE = "/product/202309/products/deactivate";
+    static final String WAREHOUSES = "/logistics/202309/warehouses";
     static final String DEFAULT_WEIGHT = "0.5";
+    static final int DEACTIVATE_BATCH = 20;
+    /** 使用 7 级类目树（category_version = v2）的站点 */
+    private static final Set<String> V2_REGIONS = Set.of("US", "SG", "MY", "TH", "PH", "VN", "ID", "GB", "UK", "JP",
+            "DE", "FR", "IT", "ES", "IE", "NL", "BE", "AT", "GR", "PT", "PL", "CZ", "HU");
+    /** 价格不支持小数的币种 */
+    private static final Set<String> INTEGER_CURRENCIES = Set.of("IDR", "JPY", "VND");
 
     @Override
     public EcomPlatform platform() {
@@ -73,7 +85,7 @@ public class TikTokPublishConnector implements PublishConnector {
 
     @Override
     public List<PlatformCategory> categories(ConnectorContext ctx, String parentId, String keyword) {
-        JsonNode data = call(ctx, "GET", CATEGORIES, new LinkedHashMap<>(), null);
+        JsonNode data = call(ctx, "GET", CATEGORIES, versionQuery(ctx), null);
         Map<String, JsonNode> byId = new HashMap<>();
         for (JsonNode c : data.path("categories")) {
             byId.put(HttpJson.text(c, "id"), c);
@@ -125,7 +137,43 @@ public class TikTokPublishConnector implements PublishConnector {
     }
 
     private JsonNode rawAttributes(ConnectorContext ctx, String categoryId) {
-        return call(ctx, "GET", CATEGORIES + "/" + ConnectorSigns.enc(categoryId) + "/attributes", new LinkedHashMap<>(), null).path("attributes");
+        return call(ctx, "GET", CATEGORIES + "/" + ConnectorSigns.enc(categoryId) + "/attributes", versionQuery(ctx), null).path("attributes");
+    }
+
+    /** 店铺站点对应的类目树版本：站点取授权时保存的，没有时取店铺上填写的 */
+    static String categoryVersion(ConnectorContext ctx) {
+        String region = ConnectorJson.firstNonBlank(ctx.credentials().get("shopRegion"), ctx.store() == null ? null : ctx.store().getMarketplace());
+        return region != null && V2_REGIONS.contains(region.toUpperCase(Locale.ROOT)) ? "v2" : "v1";
+    }
+
+    private static Map<String, String> versionQuery(ConnectorContext ctx) {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("category_version", categoryVersion(ctx));
+        return q;
+    }
+
+    /** 价格：按币种的小数位 */
+    static String price(BigDecimal amount, String currency) {
+        return currency != null && INTEGER_CURRENCIES.contains(currency.toUpperCase(Locale.ROOT))
+                ? amount.setScale(0, RoundingMode.HALF_UP).toPlainString() : PublishSupport.money(amount);
+    }
+
+    /** 平台的默认发货仓（没有默认时取第一个可用的发货仓） */
+    private static String defaultWarehouse(ConnectorContext ctx) {
+        String first = null;
+        for (JsonNode w : call(ctx, "GET", WAREHOUSES, new LinkedHashMap<>(), null).path("warehouses")) {
+            if (!"SALES_WAREHOUSE".equals(HttpJson.text(w, "type")) || "DISABLED".equals(HttpJson.text(w, "effect_status"))) {
+                continue;
+            }
+            if (w.path("is_default").asBoolean(false)) {
+                return HttpJson.text(w, "id");
+            }
+            first = first == null ? HttpJson.text(w, "id") : first;
+        }
+        if (first == null) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "no sales warehouse");
+        }
+        return first;
     }
 
     // ---------------------------------------------------------------- 发布
@@ -139,16 +187,15 @@ public class TikTokPublishConnector implements PublishConnector {
         for (String url : p.images()) {
             images.add(Map.of("uri", uploadImage(ctx, url)));
         }
-        String warehouse = ConnectorJson.firstNonBlank(p.extra("warehouseId"), ctx.credentials().get("warehouseId"));
+        String configured = ConnectorJson.firstNonBlank(p.extra("warehouseId"), ctx.credentials().get("warehouseId"));
+        String warehouse = configured != null ? configured : defaultWarehouse(ctx);
         List<Map<String, Object>> skus = new ArrayList<>();
         for (PublishSku s : p.skus()) {
             Map<String, Object> sku = new LinkedHashMap<>();
             sku.put("seller_sku", s.sellerSku());
-            sku.put("price", Map.of("amount", PublishSupport.money(s.price()), "currency", p.currency()));
+            sku.put("price", Map.of("amount", price(s.price(), p.currency()), "currency", p.currency()));
             Map<String, Object> inv = new LinkedHashMap<>();
-            if (warehouse != null) {
-                inv.put("warehouse_id", warehouse);
-            }
+            inv.put("warehouse_id", warehouse);
             inv.put("quantity", s.qty());
             sku.put("inventory", List.of(inv));
             if (p.multiVariant()) {
@@ -169,6 +216,7 @@ public class TikTokPublishConnector implements PublishConnector {
         body.put("title", p.title());
         body.put("description", html(p));
         body.put("category_id", p.categoryId());
+        body.put("category_version", categoryVersion(ctx));
         if (p.extra("brandId") != null) {
             body.put("brand_id", p.extra("brandId"));
         }
@@ -191,9 +239,7 @@ public class TikTokPublishConnector implements PublishConnector {
             String sellerSku = HttpJson.text(s, "seller_sku");
             if (sellerSku != null) {
                 skuIds.put(sellerSku, HttpJson.text(s, "id"));
-                if (warehouse != null) {
-                    extra.put(sellerSku, Map.of("warehouseId", warehouse));
-                }
+                extra.put(sellerSku, Map.of("warehouseId", warehouse));
             }
         }
         return PublishResult.success(productId, null, skuIds, extra, null);
@@ -274,8 +320,17 @@ public class TikTokPublishConnector implements PublishConnector {
     @Override
     public void offline(ConnectorContext ctx, PublishPayload payload, List<ListingRef> refs) {
         List<String> ids = refs.stream().map(ListingRef::productId).filter(id -> id != null && !id.isBlank()).distinct().toList();
-        if (!ids.isEmpty()) {
-            call(ctx, "POST", DEACTIVATE, new LinkedHashMap<>(), Map.of("product_ids", ids));
+        List<String> errors = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += DEACTIVATE_BATCH) {
+            JsonNode data = call(ctx, "POST", DEACTIVATE, new LinkedHashMap<>(),
+                    Map.of("product_ids", ids.subList(i, Math.min(ids.size(), i + DEACTIVATE_BATCH))));
+            // code = 0 时仍可能有部分商品下架失败
+            for (JsonNode e : data.path("errors")) {
+                errors.add(HttpJson.text(e.path("detail"), "product_id") + ": " + HttpJson.text(e, "message"));
+            }
+        }
+        if (!errors.isEmpty()) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(String.join("; ", errors)));
         }
     }
 
@@ -294,7 +349,7 @@ public class TikTokPublishConnector implements PublishConnector {
             try {
                 List<Map<String, Object>> skus = new ArrayList<>();
                 for (PriceUpdate u : list) {
-                    skus.add(Map.of("id", u.ref().platformItemId(), "price", Map.of("amount", PublishSupport.money(u.price()), "currency", u.currency())));
+                    skus.add(Map.of("id", u.ref().platformItemId(), "price", Map.of("amount", price(u.price(), u.currency()), "currency", u.currency())));
                 }
                 call(ctx, "POST", PRODUCTS + "/" + ConnectorSigns.enc(productId) + "/prices/update", new LinkedHashMap<>(), Map.of("skus", skus));
                 list.forEach(u -> out.add(PriceResult.ok(u.sellerSku())));
