@@ -250,6 +250,7 @@ lemon-ecom
 | 部署文档 | https://makesomefakenews.github.io/lemon-ecom-website/dev/deploy/ |
 | 完整的设计说明 | [docs/development.md](docs/development.md) |
 | 平台对接与联调清单 | [docs/platforms.md](docs/platforms.md) |
+| 沙盒账号申请指南 | [docs/电商平台沙盒账号申请指南.md](docs/电商平台沙盒账号申请指南.md) |
 | 升级说明 | [docs/upgrade.md](docs/upgrade.md) |
 
 ## 开源协议
