@@ -230,6 +230,16 @@ export const AmzReportType = Object.freeze({
   ESTIMATED_FEES: 'ESTIMATED_FEES', // 预估 FBA 费用
 })
 
+/** com.lemon.erp.modules.ecom.aplus.model.AplusStatus（字典 ecom_aplus_status） */
+export const AplusStatus = Object.freeze({
+  LOCAL: 'LOCAL', // 本地草稿
+  DRAFT: 'DRAFT', // 草稿
+  SUBMITTED: 'SUBMITTED', // 审核中
+  APPROVED: 'APPROVED', // 已通过
+  REJECTED: 'REJECTED', // 未通过
+  REMOVED: 'REMOVED', // 亚马逊上已不存在
+})
+
 /** com.lemon.erp.modules.workflow.model.ApprovalAction（字典 wf_task_action） */
 export const ApprovalAction = Object.freeze({
   START: 'START', // 发起

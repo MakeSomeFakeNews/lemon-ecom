@@ -918,6 +918,15 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - **分配打印**：锁定 SKU 后按导入顺序取可用的码改为已使用，之后不会再分配；补打只能重印原批次的同一批码并累计打印次数；损坏、丢失的标签作废。标签模板 `label.transparency`（`utils/labels.js`），码制为 Data Matrix，由 `utils/dataMatrix.js` 生成（ECC 200 正方形符号，没有引入新的依赖），「打印模板」中其他标签也可选用。
 - **预警**：分配后和每天的定时任务 `ecom.transparencyWarn` 检查，低于预警数时给有分配打印权限的用户发站内消息，每个 SKU 每天一次。
 
+### 亚马逊 A+ 页面
+
+代码在 `ecom/aplus`，接口 `/ecom/aplus`，页面 `views/ecom/aplus`（菜单「商品管理 → 刊登定价 → A+ 页面」，权限 `ecom:aplus:*`），语言包 `ecomAplus.js`。接口为 A+ Content API 2020-11-01 与 Uploads API 2020-11-01（`AmazonAplusClient`），应用需要「商品刊登」角色，店铺需要品牌备案。
+
+- **内容**：`ecom_aplus_content.document_json` 按亚马逊的 `contentDocument` 原样保存。页面能编辑的模块在 `views/ecom/aplus/modules.js` 的 `MODULES` 中定义（图片标题与文字、单侧图片、三图文、四图文、对比表、文字、商品描述、公司徽标），其他类型（高级 A+、品牌故事等）只能移动、删除，内容和不认识的字段原样提交，不会丢失。增加一种模块在 `MODULES` 中登记字段与图片尺寸即可。正文每行一段，没有改动的段落保留加粗等格式，改动过的去掉格式（格式按字符位置记录）。
+- **图片**：`createUploadDestinationForResource` 取得上传标识和地址，地址的查询参数作为表单字段、图片放最后 POST 上传；亚马逊只返回标识，本地留一份（`ecom_aplus_image`）用于预览。前端校验不小于模块要求的尺寸，按比例居中裁剪。
+- **流程**：编辑保存在本地（`dirty` = 1）→ 校验（`validateContentDocumentAsinRelations`，返回 200 不代表通过）→ 保存到亚马逊（草稿，整体替换关联的 ASIN）→ 提交审核。内容标识在创建后立即记录，后面的步骤失败时重试不会重复创建；审核中不能修改；已发布的可从全部 ASIN 撤下。亚马逊没有删除接口，只能删除本地草稿和亚马逊上已不存在的。
+- **同步**：手工按店铺同步，或定时任务 `ecom.aplusSync` 每小时更新有审核中页面的店铺。状态取自列表接口，只有更新时间变化的才重新取内容；本地有未保存的修改时不覆盖。审核有结果时发站内消息；接口不返回未通过的原因，要到卖家后台查看。
+
 ## 财务管理
 
 代码在 `modules/fin`，前端 `views/fin`、`components/fin`。

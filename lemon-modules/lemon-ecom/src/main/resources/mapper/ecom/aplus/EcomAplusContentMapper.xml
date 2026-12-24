@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.aplus.mapper.EcomAplusContentMapper">
+
+    <sql id="columns">
+        c.id, c.store_id, c.content_key, c.name, c.locale, c.content_type, c.status, c.dirty, c.asin_count, c.amz_update_time, c.submit_time,
+        c.sync_time, c.error_msg, c.remark, c.create_by, c.create_time, c.update_time
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.aplus.entity.EcomAplusContent">
+        SELECT <include refid="columns"/>, s.name AS store_name
+        FROM ecom_aplus_content c
+        LEFT JOIN ecom_store s ON s.id = c.store_id
+        <where>
+            <if test="storeId != null">c.store_id = #{storeId}</if>
+            <if test="status != null">AND c.status = #{status}</if>
+            <if test="keyword != null">AND (c.name LIKE CONCAT('%', #{keyword}, '%') OR c.asins LIKE CONCAT('%', #{keyword}, '%'))</if>
+        </where>
+        ORDER BY c.id DESC
+    </select>
+
+    <select id="selectRemote" resultType="com.lemon.erp.modules.ecom.aplus.entity.EcomAplusContent">
+        SELECT <include refid="columns"/> FROM ecom_aplus_content c WHERE c.store_id = #{storeId} AND c.content_key IS NOT NULL
+    </select>
+
+    <select id="selectSubmittedStoreIds" resultType="long">
+        SELECT DISTINCT store_id FROM ecom_aplus_content WHERE status = 'SUBMITTED' ORDER BY store_id
+    </select>
+
+</mapper>

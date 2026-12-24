@@ -1360,4 +1360,13 @@ export default {
     'IMPORT': 'Import', // 导入
     'PRINT': 'Print', // 打印
   },
+  // A+ 页面状态
+  ecom_aplus_status: {
+    'LOCAL': 'Local Draft', // 本地草稿
+    'DRAFT': 'Amazon Draft', // 亚马逊草稿
+    'SUBMITTED': 'In Review', // 审核中
+    'APPROVED': 'Published', // 已发布
+    'REJECTED': 'Rejected', // 未通过
+    'REMOVED': 'Removed on Amazon', // 亚马逊已删除
+  },
 }

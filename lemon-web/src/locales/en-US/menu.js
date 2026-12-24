@@ -701,4 +701,8 @@ export default {
   6330: 'Enroll SKUs', // 登记 SKU
   6331: 'Import / Void Codes', // 导入 / 作废透明码
   6332: 'Allocate & Print', // 分配打印
+  // 亚马逊 A+ 页面
+  634: 'A+ Content', // A+ 页面
+  6340: 'Edit / Sync', // 编辑 / 同步
+  6341: 'Save to Amazon / Submit', // 保存到亚马逊 / 提交审核
 }
