@@ -1349,4 +1349,15 @@ export default {
     'DONE': 'Uploaded', // 已上传
     'FAILED': 'Failed', // 失败
   },
+  // 透明码状态
+  ecom_transparency_code_status: {
+    'AVAILABLE': 'Available', // 可用
+    'USED': 'Used', // 已使用
+    'VOID': 'Void', // 已作废
+  },
+  // 透明码批次类型
+  ecom_transparency_batch_type: {
+    'IMPORT': 'Import', // 导入
+    'PRINT': 'Print', // 打印
+  },
 }

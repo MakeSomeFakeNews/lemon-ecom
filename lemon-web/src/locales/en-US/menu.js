@@ -696,4 +696,9 @@ export default {
   6320: 'Issue Invoices / Credit Notes', // 开票 / 贷项发票
   6321: 'Upload to Amazon', // 上传到亚马逊
   6322: 'Manage Seller VAT Numbers', // 维护卖家税号
+  // 亚马逊透明计划
+  633: 'Transparency', // 透明计划
+  6330: 'Enroll SKUs', // 登记 SKU
+  6331: 'Import / Void Codes', // 导入 / 作废透明码
+  6332: 'Allocate & Print', // 分配打印
 }

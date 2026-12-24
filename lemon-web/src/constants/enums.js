@@ -2120,6 +2120,19 @@ export const TradeKind = Object.freeze({
   SALES_RETURN: 'SALES_RETURN',
 })
 
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyBatchType（字典 ecom_transparency_batch_type） */
+export const TransparencyBatchType = Object.freeze({
+  IMPORT: 'IMPORT', // 导入
+  PRINT: 'PRINT', // 分配打印
+})
+
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyCodeStatus（字典 ecom_transparency_code_status） */
+export const TransparencyCodeStatus = Object.freeze({
+  AVAILABLE: 'AVAILABLE', // 可用
+  USED: 'USED', // 已使用
+  VOID: 'VOID', // 已作废
+})
+
 /** com.lemon.erp.modules.ecom.vat.model.VatInvoiceType（字典 ecom_vat_invoice_type） */
 export const VatInvoiceType = Object.freeze({
   INVOICE: 'INVOICE', // 发票

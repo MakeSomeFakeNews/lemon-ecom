@@ -35,6 +35,7 @@
               <a-radio-group v-model:value="cfg.codeType" button-style="solid" size="small">
                 <a-radio-button value="CODE128">{{ $t('wms.label.editor.barcode') }}</a-radio-button>
                 <a-radio-button value="QR">{{ $t('wms.label.editor.qr') }}</a-radio-button>
+                <a-radio-button value="DATAMATRIX">Data Matrix</a-radio-button>
               </a-radio-group>
             </a-form-item>
           </a-col>

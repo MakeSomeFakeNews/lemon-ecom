@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.transparency.mapper.EcomTransparencyBatchMapper">
+
+    <select id="selectRecent" resultType="com.lemon.erp.modules.ecom.transparency.entity.EcomTransparencyBatch">
+        SELECT b.*, u.nickname AS create_by_name
+        FROM ecom_transparency_batch b
+        LEFT JOIN sys_user u ON u.id = b.create_by
+        WHERE b.sku_id = #{skuId}
+        ORDER BY b.id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

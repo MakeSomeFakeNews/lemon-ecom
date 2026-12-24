@@ -907,6 +907,17 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - **上传**（`VatUploadService`，定时任务 `ecom.vatUpload` 每 2 分钟）：只有亚马逊欧洲站可用，应用需要「税务发票」受限角色。Feed 类型 `UPLOAD_VAT_INVOICE`，发票信息放在 `feedOptions`（`metadata:OrderId`、`metadata:InvoiceNumber`、`metadata:DocumentType`，贷项发票另需 `metadata:TransactionId`，取自 VAT 发票数据报告的 transaction-id 列，需人工填写）；不传金额，避免与亚马逊的计算差一分被拒绝。每张间隔 3 秒，轮询处理报告后记录结果，收到 `FEED_PROCESSING_FINISHED` 通知时立即查询。
 - **通用 Feeds 客户端**：`ecom/feed/AmazonFeedsClient`（Feeds API 2021-06-30），提交内容、查询状态、下载处理报告，其他 Feed 类型直接使用。
 
+### 亚马逊透明计划
+
+代码在 `ecom/transparency`，接口 `/ecom/transparency`，页面 `views/ecom/transparency`（菜单「商品管理 → 商品资料 → 透明计划」，权限 `ecom:transparency:*`），语言包 `ecomTransparency.js`。
+
+公开的 SP-API 没有申请、下载透明码的接口（订单、购买面单接口中只能查看或提交已贴的码），因此透明码由人工从亚马逊透明计划后台下载后导入，这里负责登记、分配和打印。
+
+- **登记**（`ecom_transparency_sku`）：在线商品加入透明计划，可填写 GTIN 和余量预警数。停用表示已退出，不再分配。
+- **导入**：前端从 csv / txt / xlsx 中识别透明码后提交，格式由 `TransparencyCodes` 校验——亚马逊生成的 `AZ:` / `ZA:` + 26 位，或品牌自有序列号 SGTIN（`(01)` GTIN `(21)` 序列号，GTIN 与登记的不一致时不导入）。码在租户内唯一，已存在的（含其他 SKU 的）跳过。
+- **分配打印**：锁定 SKU 后按导入顺序取可用的码改为已使用，之后不会再分配；补打只能重印原批次的同一批码并累计打印次数；损坏、丢失的标签作废。标签模板 `label.transparency`（`utils/labels.js`），码制为 Data Matrix，由 `utils/dataMatrix.js` 生成（ECC 200 正方形符号，没有引入新的依赖），「打印模板」中其他标签也可选用。
+- **预警**：分配后和每天的定时任务 `ecom.transparencyWarn` 检查，低于预警数时给有分配打印权限的用户发站内消息，每个 SKU 每天一次。
+
 ## 财务管理
 
 代码在 `modules/fin`，前端 `views/fin`、`components/fin`。

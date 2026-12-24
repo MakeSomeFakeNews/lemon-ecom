@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.transparency.mapper.EcomTransparencyCodeMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_transparency_code (sku_id, store_id, code, status, import_batch_id, create_time, update_time) VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.skuId}, #{i.storeId}, #{i.code}, #{i.status}, #{i.importBatchId}, NOW(), NOW())
+        </foreach>
+    </insert>
+
+    <select id="selectExisting" resultType="string">
+        SELECT code FROM ecom_transparency_code
+        WHERE code IN <foreach collection="codes" item="c" open="(" separator="," close=")">#{c}</foreach>
+    </select>
+
+    <select id="selectAvailable" resultType="com.lemon.erp.modules.ecom.transparency.entity.EcomTransparencyCode">
+        SELECT id, code FROM ecom_transparency_code WHERE sku_id = #{skuId} AND status = 'AVAILABLE' ORDER BY id LIMIT #{n}
+    </select>
+
+    <update id="markUsed">
+        UPDATE ecom_transparency_code SET status = 'USED', print_batch_id = #{batchId}, update_time = NOW()
+        WHERE status = 'AVAILABLE' AND id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+</mapper>
