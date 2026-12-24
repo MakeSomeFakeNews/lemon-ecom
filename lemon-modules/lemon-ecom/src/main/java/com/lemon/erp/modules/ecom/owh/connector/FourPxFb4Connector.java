@@ -4,6 +4,7 @@ import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.modules.ecom.carrier.CarrierField;
 import com.lemon.erp.modules.ecom.carrier.CarrierSigns;
 import com.lemon.erp.modules.ecom.owh.model.OwhCapability;
+import com.lemon.erp.modules.ecom.owh.model.OwhFeeType;
 import com.lemon.erp.modules.ecom.owh.model.OwhInboundStatus;
 import com.lemon.erp.modules.ecom.owh.model.OwhOutboundStatus;
 import com.lemon.erp.modules.ecom.owh.model.OwhProvider;
@@ -13,35 +14,39 @@ import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 递四方海外仓（4PX 开放平台 open.4px.com 的订单履约 / 海外仓接口，即 FB4）：与 4PX 物流商接口相同的统一网关 {@code /router/api/service}，
+ * 递四方海外仓（4PX 开放平台 open.4px.com 的订单履约服务，即 FB4）：与 4PX 物流商接口相同的统一网关 {@code /router/api/service}，
  * 公共参数 method、app_key、v、timestamp（毫秒）、format=json、sign 在查询串中，业务参数为 JSON 请求体。签名：MD5（小写 32 位）of
  * {@code "app_key" + appKey + "format" + "json" + "method" + method + "timestamp" + timestamp + "v" + v + 请求体 + appSecret}。
- * 返回 {@code {"result":"1","msg":"...","errors":[...],"data":...}}，result 为 1 时成功。
+ * 返回 {@code {"result":"1","msg":"...","errors":[...],"data":...}}，result 为 1 时成功。时间都是毫秒时间戳。
  * <ul>
- *   <li>仓库 com.basis.warehouse.getlist（service_code=F 海外仓）；物流产品 com.basis.logisticsproduct.getlist（按仓库）</li>
- *   <li>库存 fu.wms.inventory.get（分页 page_no / page_size；available_stock 可用、onway_stock 在途、pending_stock 待出库）</li>
- *   <li>入库委托 fu.wms.inbound.create（ref_no、箱 box_list）、查询 fu.wms.inbound.getlist（status、sku_list 中 received_qty）</li>
- *   <li>出库委托 fu.wms.outbound.create（ref_no = 包裹号、logistics_product_code、oconsignment_sku）、查询 fu.wms.outbound.getlist
- *   （status、shipping_no）、取消 fu.wms.outbound.cancel</li>
- *   <li>费用 fu.wms.bill.getlist（按费用日期分页）</li>
- *   <li>退件 fu.wms.return.create / fu.wms.return.getlist（sku_list 中 good_qty 良品、bad_qty 不良品）</li>
- *   <li>调拨出库：fu.wms.outbound.create 的 consignment_type = B（B2B），收件人为调入仓地址</li>
- *   <li>取消：入库委托 fu.wms.inbound.cancel、退件 fu.wms.return.cancel</li>
+ *   <li>仓库 com.basis.warehouse.getlist（v1.1.0，service_code=F）；尾程产品 com.basis.logistics_product.getlist（category_code=end）</li>
+ *   <li>库存 fu.wms.inventory.get（available_stock 可用、onway_stock 在途、pending_stock 待出库；只取质量良好 stock_quality = G 的）</li>
+ *   <li>入库委托 fu.wms.inbound.create（v1.1.0，自发头程：到货仓与上架仓相同，物流产品 QO9），查询 fu.wms.inbound.getlist
+ *   （必须带创建时间区间，最长 90 天；状态 C 已上架，G / V / K / P 收货、查验、上架中，X / D 取消；putaway_qty 为上架数量），取消 fu.wms.inbound.cancel</li>
+ *   <li>出库委托 fu.wms.outbound.create（ref_no = 包裹号，标准出库 S），查询 fu.wms.outbound.getlist（创建时间默认当天、最长 30 天，所以逐段往前查；
+ *   状态 S 出库中、P 已下架、C 已出库、X / D 取消、E 异常——欠费、缺货等，处理后会继续，不是取消），取消 fu.wms.outbound.cancel。
+ *   创建返回「状态未知」或超时时要按参考号查询确认（{@link #findOutbound}）</li>
+ *   <li>费用 com.basis.billing.getbilling 只能按单号查询：取区间内出库的出库委托与近期的入库委托，逐单查询；仓租没有接口，需要手工录入</li>
+ *   <li>退件 re.grs.rma.create（须填写服务产品代码），查询 re.grs.rmainfo.get，取消 re.grs.rma.cancel</li>
+ *   <li>调拨出库：出库委托 consignment_type = O（其他出库），收件人为调入仓地址</li>
  * </ul>
- * 授权：appKey、appSecret（开放平台创建应用），可选 accessToken（第三方应用授权）。测试环境 open-test.4px.com。
+ * 授权：appKey、appSecret（开放平台创建应用），可选 accessToken（第三方应用授权）；推送入库委托时用到发货地（senderCountry 默认 CN、senderState、senderCity）
+ * 与 vatNo（目的国为英国时必填），推送退件时用到 returnServiceCode。测试环境 open-test.4px.com。
  * <p>
- * 说明：按 4PX 开放平台公开文档实现，尚未用真实账号联调。需要用真实账号核对的点：各接口的版本号（均按 1.0.0）；
- * 入库 / 出库状态码（下面按 C 完成 / 已出库、P / R 处理中、X / E 取消归一）；费用接口的方法名与字段名；
- * 退件接口的方法名、状态码与良品 / 不良品字段；B2B 出库的 consignment_type 取值
+ * 说明：按 4PX 开放平台公开文档实现，尚未用真实账号联调。需要用真实账号核对的点：查询尾程产品时是否必须带目的地国家与邮编；
+ * 出库委托的参考号是否拒绝重复（系统在重推前先按参考号查询）；退件单查询返回的状态取值；退件重量没有数据，按 1 kg 预报
  */
 @Component
 public class FourPxFb4Connector implements OwhConnector {
@@ -50,11 +55,25 @@ public class FourPxFb4Connector implements OwhConnector {
     static final String PROD_URL = "https://open.4px.com/router/api/service";
     static final String TEST_URL = "https://open-test.4px.com/router/api/service";
     private static final String RESULT_OK = "1";
-    private static final String V = "1.0.0";
+    private static final String V1 = "1.0.0";
+    private static final String V11 = "1.1.0";
+    /** 自发头程的默认物流产品 */
+    private static final String SELF_FIRST_LEG = "QO9";
+    /** 良好的库存 */
+    private static final String QUALITY_GOOD = "G";
+    /** 按单号查询列表时往前查的段数（出库每段 30 天、入库每段 90 天） */
+    private static final int OUTBOUND_WINDOWS = 6;
+    private static final int INBOUND_WINDOWS = 4;
+    private static final Set<String> RETURN_GOOD = Set.of("G", "GOOD", "正常", "正品"); // i18n-ignore 服务商返回的中文状态
     private static final OwhInfo INFO = new OwhInfo(OwhProvider.FOURPX_FB4, "ecom.label.owh.provider.fourpx", List.of(
             CarrierField.text("appKey", "ecom.label.owh.cred.appKey", true),
             CarrierField.secret("appSecret", "ecom.label.owh.cred.appSecret"),
-            CarrierField.text("accessToken", "ecom.label.owh.cred.accessToken", false)),
+            CarrierField.text("accessToken", "ecom.label.owh.cred.accessToken", false),
+            CarrierField.text("senderCountry", "ecom.label.ops.cred.senderCountry", false),
+            CarrierField.text("senderState", "ecom.label.ops.cred.senderState", false),
+            CarrierField.text("senderCity", "ecom.label.ops.cred.senderCity", false),
+            CarrierField.text("vatNo", "ecom.label.owh.cred.vatNo", false),
+            CarrierField.text("returnServiceCode", "ecom.label.owh.cred.returnServiceCode", false)),
             PROD_URL, TEST_URL, EnumSet.allOf(OwhCapability.class), "https://open.4px.com/");
 
     @Override
@@ -70,24 +89,29 @@ public class FourPxFb4Connector implements OwhConnector {
     @Override
     public List<OwhData.Warehouse> warehouses(OwhContext ctx) {
         List<OwhData.Warehouse> out = new ArrayList<>();
-        for (JsonNode n : OwhHttp.array(call(ctx, "com.basis.warehouse.getlist", Map.of("service_code", "F")), "data", "list")) {
-            out.add(new OwhData.Warehouse(OwhHttp.text(n, "warehouse_code"), OwhHttp.first(n, "warehouse_name_cn", "warehouse_name_en", "warehouse_name"),
-                    OwhHttp.first(n, "country", "country_code")));
+        for (JsonNode n : OwhHttp.array(call(ctx, "com.basis.warehouse.getlist", V11, Map.of("service_code", "F")), "data", "list")) {
+            out.add(new OwhData.Warehouse(OwhHttp.text(n, "warehouse_code"), OwhHttp.first(n, "warehouse_name_cn", "warehouse_name_en"), OwhHttp.first(n, "country")));
         }
         return out;
     }
 
+    /** 尾程产品按起始仓库查询，目的地为仓库所在国家 */
     @Override
     public List<OwhData.Product> products(OwhContext ctx, String warehouseCode) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("transport_mode", "1");
-        if (StringUtils.hasText(warehouseCode)) {
-            body.put("source_position_code", warehouseCode);
-        }
         List<OwhData.Product> out = new ArrayList<>();
-        for (JsonNode n : OwhHttp.array(call(ctx, "com.basis.logisticsproduct.getlist", body), "data", "list")) {
-            out.add(new OwhData.Product(OwhHttp.text(n, "logistics_product_code"), OwhHttp.first(n, "logistics_product_name_cn", "logistics_product_name_en"),
-                    warehouseCode, OwhHttp.first(n, "carrier_name")));
+        for (OwhData.Warehouse w : warehouses(ctx)) {
+            if (StringUtils.hasText(warehouseCode) && !warehouseCode.equals(w.code())) {
+                continue;
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("service_code", "F");
+            body.put("category_code", "end");
+            body.put("source_position_code", w.code());
+            body.put("dest_country_code", w.country());
+            for (JsonNode n : OwhHttp.array(call(ctx, "com.basis.logistics_product.getlist", V1, body), "data", "list")) {
+                out.add(new OwhData.Product(OwhHttp.text(n, "logistics_product_code"), OwhHttp.first(n, "logistics_product_name_cn", "logistics_product_name_en"),
+                        w.code(), null));
+            }
         }
         return out;
     }
@@ -96,14 +120,14 @@ public class FourPxFb4Connector implements OwhConnector {
     public List<OwhData.Stock> inventory(OwhContext ctx, String warehouseCode) {
         List<OwhData.Stock> out = new ArrayList<>();
         for (int page = 1; page <= OwhMaps.MAX_PAGES; page++) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("warehouse_code", warehouseCode);
-            body.put("page_no", page);
-            body.put("page_size", OwhMaps.PAGE_SIZE);
-            JsonNode list = OwhHttp.array(call(ctx, "fu.wms.inventory.get", body), "data", "list");
+            JsonNode list = OwhHttp.array(call(ctx, "fu.wms.inventory.get", V1, Map.of("warehouse_code", warehouseCode, "page_no", page,
+                    "page_size", OwhMaps.PAGE_SIZE)), "data", "list");
             for (JsonNode n : list) {
-                out.add(new OwhData.Stock(OwhHttp.first(n, "sku_code", "sku"), OwhHttp.dec(n, "available_stock"), OwhHttp.dec(n, "onway_stock"),
-                        OwhHttp.dec(n, "pending_stock")));
+                String quality = OwhHttp.first(n, "stock_quality");
+                if (quality == null || QUALITY_GOOD.equals(quality)) {
+                    out.add(new OwhData.Stock(OwhHttp.first(n, "sku_code"), OwhHttp.dec(n, "available_stock"), OwhHttp.dec(n, "onway_stock"),
+                            OwhHttp.dec(n, "pending_stock")));
+                }
             }
             if (list.size() < OwhMaps.PAGE_SIZE) {
                 break;
@@ -111,147 +135,297 @@ public class FourPxFb4Connector implements OwhConnector {
         }
         return out;
     }
+
+    // ---------------------------------------------------------------- 入库
 
     @Override
     public String createInbound(OwhContext ctx, OwhData.InboundDraft d) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ref_no", d.refNo());
+        body.put("business_type", "F");
+        // 送货到仓；到货仓与上架仓相同为客户自发
+        body.put("is_pickup", "N");
+        body.put("from_warehouse_code", d.warehouseCode());
         body.put("to_warehouse_code", d.warehouseCode());
-        body.put("transport_type", d.transportMode());
-        body.put("carrier", d.carrier());
+        body.put("distribution_point", d.warehouseCode());
+        body.put("transport_type", transportType(d.transportMode()));
         body.put("tracking_no", d.trackingNo());
-        body.put("eta", d.etaDate() == null ? null : d.etaDate().toString());
+        Map<String, Object> address = new LinkedHashMap<>();
+        address.put("country", ctx.optional("senderCountry") == null ? "CN" : ctx.optional("senderCountry"));
+        address.put("state", ctx.optional("senderState"));
+        address.put("city", ctx.require(INFO, "senderCity"));
+        address.put("plan_arrive_time", d.etaDate() == null ? null : d.etaDate().atStartOfDay(OwhHttp.BEIJING).toInstant().toEpochMilli());
+        body.put("supplier_address", address);
+        body.put("logistics_service_info", Map.of("logistics_product_code", SELF_FIRST_LEG));
+        // 客户自行出口报关、自有税号清关
+        body.put("ocustoms_service", "D1");
+        body.put("icustoms_service", "D3");
+        body.put("vat_no", ctx.optional("vatNo"));
+        body.put("print_box_no", "Y");
+        body.put("print_box_type", "Z");
+        body.put("is_wood", "N");
         body.put("remark", d.remark());
-        List<Map<String, Object>> boxes = new ArrayList<>();
+        List<Map<String, Object>> skus = new ArrayList<>();
         for (OwhData.Box b : d.boxes()) {
-            Map<String, Object> box = new LinkedHashMap<>();
-            box.put("box_no", b.boxMark());
-            box.put("length", b.length());
-            box.put("width", b.width());
-            box.put("height", b.height());
-            box.put("weight", b.weight());
-            List<Map<String, Object>> skus = new ArrayList<>();
             for (OwhData.Line l : b.items()) {
-                skus.add(Map.of("sku_code", l.sku(), "plan_qty", l.qty().intValue()));
+                Map<String, Object> s = new LinkedHashMap<>();
+                s.put("box_no", String.valueOf(b.boxNo()));
+                s.put("box_barcode", b.boxMark());
+                s.put("sku_code", l.sku());
+                s.put("plan_qty", l.qty().intValue());
+                s.put("box_length", b.length());
+                s.put("box_width", b.width());
+                s.put("box_height", b.height());
+                s.put("box_weight", b.weight() == null ? null : b.weight().toPlainString());
+                skus.add(s);
             }
-            box.put("sku_list", skus);
-            boxes.add(box);
         }
-        body.put("box_list", boxes);
-        String no = OwhHttp.first(call(ctx, "fu.wms.inbound.create", body), "consignment_no");
-        if (no == null) {
-            throw new BizException("ecom.error.owh.badResponse", NAME, "consignment_no");
-        }
-        return no;
+        body.put("iconsignment_sku", skus);
+        return require(call(ctx, "fu.wms.inbound.create", V11, body), "consignment_no");
+    }
+
+    @Override
+    public String findInbound(OwhContext ctx, String refNo) {
+        JsonNode n = search(ctx, "fu.wms.inbound.getlist", "ref_no", refNo, 90, 1);
+        return n == null || Set.of("X", "D").contains(String.valueOf(OwhHttp.first(n, "status"))) ? null : OwhHttp.first(n, "consignment_no");
     }
 
     @Override
     public OwhData.InboundState queryInbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = one(call(ctx, "fu.wms.inbound.getlist", Map.of("consignment_no", owhOrderNo)));
-        String raw = OwhHttp.first(data, "status");
-        OwhInboundStatus st;
-        if (OwhMaps.in(raw, "C", "F")) {
-            st = OwhInboundStatus.RECEIVED;
-        } else if (OwhMaps.in(raw, "R", "P")) {
-            st = OwhInboundStatus.RECEIVING;
-        } else if (OwhMaps.in(raw, "X", "E")) {
-            st = OwhInboundStatus.CANCELLED;
-        } else {
-            st = OwhInboundStatus.PUSHED;
-        }
+        JsonNode data = found(search(ctx, "fu.wms.inbound.getlist", "consignment_no", owhOrderNo, 90, INBOUND_WINDOWS), owhOrderNo);
+        String raw = require(data, "status");
+        OwhInboundStatus st = switch (raw) {
+            case "C" -> OwhInboundStatus.RECEIVED;
+            case "G", "V", "K", "P" -> OwhInboundStatus.RECEIVING;
+            case "X", "D" -> OwhInboundStatus.CANCELLED;
+            default -> OwhInboundStatus.PUSHED;
+        };
         Map<String, BigDecimal> received = new LinkedHashMap<>();
-        for (JsonNode n : OwhHttp.array(data, "sku_list")) {
-            received.merge(OwhHttp.first(n, "sku_code"), OwhHttp.dec(n, "received_qty", "shelf_qty"), BigDecimal::add);
+        for (JsonNode n : OwhHttp.array(data, "lstsku")) {
+            received.merge(OwhHttp.first(n, "sku_code"), OwhHttp.dec(n, "putaway_qty"), BigDecimal::add);
         }
-        return new OwhData.InboundState(st, raw, received, OwhHttp.dateTime(OwhHttp.first(data, "complete_time", "update_time")));
+        return new OwhData.InboundState(st, raw, received, OwhHttp.dateTime(OwhHttp.first(data, "complete_putaway_time")));
     }
+
+    /** 取消入库委托 fu.wms.inbound.cancel（未到仓的） */
+    @Override
+    public void cancelInbound(OwhContext ctx, String owhOrderNo) {
+        call(ctx, "fu.wms.inbound.cancel", V1, Map.of("consignment_no", owhOrderNo));
+    }
+
+    // ---------------------------------------------------------------- 出库
 
     @Override
     public OwhData.OutboundResult createOutbound(OwhContext ctx, OwhData.OutboundDraft d) {
-        return outbound(ctx, d, false);
+        return outbound(ctx, d, "S");
     }
 
-    /** 调拨出库：同出库委托，consignment_type = B（B2B 出库） */
+    /** 调拨出库：其他出库 */
     @Override
     public OwhData.OutboundResult createTransferOut(OwhContext ctx, OwhData.OutboundDraft d) {
-        return outbound(ctx, d, true);
+        return outbound(ctx, d, "O");
     }
 
-    private OwhData.OutboundResult outbound(OwhContext ctx, OwhData.OutboundDraft d, boolean b2b) {
+    private OwhData.OutboundResult outbound(OwhContext ctx, OwhData.OutboundDraft d, String type) {
         OwhData.Receiver r = d.receiver();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ref_no", d.refNo());
         body.put("from_warehouse_code", d.warehouseCode());
-        body.put("consignment_type", b2b ? "B" : "S");
+        body.put("consignment_type", type);
         body.put("logistics_service_info", Map.of("logistics_product_code", d.productCode()));
-        body.put("platform_order_no", d.platformOrderNo());
-        Map<String, Object> recipient = new LinkedHashMap<>();
-        recipient.put("first_name", OwhMaps.firstName(r.name()));
-        recipient.put("last_name", OwhMaps.lastName(r.name()));
-        recipient.put("phone", r.phone());
-        recipient.put("email", r.email());
-        recipient.put("country", r.country());
-        recipient.put("state", r.state());
-        recipient.put("city", r.city());
-        recipient.put("street", r.address());
-        recipient.put("post_code", r.postcode());
-        body.put("recipient_info", recipient);
+        body.put("sales_platform", "QT");
+        body.put("sales_no", d.platformOrderNo());
+        body.put("remark", d.remark());
+        Map<String, Object> to = new LinkedHashMap<>();
+        to.put("country", r.country());
+        to.put("state", r.state());
+        to.put("city", r.city());
+        to.put("post_code", r.postcode());
+        to.put("street", r.address());
+        to.put("last_name", OwhMaps.lastName(r.name()));
+        to.put("first_name", OwhMaps.firstName(r.name()));
+        to.put("phone", r.phone());
+        to.put("email", r.email());
+        body.put("oconsignment_desc", to);
         List<Map<String, Object>> skus = new ArrayList<>();
         for (OwhData.Line l : d.items()) {
-            skus.add(Map.of("sku_code", l.sku(), "qty", l.qty().intValue()));
+            skus.add(Map.of("sku_code", l.sku(), "qty", l.qty().intValue(), "stock_quality", QUALITY_GOOD));
         }
         body.put("oconsignment_sku", skus);
-        body.put("remark", d.remark());
-        JsonNode data = call(ctx, "fu.wms.outbound.create", body);
-        String no = OwhHttp.first(data, "consignment_no");
-        if (no == null) {
-            throw new BizException("ecom.error.owh.badResponse", NAME, "consignment_no");
-        }
-        return new OwhData.OutboundResult(no, OwhHttp.first(data, "shipping_no"), null, null);
+        return new OwhData.OutboundResult(require(call(ctx, "fu.wms.outbound.create", V1, body), "consignment_no"), null, null, null);
+    }
+
+    @Override
+    public String findOutbound(OwhContext ctx, String refNo) {
+        JsonNode n = search(ctx, "fu.wms.outbound.getlist", "ref_no", refNo, 30, 1);
+        return n == null || Set.of("X", "D").contains(String.valueOf(OwhHttp.first(n, "status"))) ? null : OwhHttp.first(n, "consignment_no");
     }
 
     @Override
     public OwhData.OutboundState queryOutbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = one(call(ctx, "fu.wms.outbound.getlist", Map.of("consignment_no", owhOrderNo)));
-        String raw = OwhHttp.first(data, "status");
-        OwhOutboundStatus st;
-        if (OwhMaps.in(raw, "C", "S_OUT")) {
-            st = OwhOutboundStatus.OUTBOUND;
-        } else if (OwhMaps.in(raw, "X", "E")) {
-            st = OwhOutboundStatus.CANCELLED;
-        } else if (OwhMaps.in(raw, "I")) {
-            st = OwhOutboundStatus.INTERCEPTING;
-        } else {
-            st = OwhOutboundStatus.PUSHED;
-        }
-        return new OwhData.OutboundState(st, raw, OwhHttp.first(data, "shipping_no", "tracking_no"), OwhHttp.first(data, "carrier_name", "logistics_product_name"),
-                OwhHttp.dateTime(OwhHttp.first(data, "outbound_time", "ship_time")));
+        JsonNode data = found(search(ctx, "fu.wms.outbound.getlist", "consignment_no", owhOrderNo, 30, OUTBOUND_WINDOWS), owhOrderNo);
+        String raw = require(data, "status");
+        OwhOutboundStatus st = switch (raw) {
+            case "C" -> OwhOutboundStatus.OUTBOUND;
+            case "X", "D" -> OwhOutboundStatus.CANCELLED;
+            default -> OwhOutboundStatus.PUSHED;
+        };
+        // 没有尾程单号的产品用 4PX 跟踪号（可在 4PX 轨迹系统查询）
+        return new OwhData.OutboundState(st, OwhMaps.raw(raw, OwhHttp.first(data, "sub_status")), OwhHttp.first(data, "shipping_no", "4px_tracking_no"),
+                OwhHttp.first(data, "carrier_brand_name"), OwhHttp.dateTime(OwhHttp.first(data, "complete_time")));
     }
 
+    /** 返回成功即已取消，已出库的返回失败 */
     @Override
     public boolean cancelOutbound(OwhContext ctx, String owhOrderNo, String reason) {
-        JsonNode data = call(ctx, "fu.wms.outbound.cancel", Map.of("consignment_no", owhOrderNo, "cancel_reason", reason == null ? "cancel" : reason));
-        String st = OwhHttp.first(data, "status", "cancel_status");
-        return st == null || !st.toUpperCase(Locale.ROOT).startsWith("I");
+        call(ctx, "fu.wms.outbound.cancel", V1, Map.of("consignment_no", owhOrderNo, "cancel_type", "OT", "cancel_remark", reason == null ? "cancel" : reason));
+        return true;
     }
+
+    // ---------------------------------------------------------------- 费用
 
     @Override
     public List<OwhData.Fee> fees(OwhContext ctx, LocalDate begin, LocalDate end) {
         List<OwhData.Fee> out = new ArrayList<>();
+        for (LocalDate from = begin; !from.isAfter(end); from = from.plusDays(30)) {
+            LocalDate to = from.plusDays(29).isAfter(end) ? end : from.plusDays(29);
+            for (JsonNode n : list(ctx, "fu.wms.outbound.getlist", Map.of("complete_time_start", millis(from), "complete_time_end", millis(to.plusDays(1)) - 1,
+                    // 创建时间默认只查当天，按最长 30 天往前放宽
+                    "create_time_start", millis(to.minusDays(28)), "create_time_end", millis(to.plusDays(1)) - 1))) {
+                billing(ctx, n, "O", end, out);
+            }
+        }
+        // 入库费用在上架后产生，取近 90 天创建、已收货的入库委托
+        for (JsonNode n : list(ctx, "fu.wms.inbound.getlist", Map.of("create_time_start", millis(end.minusDays(88)), "create_time_end", millis(end.plusDays(1)) - 1))) {
+            if (Set.of("V", "K", "P", "C").contains(String.valueOf(OwhHttp.first(n, "status")))) {
+                billing(ctx, n, "I", end, out);
+            }
+        }
+        return out;
+    }
+
+    private void billing(OwhContext ctx, JsonNode order, String type, LocalDate fallback, List<OwhData.Fee> out) {
+        String no = OwhHttp.first(order, "consignment_no");
+        Map<String, Integer> repeated = new HashMap<>();
+        for (JsonNode n : OwhHttp.array(call(ctx, "com.basis.billing.getbilling", V1, Map.of("order_no", no, "business_type", type)), "billinglist", "data", "list")) {
+            String item = String.valueOf(OwhHttp.first(n, "billing_type"));
+            BigDecimal amount = OwhHttp.dec(n, "billing_amount");
+            String currency = OwhHttp.first(n, "currency");
+            LocalDate date = OwhHttp.date(OwhHttp.first(n, "billing_date"));
+            String key = String.join("|", no, item, amount.stripTrailingZeros().toPlainString(), String.valueOf(currency));
+            out.add(new OwhData.Fee(CarrierSigns.md5Lower(key + "|" + repeated.merge(key, 1, Integer::sum)), feeType(type, item), date == null ? fallback : date, no,
+                    OwhHttp.first(order, "from_warehouse_code", "to_warehouse_code"), null, currency, amount, item));
+        }
+    }
+
+    /** 费用项代码：128 仓租、110 运费、129 下架 + 订单操作费；入库委托的其他费用都算入库费 */
+    private static OwhFeeType feeType(String businessType, String item) {
+        if (item.startsWith("128")) {
+            return OwhFeeType.STORAGE;
+        }
+        if ("I".equals(businessType)) {
+            return OwhFeeType.INBOUND;
+        }
+        return item.startsWith("110") ? OwhFeeType.FREIGHT : item.startsWith("129") ? OwhFeeType.OPERATION : OwhMaps.feeType(item);
+    }
+
+    // ---------------------------------------------------------------- 退件
+
+    @Override
+    public String createReturn(OwhContext ctx, OwhData.ReturnDraft d) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("warehouse_code", d.warehouseCode());
+        body.put("services_product_code", ctx.require(INFO, "returnServiceCode"));
+        body.put("received_shipping_no", d.trackingNo());
+        body.put("ref_no", d.refNo());
+        body.put("package_photograph_service", "Y");
+        body.put("weight", "1.000");
+        body.put("remark", d.remark());
+        List<Map<String, Object>> skus = new ArrayList<>();
+        for (OwhData.Line l : d.lines()) {
+            skus.add(Map.of("sku_code", l.sku(), "plan_qty", l.qty().intValue(), "sku_photograph_service", "N", "replace_product_code_service", "N"));
+        }
+        body.put("lstsku", skus);
+        JsonNode data = call(ctx, "re.grs.rma.create", V1, body);
+        // 返回的 data 就是退件单号
+        return data.isValueNode() && StringUtils.hasText(data.asString()) ? data.asString().trim() : require(data, "rma_no");
+    }
+
+    @Override
+    public OwhData.ReturnState queryReturn(OwhContext ctx, String owhOrderNo) {
+        JsonNode data;
+        try {
+            data = call(ctx, "re.grs.rmainfo.get", V1, Map.of("rma_no", owhOrderNo));
+        } catch (BizException e) {
+            if (OwhHttp.isRejected(e) && String.valueOf(e.getMessage()).contains("暂无收货信息")) { // i18n-ignore 服务商返回的中文提示
+                return new OwhData.ReturnState(OwhReturnStatus.PUSHED, "WAIT_RECEIVER", Map.of(), Map.of(), null);
+            }
+            throw e;
+        }
+        String raw = OwhHttp.first(data, "status");
+        OwhReturnStatus st = switch (String.valueOf(raw)) {
+            case "PUT_AWAY_SUCCESS", "FINISHING", "DESTROY_SUCCESS", "EXPIRE_DESTRUCTION" -> OwhReturnStatus.RECEIVED;
+            case "CANCEL_SUCCESS" -> OwhReturnStatus.CANCELLED;
+            default -> OwhHttp.first(data, "inventory_shelf_time") == null ? OwhReturnStatus.PUSHED : OwhReturnStatus.RECEIVED;
+        };
+        Map<String, BigDecimal> good = new LinkedHashMap<>();
+        Map<String, BigDecimal> bad = new LinkedHashMap<>();
+        for (JsonNode n : OwhHttp.array(data, "countSkuList")) {
+            String quality = OwhHttp.first(n, "productStatus");
+            if (!"UA".equals(quality)) {
+                (quality == null || RETURN_GOOD.contains(quality) ? good : bad).merge(OwhHttp.first(n, "skuCode"), OwhHttp.dec(n, "actualQty"), BigDecimal::add);
+            }
+        }
+        return new OwhData.ReturnState(st, raw, good, bad, OwhHttp.dateTime(OwhHttp.first(data, "inventory_shelf_time", "received_time")));
+    }
+
+    /** 取消退件单 re.grs.rma.cancel（未收货的） */
+    @Override
+    public void cancelReturn(OwhContext ctx, String owhOrderNo) {
+        call(ctx, "re.grs.rma.cancel", V1, Map.of("rma_no", owhOrderNo));
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    /** 到仓运输类型：A 空运、S 海运、E 快递、G 卡车、R 火车 */
+    private static String transportType(String mode) {
+        return switch (String.valueOf(mode)) {
+            case "AIR" -> "A";
+            case "EXPRESS", "LINE" -> "E";
+            case "TRUCK" -> "G";
+            case "RAIL" -> "R";
+            default -> "S";
+        };
+    }
+
+    private static long millis(LocalDate d) {
+        return d.atStartOfDay(OwhHttp.BEIJING).toInstant().toEpochMilli();
+    }
+
+    /** 列表接口按单号查一张，创建时间从近到远逐段查，没有时为 null */
+    private JsonNode search(OwhContext ctx, String method, String field, String value, int windowDays, int windows) {
+        Instant end = Instant.now().plus(Duration.ofMinutes(10));
+        for (int i = 0; i < windows; i++) {
+            Instant begin = end.minus(Duration.ofDays(windowDays)).plusSeconds(1);
+            for (JsonNode n : OwhHttp.array(call(ctx, method, V1, Map.of(field, value, "create_time_start", begin.toEpochMilli(), "create_time_end", end.toEpochMilli(),
+                    "page_no", 1, "page_size", 10)), "data", "list")) {
+                if (value.equals(OwhHttp.first(n, field))) {
+                    return n;
+                }
+            }
+            end = begin;
+        }
+        return null;
+    }
+
+    private List<JsonNode> list(OwhContext ctx, String method, Map<String, ?> filter) {
+        List<JsonNode> out = new ArrayList<>();
         for (int page = 1; page <= OwhMaps.MAX_PAGES; page++) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("start_date", begin.toString());
-            body.put("end_date", end.toString());
+            Map<String, Object> body = new LinkedHashMap<>(filter);
             body.put("page_no", page);
             body.put("page_size", OwhMaps.PAGE_SIZE);
-            JsonNode list = OwhHttp.array(call(ctx, "fu.wms.bill.getlist", body), "data", "list");
-            for (JsonNode n : list) {
-                String typeName = OwhHttp.first(n, "fee_name", "fee_type");
-                LocalDate date = OwhHttp.date(OwhHttp.first(n, "bill_date", "create_time"));
-                out.add(new OwhData.Fee(OwhHttp.first(n, "bill_no", "id"), OwhMaps.feeType(typeName), date == null ? end : date,
-                        OwhHttp.first(n, "consignment_no", "ref_no"), OwhHttp.first(n, "warehouse_code"), OwhHttp.first(n, "sku_code"),
-                        OwhHttp.first(n, "currency"), OwhHttp.dec(n, "amount").abs(), typeName));
-            }
+            JsonNode list = OwhHttp.array(call(ctx, method, V1, body), "data", "list");
+            list.forEach(out::add);
             if (list.size() < OwhMaps.PAGE_SIZE) {
                 break;
             }
@@ -259,52 +433,19 @@ public class FourPxFb4Connector implements OwhConnector {
         return out;
     }
 
-    @Override
-    public String createReturn(OwhContext ctx, OwhData.ReturnDraft d) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("ref_no", d.refNo());
-        body.put("warehouse_code", d.warehouseCode());
-        body.put("platform_order_no", d.platformOrderNo());
-        body.put("carrier", d.carrier());
-        body.put("tracking_no", d.trackingNo());
-        body.put("remark", d.remark());
-        List<Map<String, Object>> skus = new ArrayList<>();
-        for (OwhData.Line l : d.lines()) {
-            skus.add(Map.of("sku_code", l.sku(), "qty", l.qty().intValue()));
+    private static JsonNode found(JsonNode n, String no) {
+        if (n == null) {
+            throw new BizException("ecom.error.owh.badResponse", NAME, no);
         }
-        body.put("sku_list", skus);
-        String no = OwhHttp.first(call(ctx, "fu.wms.return.create", body), "consignment_no");
-        if (no == null) {
-            throw new BizException("ecom.error.owh.badResponse", NAME, "consignment_no");
-        }
-        return no;
+        return n;
     }
 
-    @Override
-    public OwhData.ReturnState queryReturn(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = one(call(ctx, "fu.wms.return.getlist", Map.of("consignment_no", owhOrderNo)));
-        String raw = OwhHttp.first(data, "status");
-        OwhReturnStatus st = OwhMaps.in(raw, "C", "F") ? OwhReturnStatus.RECEIVED : OwhMaps.in(raw, "X", "E") ? OwhReturnStatus.CANCELLED : OwhReturnStatus.PUSHED;
-        Map<String, BigDecimal> good = new LinkedHashMap<>();
-        Map<String, BigDecimal> bad = new LinkedHashMap<>();
-        for (JsonNode n : OwhHttp.array(data, "sku_list")) {
-            String sku = OwhHttp.first(n, "sku_code");
-            good.merge(sku, OwhHttp.dec(n, "good_qty"), BigDecimal::add);
-            bad.merge(sku, OwhHttp.dec(n, "bad_qty"), BigDecimal::add);
+    private static String require(JsonNode data, String field) {
+        String v = OwhHttp.first(data, field);
+        if (v == null) {
+            throw new BizException("ecom.error.owh.badResponse", NAME, field);
         }
-        return new OwhData.ReturnState(st, raw, good, bad, OwhHttp.dateTime(OwhHttp.first(data, "complete_time", "update_time")));
-    }
-
-    /** 取消入库委托 fu.wms.inbound.cancel（未到仓的入库单） */
-    @Override
-    public void cancelInbound(OwhContext ctx, String owhOrderNo) {
-        call(ctx, "fu.wms.inbound.cancel", Map.of("consignment_no", owhOrderNo));
-    }
-
-    /** 取消退件 fu.wms.return.cancel（未收货的退件单） */
-    @Override
-    public void cancelReturn(OwhContext ctx, String owhOrderNo) {
-        call(ctx, "fu.wms.return.cancel", Map.of("consignment_no", owhOrderNo));
+        return v;
     }
 
     /** 签名原文：app_key{appKey}format{json}method{method}timestamp{ts}v{v}{body}{appSecret}，MD5 小写 */
@@ -312,13 +453,7 @@ public class FourPxFb4Connector implements OwhConnector {
         return CarrierSigns.md5Lower("app_key" + appKey + "format" + "json" + "method" + method + "timestamp" + timestamp + "v" + version + body + appSecret);
     }
 
-    /** 列表接口按单号查询时取第一条 */
-    private static JsonNode one(JsonNode data) {
-        JsonNode list = OwhHttp.array(data, "data", "list");
-        return list.isEmpty() ? data : list.get(0);
-    }
-
-    private JsonNode call(OwhContext ctx, String method, Object payload) {
+    private JsonNode call(OwhContext ctx, String method, String version, Object payload) {
         String appKey = ctx.require(INFO, "appKey");
         String appSecret = ctx.require(INFO, "appSecret");
         String body = OwhHttp.write(payload);
@@ -326,11 +461,11 @@ public class FourPxFb4Connector implements OwhConnector {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("method", method);
         params.put("app_key", appKey);
-        params.put("v", V);
+        params.put("v", version);
         params.put("timestamp", ts);
         params.put("format", "json");
         params.put("access_token", ctx.optional("accessToken"));
-        params.put("sign", sign(appKey, method, ts, V, body, appSecret));
+        params.put("sign", sign(appKey, method, ts, version, body, appSecret));
         JsonNode resp = OwhHttp.postJson(ctx.endpoint(INFO) + "?" + CarrierSigns.query(params), Map.of(), body, NAME);
         if (!RESULT_OK.equals(OwhHttp.text(resp, "result"))) {
             StringBuilder sb = new StringBuilder();
@@ -338,8 +473,8 @@ public class FourPxFb4Connector implements OwhConnector {
             if (msg != null) {
                 sb.append(msg);
             }
-            for (JsonNode e : OwhHttp.array(resp, "errors")) {
-                String m = OwhHttp.text(e, "error_msg");
+            for (JsonNode e : OwhHttp.array(resp.get("errors") == null ? resp.get("error") : resp.get("errors"))) {
+                String m = OwhHttp.first(e, "error_msg", "error_code");
                 if (m != null) {
                     sb.append(sb.isEmpty() ? "" : "; ").append(m);
                 }

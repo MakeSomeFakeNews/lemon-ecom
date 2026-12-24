@@ -17,37 +17,47 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Ozon Seller API（https://api-seller.ozon.ru）：请求头 Client-Id、Api-Key（卖家后台「设置 → API 密钥」生成），全部为 POST + JSON。
  * 授权信息：clientId、apiKey、warehouseId（FBS 仓库 ID，回传库存时必填，在卖家后台「物流 → 仓库」或 /v1/warehouse/list 查看）。
  * <ul>
- *   <li>订单：FBS / rFBS（卖家仓发货）POST /v3/posting/fbs/list，FBO（Ozon 仓配送，映射为 PLATFORM）POST /v2/posting/fbo/list，
- *       按 since / to 过滤、offset 分页。一个 Ozon 订单可能拆成多个货件（posting），本连接器以货件号 posting_number 作为平台订单号，
- *       发货、取消都按货件进行</li>
- *   <li>发货：POST /v4/posting/fbs/ship 备货（装箱）；Ozon 物流的运单与面单由平台生成，不需要回传运单号，返回平台物流托管
- *       （货件号即平台跟踪号，不回写为运单号）。自配送（rFBS、卖家自己的物流）在订单上有运单号时再调用
- *       POST /v2/fbs/posting/tracking-number/set 回传，返回已回传。FBO 货件跳过</li>
- *   <li>库存：POST /v2/products/stocks（offer_id + warehouse_id，每次最多 100 条），仓库取在线商品附加 ID 的 warehouseId，其次授权信息 warehouseId</li>
- *   <li>在线商品：POST /v3/product/list（last_id 分页）+ POST /v3/product/info/list（按 product_id 批量取详情）</li>
+ *   <li>订单：FBS / rFBS（卖家仓发货）POST /v4/posting/fbs/list，FBO（Ozon 仓配送，映射为 PLATFORM）POST /v3/posting/fbo/list
+ *       （旧的 /v3/posting/fbs/list、/v2/posting/fbo/list 官方公告 2026-08-31 停用，之后返回 400 obsolete method）。按 since / to 过滤，每页最多 100 条，
+ *       postings、has_next、cursor 在响应最外层，用 cursor 翻页（没有 offset）。一个 Ozon 订单可能拆成多个货件（posting），
+ *       本连接器以货件号 posting_number 作为平台订单号，发货、取消都按货件进行</li>
+ *   <li>发货：先查 POST /v3/posting/fbs/get，待备货的调 POST /v4/posting/fbs/ship 备货（全部商品装一个包裹）。备货是异步的，返回 200 不代表成功，
+ *       再次查询货件状态确认（substatus = ship_failed 为失败）；已备货的不重复备货，所以重新回传是安全的。
+ *       Ozon 或其合作物流配送的（tpl_integration_type = ozon / aggregator / hybryd）运单由平台生成，返回平台物流托管与平台运单号；
+ *       卖家自己配送的（non_integrated、3pl_tracking）再用 POST /v2/fbs/posting/tracking-number/set 回传运单号，
+ *       non_integrated 另调 POST /v2/fbs/posting/delivering 改为运输中。FBO 货件跳过</li>
+ *   <li>库存：POST /v2/products/stocks（offer_id + warehouse_id，每次最多 100 条），仓库取在线商品附加 ID 的 warehouseId，其次授权信息 warehouseId；
+ *       stock 为扣除已预留后的可售数，同一商品 + 仓库 30 秒内只能更新一次</li>
+ *   <li>在线商品：POST /v3/product/list（last_id 分页）+ POST /v3/product/info/list（按 product_id 批量取详情）。
+ *       visibility = ALL 不含已归档的商品，另取一遍 ARCHIVED，否则归档后本地一直显示在售</li>
  * </ul>
  * 编码约定：明细 sellerSku 为卖家货号 offer_id（Ozon 必填，无退路）；platformItemId 与 platformLineId 均为 Ozon SKU（products[].sku，
- * 备货接口按它指定商品；货件中没有独立的行 ID）；在线商品的 platformItemId 为 Ozon SKU、parentItemId 为 product_id。回传库存只按 offer_id。
+ * 备货接口的 product_id 即 SKU；货件中没有独立的行 ID）；在线商品的 platformItemId 为 Ozon SKU、parentItemId 为 product_id。回传库存只按 offer_id。
  * <p>
- * 金额为商品单价（products[].price）× 数量，币种取商品的 currency_code（跨境店铺通常为 CNY 或 USD，本土店铺为 RUB）；时间为 UTC。
- * 注意：posting 列表按货件创建 / 开始处理时间过滤，不按更新时间，已拉过的货件状态变化只有落在同步时间窗内才会更新——
- * 因此声明回看 {@value #LOOKBACK_HOURS} 小时（{@link ConnectorInfo#lookbackHours()}），定时同步时多取最近 7 天创建的货件以更新状态。
+ * 金额为商品单价（products[].price 对象 {amount, currency}）× 数量，币种为店铺的结算币种（跨境店铺通常为 CNY 或 USD，本土店铺为 RUB）；时间为 UTC。
+ * 收件国家是名称（Россия、Беларусь 等，不是代码），换算为两位代码。
+ * 注意：列表按货件开始处理的时间过滤，不按更新时间（last_changed_status_date 必须与 since / to 一起传，FBO 会忽略它），
+ * 因此声明回看 {@value #LOOKBACK_HOURS} 小时（{@link ConnectorInfo#lookbackHours()}）以更新状态；FBS 另按状态查询最近 {@value #CANCEL_LOOKBACK_DAYS} 天
+ * 创建、近期被取消的货件，避免备货期较长时漏掉买家取消。
  * <p>
- * 沙箱：Ozon Seller API 没有公开的沙箱环境，联调用真实店铺（或 Ozon 提供的测试账号），因此沙箱地址为空。
- * 说明：按 Ozon Seller API 公开文档实现，尚未用真实店铺联调；Ozon 经常升级接口版本（如 v2 → v3），上线前按最新文档核对。需要真实账号联调确认：
+ * 沙箱：Ozon Seller API 没有公开的沙箱环境，联调用真实店铺（或 Ozon 提供的测试账号），因此沙箱地址为空。API 密钥有效期 180 天，到期要重新生成。
+ * 说明：按 Ozon Seller API 公开文档实现，尚未用真实店铺联调。需要真实账号联调确认：
  * <ul>
- *   <li>/v3/posting/fbs/list、/v2/posting/fbo/list、/v4/posting/fbs/ship、/v2/products/stocks、/v3/product/info/list 的版本是否仍可用</li>
- *   <li>备货接口 products[].product_id 填 Ozon SKU 是否正确；部分商品已备货时的返回</li>
- *   <li>7 天回看是否覆盖大多数货件的状态变化（交付期较长的跨境 rFBS 可能需要更长）</li>
- *   <li>跨境店铺价格的币种（currency_code）与金额精度</li>
+ *   <li>游标的有效时间；FBS 的 last_changed_status_date 是否生效（不生效时只是多取一些已取消的货件）</li>
+ *   <li>多箱商品（is_multibox）、需要填写原产国 / 诚信标志的商品备货前要在卖家后台补充信息，否则备货被拒绝</li>
+ *   <li>跨境店铺价格的币种与金额精度</li>
  * </ul>
  */
 @Component
@@ -55,12 +65,21 @@ public class OzonConnector implements ChannelConnector {
 
     static final String PLATFORM = "Ozon";
     private static final String GATEWAY = "https://api-seller.ozon.ru";
-    private static final int POSTING_PAGE_SIZE = 500;
-    private static final int LISTING_PAGE_SIZE = 500;
+    private static final int POSTING_PAGE_SIZE = 100;
+    private static final int LISTING_PAGE_SIZE = 1000;
     private static final int STOCK_BATCH = 100;
-    private static final int MAX_PAGES = 20;
+    /** 一次同步最多取的货件页数，超过时下次从游标继续 */
+    private static final int MAX_PAGES = 100;
     /** 定时同步额外回看的小时数（货件列表只能按创建时间过滤） */
     static final int LOOKBACK_HOURS = 168;
+    /** 查询近期取消的 FBS 货件时，按创建时间往前的天数 */
+    static final int CANCEL_LOOKBACK_DAYS = 60;
+    /** 备货后查询结果的次数与间隔（毫秒） */
+    private static final int SHIP_CHECKS = 5;
+    private static final long SHIP_CHECK_INTERVAL = 1000;
+    /** 卖家自己配送、由卖家登记运单号的货件（tpl_integration_type） */
+    private static final Set<String> SELF_TRACKED = Set.of("non_integrated", "3pl_tracking");
+    private static final Map<String, String> COUNTRY_CODES = countryCodes();
     private static final ConnectorInfo INFO = new ConnectorInfo(EcomPlatform.OZON, AuthType.KEYS, List.of(
             CredentialField.text("clientId", "ecom.label.cred.ozonClientId", true),
             CredentialField.secret("apiKey", "ecom.label.cred.ozonApiKey"),
@@ -78,67 +97,92 @@ public class OzonConnector implements ChannelConnector {
 
     // ---------------------------------------------------------------- 订单
 
+    /** 拉取的阶段，续拉位置为「阶段|游标」 */
+    private enum Stage {
+        /** FBS / rFBS 新货件 */
+        FBS("/v4/posting/fbs/list"),
+        /** 近期被取消的 FBS 货件 */
+        CANCELLED("/v4/posting/fbs/list"),
+        FBO("/v3/posting/fbo/list");
+
+        private final String path;
+
+        Stage(String path) {
+            this.path = path;
+        }
+    }
+
     @Override
     public List<OrderDraft> fetchOrders(ConnectorContext ctx, LocalDateTime since) {
         String base = ctx.baseUrl(INFO);
         Map<String, String> headers = headers(ctx.credentials());
-        String from = utc(since);
-        String to = utc(LocalDateTime.now().plusMinutes(1));
-        List<OrderDraft> drafts = new ArrayList<>();
-        // FBS / rFBS：result.postings + has_next
-        // 续拉位置：fbs|偏移量，或 fbo|偏移量（FBS 已拉完）
-        String cursor = ctx.orderCursor();
-        boolean fbsDone = cursor != null && cursor.startsWith("fbo|");
-        int resumed = cursor == null ? 0 : (int) ConnectorJson.parseLong(cursor.substring(cursor.indexOf('|') + 1), 0);
-        int offset = fbsDone ? 0 : resumed;
-        for (int page = 0; !fbsDone; page++) {
-            if (page >= MAX_PAGES) {
-                ConnectorJson.warnPageLimit(PLATFORM, "fbs postings", MAX_PAGES);
-                ctx.continueOrdersAt("fbs|" + Math.max(0, offset - POSTING_PAGE_SIZE));
-                return drafts;
+        LocalDateTime now = LocalDateTime.now().plusMinutes(1);
+        // 同一货件在后面的阶段再次取到时以后取到的为准
+        Map<String, OrderDraft> drafts = new LinkedHashMap<>();
+        Stage from = Stage.FBS;
+        String cursor = null;
+        String resumed = ctx.orderCursor();
+        if (resumed != null && resumed.indexOf('|') > 0) {
+            String name = resumed.substring(0, resumed.indexOf('|'));
+            String value = resumed.substring(resumed.indexOf('|') + 1);
+            for (Stage s : Stage.values()) {
+                // 纯数字是旧接口的偏移量，新接口不能用，从头取
+                if (s.name().equalsIgnoreCase(name) && (value.isEmpty() || !value.chars().allMatch(Character::isDigit))) {
+                    from = s;
+                    cursor = value.isEmpty() ? null : value;
+                }
             }
-            Map<String, Object> body = listBody(from, to, offset);
-            JsonNode result = HttpJson.postJson(base + "/v3/posting/fbs/list", headers, body, PLATFORM).path("result");
-            JsonNode postings = result.path("postings");
-            for (JsonNode p : postings) {
-                drafts.add(toDraft(ctx.store(), p, FulfillmentType.SELLER));
-            }
-            if (!result.path("has_next").asBoolean(false) || postings.isEmpty()) {
-                break;
-            }
-            offset += POSTING_PAGE_SIZE;
         }
-        // FBO：result 为数组，不足一页即结束
-        offset = fbsDone ? resumed : 0;
-        for (int page = 0; ; page++) {
-            if (page >= MAX_PAGES) {
-                ConnectorJson.warnPageLimit(PLATFORM, "fbo postings", MAX_PAGES);
-                ctx.continueOrdersAt("fbo|" + Math.max(0, offset - POSTING_PAGE_SIZE));
-                break;
+        int pages = 0;
+        for (Stage stage : Stage.values()) {
+            if (stage.ordinal() < from.ordinal()) {
+                continue;
             }
-            Map<String, Object> body = listBody(from, to, offset);
-            body.put("translit", true);
-            JsonNode result = HttpJson.postJson(base + "/v2/posting/fbo/list", headers, body, PLATFORM).path("result");
-            for (JsonNode p : result) {
-                drafts.add(toDraft(ctx.store(), p, FulfillmentType.PLATFORM));
+            while (true) {
+                if (pages++ >= MAX_PAGES) {
+                    ConnectorJson.warnPageLimit(PLATFORM, stage.name() + " postings", MAX_PAGES);
+                    ctx.continueOrdersAt(stage.name().toLowerCase(Locale.ROOT) + "|" + (cursor == null ? "" : cursor));
+                    return new ArrayList<>(drafts.values());
+                }
+                JsonNode resp = HttpJson.postJson(base + stage.path, headers, listBody(stage, since, now, cursor), PLATFORM);
+                JsonNode postings = resp.path("postings");
+                if (!postings.isArray()) {
+                    throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(resp.toString()));
+                }
+                for (JsonNode p : postings) {
+                    OrderDraft d = toDraft(ctx.store(), p, stage == Stage.FBO ? FulfillmentType.PLATFORM : FulfillmentType.SELLER);
+                    drafts.put(d.getPlatformOrderNo(), d);
+                }
+                if (!resp.path("has_next").asBoolean(false)) {
+                    break;
+                }
+                String next = ConnectorJson.str(resp, "cursor");
+                if (next == null || next.equals(cursor)) {
+                    // 还有数据却没有新游标：不能当成已取完
+                    throw new BizException("ecom.error.connectorCallFailed", PLATFORM, stage.path + ": has_next without a new cursor");
+                }
+                cursor = next;
             }
-            if (result.size() < POSTING_PAGE_SIZE) {
-                break;
-            }
-            offset += POSTING_PAGE_SIZE;
+            cursor = null;
         }
-        return drafts;
+        return new ArrayList<>(drafts.values());
     }
 
-    private static Map<String, Object> listBody(String from, String to, int offset) {
+    private static Map<String, Object> listBody(Stage stage, LocalDateTime since, LocalDateTime to, String cursor) {
         Map<String, Object> filter = new LinkedHashMap<>();
-        filter.put("since", from);
-        filter.put("to", to);
+        filter.put("since", utc(stage == Stage.CANCELLED ? since.minusDays(CANCEL_LOOKBACK_DAYS) : since));
+        filter.put("to", utc(to));
+        if (stage == Stage.CANCELLED) {
+            filter.put("statuses", List.of("cancelled"));
+            filter.put("last_changed_status_date", Map.of("from", utc(since), "to", utc(to)));
+        }
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("dir", "ASC");
         body.put("filter", filter);
         body.put("limit", POSTING_PAGE_SIZE);
-        body.put("offset", offset);
+        body.put("sort_dir", "ASC");
+        if (cursor != null && !cursor.isEmpty()) {
+            body.put("cursor", cursor);
+        }
         body.put("with", Map.of("analytics_data", true, "financial_data", false));
         return body;
     }
@@ -160,7 +204,7 @@ public class OzonConnector implements ChannelConnector {
         d.setBuyerName(HttpJson.text(customer, "name"));
         JsonNode address = customer.path("address");
         JsonNode analytics = p.path("analytics_data");
-        d.setShipCountry(ConnectorJson.firstNonBlank(HttpJson.text(address, "country"), "RU"));
+        d.setShipCountry(country(HttpJson.text(address, "country")));
         d.setShipState(ConnectorJson.firstNonBlank(HttpJson.text(address, "region"), HttpJson.text(analytics, "region")));
         d.setShipCity(ConnectorJson.firstNonBlank(HttpJson.text(address, "city"), HttpJson.text(analytics, "city")));
         d.setShipPostcode(HttpJson.text(address, "zip_code"));
@@ -175,30 +219,62 @@ public class OzonConnector implements ChannelConnector {
             l.setTitle(HttpJson.text(it, "name"));
             BigDecimal qty = HttpJson.decimal(it, "quantity");
             l.setQty(qty == null || qty.signum() <= 0 ? BigDecimal.ONE : qty);
-            BigDecimal price = HttpJson.decimal(it, "price");
+            BigDecimal price = HttpJson.decimal(it, "price", "amount");
             l.setPrice(price == null ? BigDecimal.ZERO : price);
             l.setAmount(l.getPrice().multiply(l.getQty()).setScale(2, RoundingMode.HALF_UP));
             if (d.getCurrency() == null) {
-                d.setCurrency(HttpJson.text(it, "currency_code"));
+                d.setCurrency(ConnectorJson.str(it, "price", "currency"));
             }
             d.getLines().add(l);
         }
         return d;
     }
 
+    /** 国家名称（俄文 / 英文 / 中文）或代码 → 两位代码；没有国家时为俄罗斯，不认识的返回 null 由人工补充 */
+    static String country(String name) {
+        if (name == null || name.isBlank()) {
+            return "RU";
+        }
+        String v = name.trim();
+        return v.length() == 2 && v.chars().allMatch(c -> c < 128) ? v.toUpperCase(Locale.ROOT) : COUNTRY_CODES.get(v.toLowerCase(Locale.ROOT));
+    }
+
+    private static Map<String, String> countryCodes() {
+        Map<String, String> m = new HashMap<>();
+        for (String code : Locale.getISOCountries()) {
+            Locale c = new Locale.Builder().setRegion(code).build();
+            for (String lang : List.of("ru", "en", "zh")) {
+                m.put(c.getDisplayCountry(Locale.forLanguageTag(lang)).toLowerCase(Locale.ROOT), code);
+            }
+        }
+        // 常用的其他写法
+        m.put("российская федерация", "RU");
+        m.put("белоруссия", "BY");
+        m.put("республика беларусь", "BY");
+        m.put("республика казахстан", "KZ");
+        m.put("кыргызстан", "KG");
+        m.put("республика узбекистан", "UZ");
+        return m;
+    }
+
     /**
-     * 货件状态：awaiting_registration / acceptance_in_progress / awaiting_approve 待付款（待确认），
-     * awaiting_packaging / awaiting_deliver / arbitration / client_arbitration 等待发货，
-     * delivering / driver_pickup / sent_by_seller / delivered 已发货，cancelled / not_accepted / cancelled_from_split_pending 已取消
+     * 货件状态：
+     * <ul>
+     *   <li>awaiting_verification 已创建、awaiting_registration 等待登记、acceptance_in_progress 验收中、awaiting_approve 等待确认 → 待付款（还不能发货）</li>
+     *   <li>awaiting_packaging 待备货、awaiting_deliver 待发运、arbitration 仲裁、not_accepted 分拣中心没有收到（要随下一批重新交货或取消）→ 待发货</li>
+     *   <li>delivering、driver_pickup、sent_by_seller、delivered、client_arbitration 配送中与买家的争议 → 已发货</li>
+     *   <li>cancelled、cancelled_from_split_pending（拆单后的原货件）→ 已取消</li>
+     * </ul>
+     * 不认识的状态按待发货
      */
     static EcomOrderStatus status(String s) {
         if (s == null) {
             return EcomOrderStatus.UNSHIPPED;
         }
         return switch (s) {
-            case "awaiting_registration", "acceptance_in_progress", "awaiting_approve" -> EcomOrderStatus.PENDING;
-            case "delivering", "driver_pickup", "sent_by_seller", "delivered" -> EcomOrderStatus.SHIPPED;
-            case "cancelled", "not_accepted", "cancelled_from_split_pending" -> EcomOrderStatus.CANCELLED;
+            case "awaiting_verification", "awaiting_registration", "acceptance_in_progress", "awaiting_approve" -> EcomOrderStatus.PENDING;
+            case "delivering", "driver_pickup", "sent_by_seller", "delivered", "client_arbitration" -> EcomOrderStatus.SHIPPED;
+            case "cancelled", "cancelled_from_split_pending" -> EcomOrderStatus.CANCELLED;
             default -> EcomOrderStatus.UNSHIPPED;
         };
     }
@@ -206,8 +282,8 @@ public class OzonConnector implements ChannelConnector {
     // ---------------------------------------------------------------- 发货
 
     /**
-     * 备货（/v4/posting/fbs/ship，全部商品装一个包裹），订单上有运单号时再回传运单号（自配送 rFBS）。
-     * 商品按 Ozon SKU 指定：取明细的 platformItemId，为空取 platformLineId
+     * 备货并回传运单号：按货件当前状态决定要做的步骤，已完成的不重复做（失败后可以重新回传）。
+     * 备货的商品与件数取货件本身（买家取消了部分商品时与本地明细不同），查不到时取本地明细
      */
     @Override
     public ShipmentResult confirmShipment(ConnectorContext ctx, EcomOrder order, List<EcomOrderItem> items) {
@@ -216,37 +292,104 @@ public class OzonConnector implements ChannelConnector {
         }
         String base = ctx.baseUrl(INFO);
         Map<String, String> headers = headers(ctx.credentials());
-        List<Map<String, Object>> products = new ArrayList<>();
-        for (EcomOrderItem it : items) {
-            String sku = it.getPlatformItemId() != null ? it.getPlatformItemId() : it.getPlatformLineId();
-            if (sku == null) {
-                throw new BizException("ecom.error.connectorLineIdMissing", order.getPlatformOrderNo());
-            }
-            long ozonSku;
-            try {
-                ozonSku = Long.parseLong(sku.trim());
-            } catch (NumberFormatException e) {
-                throw new BizException("ecom.error.connectorLineIdMissing", order.getPlatformOrderNo());
-            }
-            products.add(Map.of("product_id", ozonSku, "quantity", it.getQty() == null ? 1 : Math.max(1, it.getQty().intValue())));
+        String no = order.getPlatformOrderNo();
+        JsonNode posting = posting(base, headers, no);
+        EcomOrderStatus before = status(HttpJson.text(posting, "status"));
+        if (before == EcomOrderStatus.CANCELLED || before == EcomOrderStatus.PENDING) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "posting " + no + " is " + HttpJson.text(posting, "status"));
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("packages", List.of(Map.of("products", products)));
-        body.put("posting_number", order.getPlatformOrderNo());
-        body.put("with", Map.of("additional_data", false));
-        HttpJson.postJson(base + "/v4/posting/fbs/ship", headers, body, PLATFORM);
-        if (order.getTrackingNo() != null && !order.getTrackingNo().isBlank()) {
-            Map<String, Object> tn = Map.of("tracking_numbers",
-                    List.of(Map.of("posting_number", order.getPlatformOrderNo(), "tracking_number", order.getTrackingNo())));
-            JsonNode resp = HttpJson.postJson(base + "/v2/fbs/posting/tracking-number/set", headers, tn, PLATFORM);
-            for (JsonNode r : resp.path("result")) {
-                if (!r.path("result").asBoolean(false)) {
-                    throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(r.toString()));
+        if (awaitingPackaging(posting)) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("packages", List.of(Map.of("products", shipProducts(posting, no, items))));
+            body.put("posting_number", no);
+            HttpJson.postJson(base + "/v4/posting/fbs/ship", headers, body, PLATFORM);
+            posting = awaitShipped(base, headers, no);
+        }
+        String integration = ConnectorJson.str(posting, "tpl_integration_type");
+        if (integration == null || !SELF_TRACKED.contains(integration)) {
+            return ShipmentResult.platformManaged(ConnectorJson.str(posting, "tracking_number"),
+                    ConnectorJson.str(posting, "delivery_method", "tpl_provider"));
+        }
+        if (order.getTrackingNo() == null || order.getTrackingNo().isBlank()) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "tracking number missing");
+        }
+        String trackingNo = order.getTrackingNo().trim();
+        if (!trackingNo.equals(ConnectorJson.str(posting, "tracking_number"))) {
+            checkResults(HttpJson.postJson(base + "/v2/fbs/posting/tracking-number/set", headers,
+                    Map.of("tracking_numbers", List.of(Map.of("posting_number", no, "tracking_number", trackingNo))), PLATFORM));
+        }
+        if ("non_integrated".equals(integration) && status(HttpJson.text(posting, "status")) != EcomOrderStatus.SHIPPED) {
+            checkResults(HttpJson.postJson(base + "/v2/fbs/posting/delivering", headers, Map.of("posting_number", List.of(no)), PLATFORM));
+        }
+        return ShipmentResult.confirmed(trackingNo, order.getCarrier());
+    }
+
+    private static JsonNode posting(String base, Map<String, String> headers, String no) {
+        JsonNode result = HttpJson.postJson(base + "/v3/posting/fbs/get", headers, Map.of("posting_number", no), PLATFORM).path("result");
+        if (HttpJson.text(result, "status") == null) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "posting " + no + " not found");
+        }
+        return result;
+    }
+
+    private static boolean awaitingPackaging(JsonNode posting) {
+        return "awaiting_packaging".equals(HttpJson.text(posting, "status"));
+    }
+
+    /** 备货是异步的：等货件离开待备货状态；ship_failed 或一直没有完成时报错（重新回传时会接着处理） */
+    private static JsonNode awaitShipped(String base, Map<String, String> headers, String no) {
+        JsonNode posting = null;
+        for (int i = 0; i < SHIP_CHECKS; i++) {
+            if (i > 0) {
+                try {
+                    HttpJson.sleeper.sleep(SHIP_CHECK_INTERVAL);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new BizException("ecom.error.connectorIoError", PLATFORM, e.getMessage());
                 }
             }
-            return ShipmentResult.confirmed(order.getTrackingNo(), order.getCarrier());
+            posting = posting(base, headers, no);
+            if (!awaitingPackaging(posting)) {
+                return posting;
+            }
+            if ("ship_failed".equals(HttpJson.text(posting, "substatus"))) {
+                break;
+            }
         }
-        return ShipmentResult.platformManaged(null, null);
+        throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "posting " + no + " is still awaiting_packaging, substatus "
+                + HttpJson.text(posting, "substatus"));
+    }
+
+    /** 备货的商品：Ozon SKU → 件数（同一 SKU 合并） */
+    private static List<Map<String, Object>> shipProducts(JsonNode posting, String no, List<EcomOrderItem> items) {
+        Map<Long, Integer> qty = new LinkedHashMap<>();
+        for (JsonNode p : posting.path("products")) {
+            if (p.hasNonNull("sku")) {
+                qty.merge(p.path("sku").asLong(), Math.max(1, p.path("quantity").asInt(1)), Integer::sum);
+            }
+        }
+        if (qty.isEmpty()) {
+            for (EcomOrderItem it : items) {
+                String sku = it.getPlatformItemId() != null ? it.getPlatformItemId() : it.getPlatformLineId();
+                long id = ConnectorJson.parseLong(sku, 0);
+                if (id <= 0) {
+                    throw new BizException("ecom.error.connectorLineIdMissing", no);
+                }
+                qty.merge(id, it.getQty() == null ? 1 : Math.max(1, it.getQty().intValue()), Integer::sum);
+            }
+        }
+        List<Map<String, Object>> products = new ArrayList<>();
+        qty.forEach((sku, n) -> products.add(Map.of("product_id", sku, "quantity", n)));
+        return products;
+    }
+
+    /** result 数组中逐个货件的结果，有失败的报错 */
+    private static void checkResults(JsonNode resp) {
+        for (JsonNode r : resp.path("result")) {
+            if (!r.path("result").asBoolean(false)) {
+                throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(r.toString()));
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 库存
@@ -270,11 +413,15 @@ public class OzonConnector implements ChannelConnector {
                 stocks.add(s);
             }
             JsonNode resp = HttpJson.postJson(base + "/v2/products/stocks", headers, Map.of("stocks", stocks), PLATFORM);
+            Set<String> returned = new HashSet<>();
             for (JsonNode r : resp.path("result")) {
+                returned.add(HttpJson.text(r, "offer_id"));
                 if (!r.path("updated").asBoolean(false)) {
                     failures.add(HttpJson.text(r, "offer_id") + ":" + r.path("errors").toString());
                 }
             }
+            // 没有返回结果的不能当成已更新
+            stocks.stream().map(s -> String.valueOf(s.get("offer_id"))).filter(o -> !returned.contains(o)).forEach(o -> failures.add(o + ":no result"));
         }
         if (!failures.isEmpty()) {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(String.join("; ", failures)));
@@ -288,10 +435,21 @@ public class OzonConnector implements ChannelConnector {
         String base = ctx.baseUrl(INFO);
         Map<String, String> headers = headers(ctx.credentials());
         List<ListingDraft> list = new ArrayList<>();
+        // 先取已归档的，同一货号重新上架后以在售的为准
+        fetchListings(base, headers, "ARCHIVED", list);
+        fetchListings(base, headers, "ALL", list);
+        return list;
+    }
+
+    private static void fetchListings(String base, Map<String, String> headers, String visibility, List<ListingDraft> list) {
         String lastId = "";
-        for (int page = 0; page < MAX_PAGES; page++) {
+        for (int page = 0; ; page++) {
+            if (page >= MAX_PAGES) {
+                ConnectorJson.warnPageLimit(PLATFORM, visibility + " products", MAX_PAGES);
+                return;
+            }
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("filter", Map.of("visibility", "ALL"));
+            body.put("filter", Map.of("visibility", visibility));
             body.put("last_id", lastId);
             body.put("limit", LISTING_PAGE_SIZE);
             JsonNode result = HttpJson.postJson(base + "/v3/product/list", headers, body, PLATFORM).path("result");
@@ -302,7 +460,7 @@ public class OzonConnector implements ChannelConnector {
                 }
             }
             if (ids.isEmpty()) {
-                break;
+                return;
             }
             JsonNode info = HttpJson.postJson(base + "/v3/product/info/list", headers, Map.of("product_id", ids), PLATFORM);
             JsonNode items = info.has("items") ? info.path("items") : info.path("result").path("items");
@@ -311,10 +469,9 @@ public class OzonConnector implements ChannelConnector {
             }
             lastId = HttpJson.text(result, "last_id");
             if (lastId == null || lastId.isEmpty() || ids.size() < LISTING_PAGE_SIZE) {
-                break;
+                return;
             }
         }
-        return list;
     }
 
     private static ListingDraft toListing(JsonNode p) {

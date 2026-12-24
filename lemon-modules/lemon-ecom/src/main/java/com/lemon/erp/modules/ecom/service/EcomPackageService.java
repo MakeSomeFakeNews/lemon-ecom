@@ -35,6 +35,7 @@ import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
+import com.lemon.erp.modules.ecom.owh.service.EcomOwhSupport;
 import com.lemon.erp.modules.wms.service.DocNoService;
 import com.lemon.erp.modules.wms.service.StockReservationService;
 import com.lowagie.text.Document;
@@ -154,9 +155,9 @@ public class EcomPackageService {
         return activeOf(orderId).stream().findAny().isPresent();
     }
 
-    /** 订单是否有已打单未发货的包裹（内部） */
+    /** 订单是否有已打单未发货、或已推送海外仓的包裹（内部）：物流商、海外仓可能已在处理，不能直接取消 */
     public boolean hasLabeled(Long orderId) {
-        return activeOf(orderId).stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.LABELED);
+        return activeOf(orderId).stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.LABELED || owhGuard.isPushed(p));
     }
 
     private List<EcomPackage> activeOf(Long orderId) {
@@ -362,6 +363,7 @@ public class EcomPackageService {
             if (p.getStatus() != EcomPackageStatus.WAIT_LABEL) {
                 continue;
             }
+            owhGuard.checkCancel(p);
             Set<Long> orders = packageItemMapper.selectByPackageIds(List.of(p.getId())).stream().map(EcomPackageItem::getOrderId).collect(Collectors.toSet());
             if (orders.size() <= 1) {
                 setStatus(p.getId(), EcomPackageStatus.CANCELLED);
@@ -551,7 +553,10 @@ public class EcomPackageService {
         }
         CarrierContext ctx = logisticsService.carrierContext(channel);
         CarrierConnector connector = carrierRegistry.require(channel.getCarrier());
-        CarrierWaybill wb = connector.createOrder(ctx, shipment(p, orders, items, w));
+        CarrierShipment shipment = shipment(p, orders, items, w);
+        // 以前申请失败过的先按包裹号查：上次可能是超时、物流商实际已下单
+        CarrierWaybill wb = EcomOwhSupport.createOnce(p.getErrorMsg() != null, () -> connector.findOrder(ctx, shipment.refNo()),
+                () -> connector.createOrder(ctx, shipment), x -> x);
         byte[] pdf = null;
         String labelError = null;
         try {

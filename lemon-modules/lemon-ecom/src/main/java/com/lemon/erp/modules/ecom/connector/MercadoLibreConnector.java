@@ -14,13 +14,16 @@ import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,12 +44,16 @@ import java.util.Set;
  * 授权页是浏览器跳转，始终用站点的真实授权域名。美客多没有沙箱网关，联调用 POST /users/test_user 创建的测试用户（买家、卖家各一个），
  * 因此沙箱地址为空。
  * <p>
- * <b>订单</b>：GET /orders/search?seller={userId}&amp;order.date_last_updated.from=…，每页 50 条按 offset 分页（最多 40 页），
- * 每个订单再查 GET /shipments/{shipping.id} 取收货地址、物流方式与配送状态。
- * 状态：订单 cancelled / invalid → 已取消；confirmed / payment_required / payment_in_process / partially_paid → 待付款；
- * paid / partially_refunded 时看运单：shipped / delivered / not_delivered → 已发货，运单 cancelled → 已取消，其余 → 待发货。
- * 运单 logistic_type = fulfillment（Mercado Envíos Full，美客多仓发货）→ 平台仓配送，其余自发货。
- * 同一购物车的多个订单有相同 pack_id，仍按订单分别同步。运费、税（payments 的 shipping_cost / taxes_amount）写入订单级运费 / 税。
+ * <b>订单</b>：GET /orders/search?seller={userId}&amp;order.date_last_updated.from / .to，每页 50 条。接口只能按成交时间排序，更新时间只能作为区间过滤，
+ * 因此按更新时间分段：一段的结果超过 {@value #MAX_OFFSET} 条时把时间段减半（文档要求时间精确到小时，最小一小时），续拉位置为下一段的起点（Unix 秒），
+ * 不使用偏移量。以卖家身份搜索时默认不含已取消的订单，每段另按 order.status=cancelled 查一次。
+ * 每个订单再查 GET /shipments/{shipping.id}（必须带请求头 x-format-new: true）取收货地址、物流方式与配送状态；
+ * 最晚发货时间取 GET /shipments/{id}/sla（estimated_handling_limit 已停用）。
+ * <br>状态：订单 cancelled / invalid → 已取消；confirmed / payment_required / payment_in_process / partially_paid / pending_cancel → 待付款；
+ * paid / partially_refunded 时看运单（{@link #status}）；带 fraud_risk_detected 标签（欺诈预警，平台要求不要发货）且还没有发出的按待付款拦截。
+ * 付款后运单是异步创建的，刚付款、还没有运单的订单先不取（此时不知道是否由美客多仓发货），下次同步再取。
+ * 运单 logistic.type = fulfillment（Mercado Envíos Full，美客多仓发货）→ 平台仓配送，其余自发货。
+ * 同一购物车的多个订单有相同 pack_id、共用一个运单，仍按订单分别同步。运费取 payments 的 shipping_cost，税取 taxes.amount（没有时取 payments 的 taxes_amount）。
  * <p>
  * <b>编码约定</b>：在线商品没有变体时 platformItemId = 刊登 ID（如 MLM123456789）；有变体时 platformItemId = 变体 ID、parentItemId = 刊登 ID。
  * 订单明细没有父 ID 字段，平台商品 ID 仍为刊登 ID 或 {@code 刊登ID:变体ID}；回传库存兼容旧编码 {@code 刊登ID:变体ID}。
@@ -54,19 +61,23 @@ import java.util.Set;
  * <p>
  * <b>发货</b>：Mercado Envíos（me2，含 Full / Flex / drop-off）的运单由平台生成，卖家打印平台面单即可，不需要也不能回传运单号，
  * {@link #confirmShipment} 对这类订单返回平台物流托管，并带回运单上的 tracking_number 与 tracking_method（承运商）；
- * Full（美客多仓发货）的订单跳过；只有 me1 / custom / not_specified（卖家自配送）需要回传：
- * PUT /shipments/{id} 写入 tracking_number 与 shipped 状态。
+ * Full（美客多仓发货）的订单跳过；与买家自行约定配送的订单（not_specified，标签 no_shipping）没有运单，跳过；只有 me1 / custom（卖家自配送）需要回传：
+ * PUT /shipments/{id} 写入 receiver_id、tracking_number 与 shipped 状态，已经回传过的不重复提交。
  * <p>
- * <b>库存</b>：PUT /items/{id}（available_quantity），有变体时 PUT /items/{id}/variations/{变体ID}；Full 仓的库存由美客多管理，不能修改。
- * <b>商品</b>：GET /users/{id}/items/search（search_type=scan 滚动，突破 offset 1000 的限制，最多 100 页）+ GET /items?ids=（每次 20 个），
- * 有变体的按变体展开。
+ * <b>库存</b>：PUT /items/{id}（available_quantity）；有变体时在同一个请求中提交 variations，必须列出全部变体 ID——没有列出的变体会被平台删除，
+ * 所以先查询刊登的变体。库存为 0 时平台自动暂停刊登，补货后自动恢复。Full 仓的库存由美客多管理，不能修改。
+ * 逐个刊登提交，个别失败不影响其他，最后一起报错。
+ * <b>商品</b>：GET /users/{id}/items/search（search_type=scan 滚动，突破 offset 1000 的限制）+ GET /items?ids=（每次 20 个），
+ * 有变体的按变体展开；同一 SKU 有多个刊登时（旧刊登迁移到新模式后关闭）以在售的为准。
  * <p>
- * 说明：按美客多开发者文档实现，尚未用真实卖家账号联调。需要真实账号联调确认：
+ * <b>令牌</b>：refresh_token 只能用一次、只有最新的一个有效，同一店铺的令牌刷新不能并发。
+ * <p>
+ * 说明：按美客多开发者文档实现，尚未用真实卖家账号联调。没有支持的：跨境卖家（Global Selling / CBT）使用另一套接口；
+ * 开通多发货地（warehouse_management）以及阿根廷、智利 Full 与 Flex 并存的商品，库存要通过 /user-products/{id}/stock 回传。需要真实账号联调确认：
  * <ul>
- *   <li>/orders/search 的 order.date_last_updated.from 时间格式与 offset 上限（超过时需要按时间分段）</li>
- *   <li>me2 运单在打印面单前 tracking_number 是否为空；Flex 运单的承运商字段</li>
- *   <li>自配送 PUT /shipments/{id} 是否仍被接受（部分站点已要求改用 me1 专用接口）</li>
- *   <li>payments 的 shipping_cost 是否为买家支付的运费（免运费由卖家承担时为 0）</li>
+ *   <li>以卖家身份搜索订单时是否真的不返回已取消的订单（多查一次不影响结果）</li>
+ *   <li>me1 自配送 PUT /shipments/{id} 的字段是否与 custom 相同</li>
+ *   <li>payments 的 shipping_cost 是否为买家支付的运费；me2 的运费由平台收取，不进入卖家的结算款</li>
  * </ul>
  */
 @Component
@@ -85,11 +96,23 @@ public class MercadoLibreConnector implements ChannelConnector {
             "MEC", "https://auth.mercadolibre.com.ec",
             "MLV", "https://auth.mercadolibre.com.ve");
     private static final int ORDER_PAGE_SIZE = 50;
-    private static final int MAX_ORDER_PAGES = 200;
+    /** 一个时间段内最多翻到的偏移量，超过时把时间段减半 */
+    static final int MAX_OFFSET = 1000;
+    /** 一次同步最多取的订单数（每个订单要再查运单），超过时下次从下一段继续 */
+    static final int MAX_ORDERS = 2000;
+    /** 刚付款、还没有运单的订单等待平台创建运单的时间 */
+    private static final int SHIPMENT_CREATE_HOURS = 1;
     private static final int ITEM_PAGE_SIZE = 100;
-    private static final int MAX_ITEM_PAGES = 100;
+    private static final int MAX_ITEM_PAGES = 1000;
     private static final int ITEMS_PER_MULTIGET = 20;
+    /** 与买家自行约定配送、没有运单的订单 */
+    private static final String NO_SHIPPING = "no_shipping";
+    private static final String FRAUD_RISK = "fraud_risk_detected";
     private static final Set<String> SELF_SHIPPING_MODES = Set.of("me1", "custom", "not_specified");
+    /** 待交给承运商的运单中，卖家已经交出包裹的子状态 */
+    private static final Set<String> HANDED_OVER = Set.of("picked_up", "dropped_off", "in_hub", "in_transit", "authorized_by_carrier");
+    /** 运单取消、但包裹已通过其他方式发出的子状态 */
+    private static final Set<String> SHIPPED_OUTSIDE = Set.of("shipped_outside_me", "shipped_outside_me_trusted", "inferred_shipped");
     private static final DateTimeFormatter FROM_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'-00:00'");
     private static final ConnectorInfo INFO = new ConnectorInfo(EcomPlatform.MERCADO_LIBRE, AuthType.OAUTH, List.of(
             CredentialField.text("clientId", "ecom.label.cred.mercadoLibreClientId", true),
@@ -197,6 +220,13 @@ public class MercadoLibreConnector implements ChannelConnector {
         return Map.of("Authorization", "Bearer " + ctx.credentials().require("accessToken"), "Accept", "application/json");
     }
 
+    /** 运单接口的请求头：x-format-new 为必填 */
+    private static Map<String, String> shipmentHeaders(Map<String, String> headers) {
+        Map<String, String> h = new HashMap<>(headers);
+        h.put("x-format-new", "true");
+        return h;
+    }
+
     private static String userId(ConnectorContext ctx) {
         String id = ctx.credentials().get("userId");
         if (id == null && ctx.store().getSellerId() != null && !ctx.store().getSellerId().isBlank()) {
@@ -214,32 +244,133 @@ public class MercadoLibreConnector implements ChannelConnector {
     public List<OrderDraft> fetchOrders(ConnectorContext ctx, LocalDateTime since) {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
-        String seller = userId(ctx);
-        String from = since.atZone(ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).format(FROM_TS);
+        String search = base + "/orders/search?seller=" + ConnectorSigns.enc(userId(ctx));
+        long resumed = ConnectorJson.parseLong(ctx.orderCursor(), 0);
+        // 较小的数字是旧版本保存的偏移量，从头取
+        Instant from = (resumed > 1_000_000_000L ? Instant.ofEpochSecond(resumed) : since.atZone(ZoneId.systemDefault()).toInstant()).truncatedTo(ChronoUnit.HOURS);
+        Instant end = Instant.now().truncatedTo(ChronoUnit.HOURS).plus(1, ChronoUnit.HOURS);
+        Map<String, JsonNode> orders = new LinkedHashMap<>();
+        while (from.isBefore(end)) {
+            if (orders.size() >= MAX_ORDERS) {
+                ctx.continueOrdersAt(String.valueOf(from.getEpochSecond()));
+                break;
+            }
+            Instant to = searchWindow(search, headers, from, end, orders);
+            from = to;
+        }
         List<OrderDraft> drafts = new ArrayList<>();
-        int offset = Math.max(0, ctx.orderCursor(0));
-        for (int page = 0; ; page++) {
-            if (page >= MAX_ORDER_PAGES) {
-                ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_ORDER_PAGES);
-                // 期间有订单更新时分页会前移，续拉时重叠一页
-                ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
-                break;
+        for (JsonNode o : orders.values()) {
+            if (shipmentPending(o)) {
+                continue;
             }
-            String url = base + "/orders/search?seller=" + ConnectorSigns.enc(seller) + "&order.date_last_updated.from=" + ConnectorSigns.enc(from)
-                    + "&sort=date_asc&offset=" + offset + "&limit=" + ORDER_PAGE_SIZE;
-            JsonNode resp = HttpJson.get(url, headers, PLATFORM);
-            JsonNode results = resp.path("results");
-            for (JsonNode o : results) {
-                String shipmentId = HttpJson.text(o.path("shipping"), "id");
-                JsonNode shipment = shipmentId == null ? null : HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(shipmentId), headers, PLATFORM);
-                drafts.add(toDraft(ctx.store(), o, shipment));
+            String shipmentId = HttpJson.text(o.path("shipping"), "id");
+            JsonNode shipment = shipmentId == null ? null : shipment(base, headers, shipmentId);
+            OrderDraft d = toDraft(ctx.store(), o, shipment);
+            if (shipment != null && d.getStatus() == EcomOrderStatus.UNSHIPPED && d.getFulfillment() == FulfillmentType.SELLER) {
+                d.setShipBy(shipBy(base, headers, shipmentId));
             }
-            offset += ORDER_PAGE_SIZE;
-            if (results.size() < ORDER_PAGE_SIZE || offset >= resp.path("paging").path("total").asInt(0)) {
-                break;
-            }
+            drafts.add(d);
         }
         return drafts;
+    }
+
+    /**
+     * 取一段更新时间内的订单（订单号 → 内容），结果太多时缩短时间段
+     *
+     * @return 实际取完的时间段终点
+     */
+    private static Instant searchWindow(String search, Map<String, String> headers, Instant from, Instant end, Map<String, JsonNode> orders) {
+        Instant to = end;
+        while (true) {
+            long hours = ChronoUnit.HOURS.between(from, to);
+            String window = search + "&order.date_last_updated.from=" + ConnectorSigns.enc(timestamp(from))
+                    + "&order.date_last_updated.to=" + ConnectorSigns.enc(timestamp(to)) + "&sort=date_asc";
+            JsonNode first = searchPage(window, headers, 0);
+            int total = first.path("paging").path("total").asInt(0);
+            if (total > MAX_OFFSET && hours > 1) {
+                to = from.plus(hours / 2, ChronoUnit.HOURS);
+                continue;
+            }
+            searchAll(window, headers, first, orders);
+            String cancelled = window + "&order.status=cancelled";
+            searchAll(cancelled, headers, searchPage(cancelled, headers, 0), orders);
+            return to;
+        }
+    }
+
+    /** 翻完一个查询的全部页；翻页期间有订单被更新而离开该时间段时后面的结果会前移，再取一遍 */
+    private static void searchAll(String query, Map<String, String> headers, JsonNode first, Map<String, JsonNode> orders) {
+        int total = first.path("paging").path("total").asInt(0);
+        JsonNode page = first;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            int last = total;
+            for (int offset = 0; ; offset += ORDER_PAGE_SIZE) {
+                if (offset > 0 || attempt > 0) {
+                    page = searchPage(query, headers, offset);
+                    last = page.path("paging").path("total").asInt(0);
+                }
+                JsonNode results = page.path("results");
+                results.forEach(o -> orders.put(HttpJson.text(o, "id"), o));
+                if (results.isEmpty() || offset + ORDER_PAGE_SIZE >= last) {
+                    break;
+                }
+            }
+            if (last >= total) {
+                return;
+            }
+            total = last;
+        }
+    }
+
+    private static JsonNode searchPage(String query, Map<String, String> headers, int offset) {
+        return HttpJson.get(query + "&offset=" + offset + "&limit=" + ORDER_PAGE_SIZE, headers, PLATFORM);
+    }
+
+    private static String timestamp(Instant t) {
+        return t.atOffset(ZoneOffset.UTC).format(FROM_TS);
+    }
+
+    /** 运单内容，平台查不到时为 null */
+    private static JsonNode shipment(String base, Map<String, String> headers, String id) {
+        try {
+            return HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(id), shipmentHeaders(headers), PLATFORM);
+        } catch (ConnectorHttpException e) {
+            if (e.isNotFound()) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /** 最晚发货时间，平台没有给出时为 null */
+    private static LocalDateTime shipBy(String base, Map<String, String> headers, String shipmentId) {
+        try {
+            return time(HttpJson.text(HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(shipmentId) + "/sla", shipmentHeaders(headers), PLATFORM),
+                    "expected_date"));
+        } catch (ConnectorHttpException e) {
+            if (e.isUnauthorized() || e.statusCode() == 429 || e.statusCode() >= 500) {
+                throw e;
+            }
+            return null;
+        }
+    }
+
+    /** 刚付款、平台还没有创建运单（不是与买家自行约定配送的订单） */
+    private static boolean shipmentPending(JsonNode o) {
+        if (HttpJson.text(o.path("shipping"), "id") != null || !"paid".equals(HttpJson.text(o, "status")) || hasTag(o, NO_SHIPPING)) {
+            return false;
+        }
+        LocalDateTime created = time(HttpJson.text(o, "date_created"));
+        return created != null && created.isAfter(LocalDateTime.now().minusHours(SHIPMENT_CREATE_HOURS));
+    }
+
+    private static boolean hasTag(JsonNode o, String tag) {
+        for (JsonNode t : o.path("tags")) {
+            if (tag.equals(t.asString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static OrderDraft toDraft(EcomStore store, JsonNode o, JsonNode shipment) {
@@ -264,10 +395,9 @@ public class MercadoLibreConnector implements ChannelConnector {
             shippingCost = ConnectorJson.add(shippingCost, HttpJson.decimal(p, "shipping_cost"));
             taxes = ConnectorJson.add(taxes, HttpJson.decimal(p, "taxes_amount"));
         }
-        String shipStatus = null;
+        BigDecimal orderTax = HttpJson.decimal(o, "taxes", "amount");
         d.setFulfillment(FulfillmentType.SELLER);
         if (shipment != null) {
-            shipStatus = HttpJson.text(shipment, "status");
             String logisticType = firstText(shipment.path("logistic"), "type", shipment, "logistic_type");
             if ("fulfillment".equals(logisticType)) {
                 d.setFulfillment(FulfillmentType.PLATFORM);
@@ -287,20 +417,17 @@ public class MercadoLibreConnector implements ChannelConnector {
             if (line == null) {
                 line = ConnectorJson.join(HttpJson.text(addr, "street_name"), HttpJson.text(addr, "street_number"));
             }
-            d.setShipAddress(ConnectorJson.join(line, HttpJson.text(addr, "comment")));
-            JsonNode option = shipment.path("shipping_option");
-            d.setDeliverBy(time(HttpJson.text(option.path("estimated_delivery_time"), "date")));
-            d.setShipBy(time(HttpJson.text(option.path("estimated_handling_limit"), "date")));
-            if (d.getShipBy() == null) {
-                d.setShipBy(time(HttpJson.text(shipment.path("lead_time").path("estimated_handling_limit"), "date")));
-            }
+            d.setShipAddress(ConnectorJson.join(line, HttpJson.text(addr, "comment"), HttpJson.text(addr.path("neighborhood"), "name")));
+            d.setDeliverBy(time(firstText(shipment.path("lead_time").path("estimated_delivery_time"), "date",
+                    shipment.path("shipping_option").path("estimated_delivery_time"), "date")));
         }
-        d.setStatus(status(HttpJson.text(o, "status"), shipStatus));
+        EcomOrderStatus status = status(HttpJson.text(o, "status"), shipment);
+        d.setStatus(status == EcomOrderStatus.UNSHIPPED && hasTag(o, FRAUD_RISK) ? EcomOrderStatus.PENDING : status);
         for (JsonNode oi : o.path("order_items")) {
             d.getLines().add(toLine(oi));
         }
         d.setShippingAmount(shippingCost);
-        d.setTaxAmount(taxes);
+        d.setTaxAmount(orderTax != null ? orderTax : taxes);
         return d;
     }
 
@@ -322,31 +449,51 @@ public class MercadoLibreConnector implements ChannelConnector {
         return l;
     }
 
-    static EcomOrderStatus status(String orderStatus, String shipmentStatus) {
+    /**
+     * 订单状态 + 运单状态：
+     * <ul>
+     *   <li>shipped、delivered、not_delivered，以及 ready_to_ship 中已被揽收 / 投递到网点 / 到达分拨中心的，以及取消运单但已通过其他方式发出的 → 已发货</li>
+     *   <li>cancelled → 已取消</li>
+     *   <li>me2 的 pending（审核中、缓冲期、等待运费支付、ready_to_fix 故障恢复中）→ 待付款，此时没有面单、信息可能不完整，不能发货；
+     *       卖家自配送（me1 / custom）的 pending 是初始状态，为待发货（ready_to_fix 除外）</li>
+     *   <li>其余（handling、ready_to_ship、to_be_agreed、不认识的状态、没有运单）→ 待发货</li>
+     * </ul>
+     */
+    static EcomOrderStatus status(String orderStatus, JsonNode shipment) {
         if (orderStatus == null) {
             return EcomOrderStatus.UNSHIPPED;
         }
         switch (orderStatus) {
             case "cancelled", "invalid":
                 return EcomOrderStatus.CANCELLED;
-            case "confirmed", "payment_required", "payment_in_process", "partially_paid":
+            case "confirmed", "payment_required", "payment_in_process", "partially_paid", "pending_cancel":
                 return EcomOrderStatus.PENDING;
             default:
                 break;
         }
+        String shipmentStatus = shipment == null ? null : HttpJson.text(shipment, "status");
         if (shipmentStatus == null) {
             return EcomOrderStatus.UNSHIPPED;
         }
+        String sub = String.valueOf(HttpJson.text(shipment, "substatus"));
         return switch (shipmentStatus) {
             case "shipped", "delivered", "not_delivered" -> EcomOrderStatus.SHIPPED;
-            case "cancelled" -> EcomOrderStatus.CANCELLED;
+            case "ready_to_ship" -> HANDED_OVER.contains(sub) ? EcomOrderStatus.SHIPPED : EcomOrderStatus.UNSHIPPED;
+            case "cancelled" -> SHIPPED_OUTSIDE.contains(sub) ? EcomOrderStatus.SHIPPED : EcomOrderStatus.CANCELLED;
+            case "pending" -> selfShipping(shipment) && !"ready_to_fix".equals(sub) ? EcomOrderStatus.UNSHIPPED : EcomOrderStatus.PENDING;
             default -> EcomOrderStatus.UNSHIPPED;
         };
     }
 
+    /** 卖家自配送（me1 / custom / not_specified）的运单 */
+    private static boolean selfShipping(JsonNode shipment) {
+        String mode = firstText(shipment.path("logistic"), "mode", shipment, "mode");
+        return mode != null && SELF_SHIPPING_MODES.contains(mode);
+    }
+
     // ---------------------------------------------------------------- 发货
 
-    /** 自配送（me1 / custom）回传运单号；Mercado Envíos 平台面单的订单无需回传，返回平台物流托管与平台运单号；Full 订单跳过 */
+    /** 自配送（me1 / custom）回传运单号；Mercado Envíos 平台面单的订单无需回传，返回平台物流托管与平台运单号；Full、自行约定配送的订单跳过 */
     @Override
     public ShipmentResult confirmShipment(ConnectorContext ctx, EcomOrder order, List<EcomOrderItem> items) {
         Map<String, String> headers = headers(ctx);
@@ -354,10 +501,14 @@ public class MercadoLibreConnector implements ChannelConnector {
         JsonNode o = HttpJson.get(base + "/orders/" + ConnectorSigns.enc(order.getPlatformOrderNo()), headers, PLATFORM);
         String shipmentId = HttpJson.text(o.path("shipping"), "id");
         if (shipmentId == null) {
+            if (hasTag(o, NO_SHIPPING)) {
+                return ShipmentResult.skipped(NO_SHIPPING);
+            }
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "order " + order.getPlatformOrderNo() + " has no shipment");
         }
-        JsonNode shipment = HttpJson.get(base + "/shipments/" + ConnectorSigns.enc(shipmentId), headers, PLATFORM);
-        String mode = firstText(shipment, "mode", shipment.path("logistic"), "mode");
+        String url = base + "/shipments/" + ConnectorSigns.enc(shipmentId);
+        JsonNode shipment = HttpJson.get(url, shipmentHeaders(headers), PLATFORM);
+        String mode = firstText(shipment.path("logistic"), "mode", shipment, "mode");
         if (mode != null && !SELF_SHIPPING_MODES.contains(mode)) {
             if ("fulfillment".equals(firstText(shipment.path("logistic"), "type", shipment, "logistic_type"))) {
                 return ShipmentResult.skipped("Mercado Envios Full");
@@ -368,14 +519,32 @@ public class MercadoLibreConnector implements ChannelConnector {
         if (order.getTrackingNo() == null || order.getTrackingNo().isBlank()) {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "tracking number missing");
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("tracking_number", order.getTrackingNo());
-        body.put("status", "shipped");
-        if (order.getCarrier() != null) {
-            body.put("comment", order.getCarrier());
+        String trackingNo = order.getTrackingNo().trim();
+        String status = HttpJson.text(shipment, "status");
+        if ("cancelled".equals(status)) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "shipment " + shipmentId + " is cancelled");
         }
-        HttpJson.putJson(base + "/shipments/" + ConnectorSigns.enc(shipmentId), headers, body, PLATFORM);
-        return ShipmentResult.confirmed(order.getTrackingNo(), order.getCarrier());
+        boolean sent = "shipped".equals(status) || "delivered".equals(status);
+        if (sent && trackingNo.equals(HttpJson.text(shipment, "tracking_number"))) {
+            return ShipmentResult.confirmed(trackingNo, order.getCarrier());
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("tracking_number", trackingNo);
+        JsonNode receiver = shipment.path("destination").path("receiver_id");
+        if (!receiver.isValueNode() || receiver.isNull()) {
+            receiver = shipment.path("receiver_id");
+        }
+        if (receiver.isValueNode() && !receiver.isNull()) {
+            body.put("receiver_id", receiver);
+        }
+        if (!sent) {
+            body.put("status", "shipped");
+        }
+        if (order.getCarrier() != null) {
+            body.put("comments", order.getCarrier());
+        }
+        HttpJson.putJson(url, shipmentHeaders(headers), body, PLATFORM);
+        return ShipmentResult.confirmed(trackingNo, order.getCarrier());
     }
 
     // ---------------------------------------------------------------- 库存与商品
@@ -384,17 +553,59 @@ public class MercadoLibreConnector implements ChannelConnector {
     public void pushInventory(ConnectorContext ctx, List<InventoryUpdate> updates) {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
+        // 同一刊登的变体合并为一个请求：刊登 ID → 变体 ID（没有变体为空串）→ 数量
+        Map<String, Map<String, Integer>> byItem = new LinkedHashMap<>();
+        List<String> failures = new ArrayList<>();
         for (InventoryUpdate u : updates) {
             String id = u.platformItemId();
             if (id == null || id.isBlank()) {
                 throw new BizException("ecom.error.connectorItemIdMissing", u.sellerSku());
             }
-            int qty = u.intQty();
             String[] ids = u.parentAndChild();
-            String url = ids == null ? base + "/items/" + ConnectorSigns.enc(id.trim())
-                    : base + "/items/" + ConnectorSigns.enc(ids[0]) + "/variations/" + ConnectorSigns.enc(ids[1]);
-            HttpJson.putJson(url, headers, Map.of("available_quantity", qty), PLATFORM);
+            byItem.computeIfAbsent(ids == null ? id.trim() : ids[0], k -> new LinkedHashMap<>()).put(ids == null ? "" : ids[1], u.intQty());
         }
+        byItem.forEach((itemId, qty) -> {
+            try {
+                String url = base + "/items/" + ConnectorSigns.enc(itemId);
+                Object body = qty.containsKey("") ? Map.of("available_quantity", qty.get(""))
+                        : Map.of("variations", variations(url, headers, qty, "available_quantity"));
+                HttpJson.putJson(url, headers, body, PLATFORM);
+            } catch (ConnectorHttpException e) {
+                if (e.isUnauthorized() || e.statusCode() == 429 || e.statusCode() >= 500) {
+                    throw e;
+                }
+                failures.add(itemId + ": " + e.bodySummary());
+            }
+        });
+        if (!failures.isEmpty()) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(String.join("; ", failures)));
+        }
+    }
+
+    /**
+     * 修改变体时提交的 variations：列出刊登的全部变体 ID（没有列出的会被平台删除），要改的带上新值
+     *
+     * @param values 变体 ID → 新值
+     * @param field  available_quantity 或 price
+     */
+    public static List<Map<String, Object>> variations(String itemUrl, Map<String, String> headers, Map<String, ?> values, String field) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Set<String> found = new HashSet<>();
+        for (JsonNode v : HttpJson.get(itemUrl, headers, PLATFORM).path("variations")) {
+            String id = HttpJson.text(v, "id");
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", v.get("id"));
+            if (values.containsKey(id)) {
+                m.put(field, values.get(id));
+                found.add(id);
+            }
+            out.add(m);
+        }
+        List<String> missing = values.keySet().stream().filter(id -> !found.contains(id)).toList();
+        if (!missing.isEmpty()) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "variation not found: " + String.join(",", missing));
+        }
+        return out;
     }
 
     @Override
@@ -404,7 +615,11 @@ public class MercadoLibreConnector implements ChannelConnector {
         String seller = userId(ctx);
         List<String> ids = new ArrayList<>();
         String scrollId = null;
-        for (int page = 0; page < MAX_ITEM_PAGES; page++) {
+        for (int page = 0; ; page++) {
+            if (page >= MAX_ITEM_PAGES) {
+                ConnectorJson.warnPageLimit(PLATFORM, "items", MAX_ITEM_PAGES);
+                break;
+            }
             String url = base + "/users/" + ConnectorSigns.enc(seller) + "/items/search?search_type=scan&limit=" + ITEM_PAGE_SIZE
                     + (scrollId == null ? "" : "&scroll_id=" + ConnectorSigns.enc(scrollId));
             JsonNode resp = HttpJson.get(url, headers, PLATFORM);
@@ -426,7 +641,16 @@ public class MercadoLibreConnector implements ChannelConnector {
                 addListings(listings, entry.path("body"));
             }
         }
-        return listings;
+        return preferActive(listings);
+    }
+
+    /** 同一 SKU 有多个刊登时保留在售的（都在售或都不在售时保留后一个） */
+    static List<ListingDraft> preferActive(List<ListingDraft> listings) {
+        Map<String, ListingDraft> bySku = new LinkedHashMap<>();
+        for (ListingDraft d : listings) {
+            bySku.merge(d.sellerSku(), d, (x, y) -> ListingStatus.ACTIVE.name().equals(x.status()) && !ListingStatus.ACTIVE.name().equals(y.status()) ? x : y);
+        }
+        return new ArrayList<>(bySku.values());
     }
 
     static void addListings(List<ListingDraft> out, JsonNode item) {
