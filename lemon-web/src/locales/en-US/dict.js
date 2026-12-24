@@ -546,6 +546,7 @@ export default {
     'WALMART': 'Walmart', // 沃尔玛
     'OZON': 'Ozon', // Ozon
     'MERCADO_LIBRE': 'Mercado Libre', // 美客多
+    'WILDBERRIES': 'Wildberries', // 野莓
     'OTHER': 'Other', // 其他
   },
   // 配送方式
@@ -652,6 +653,7 @@ export default {
     'VN': 'Vietnam', // 越南
     'ID': 'Indonesia', // 印度尼西亚
     'GLOBAL': 'Global', // 全球站
+    'RU': 'Russia', // 俄罗斯
   },
   // 运输方式
   ecom_transport_mode: {

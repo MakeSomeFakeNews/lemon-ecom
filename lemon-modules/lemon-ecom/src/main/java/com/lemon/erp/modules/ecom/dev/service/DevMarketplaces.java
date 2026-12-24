@@ -14,7 +14,8 @@ public final class DevMarketplaces {
             Map.entry("UK", "GBP"), Map.entry("GB", "GBP"), Map.entry("DE", "EUR"), Map.entry("FR", "EUR"), Map.entry("IT", "EUR"),
             Map.entry("ES", "EUR"), Map.entry("NL", "EUR"), Map.entry("PL", "PLN"), Map.entry("SE", "SEK"), Map.entry("AE", "AED"),
             Map.entry("SA", "SAR"), Map.entry("JP", "JPY"), Map.entry("AU", "AUD"), Map.entry("SG", "SGD"), Map.entry("MY", "MYR"),
-            Map.entry("TH", "THB"), Map.entry("PH", "PHP"), Map.entry("VN", "VND"), Map.entry("ID", "IDR"));
+            Map.entry("TH", "THB"), Map.entry("PH", "PHP"), Map.entry("VN", "VND"), Map.entry("ID", "IDR"),
+            Map.entry("RU", "RUB"));
 
     private DevMarketplaces() {
     }

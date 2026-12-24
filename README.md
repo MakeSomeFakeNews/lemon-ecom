@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>一套系统，管好全球店铺。开源、免费、可私有化部署的跨境电商 ERP</b><br />
-  亚马逊、速卖通、虾皮、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛、Ozon、美客多多平台多店铺统一管理，<br />
+  亚马逊、速卖通、虾皮、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛、Ozon、美客多、野莓多平台多店铺统一管理，<br />
   选品采购、刊登定价、订单发货、FBA 与海外仓、广告、售后、结算回款到利润核算全流程打通
 </p>
 
@@ -118,7 +118,7 @@ flowchart LR
 
 | 类别 | 对接 | 能力 |
 | --- | --- | --- |
-| 电商平台 | 亚马逊、速卖通、虾皮 Shopee、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛 Walmart、Ozon、美客多 Mercado Libre | 授权（OAuth 或密钥）、拉取订单、回传发货（亚马逊、eBay、Shopify、TikTok Shop、沃尔玛、Temu 支持按包裹部分回传）、回传库存、同步在线商品、刊登 / 改价 / 下架 |
+| 电商平台 | 亚马逊、速卖通、虾皮 Shopee、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛 Walmart、Ozon、美客多 Mercado Libre、野莓 Wildberries | 授权（OAuth 或密钥）、拉取订单、回传发货（亚马逊、eBay、Shopify、TikTok Shop、沃尔玛、Temu 支持按包裹部分回传）、回传库存、同步在线商品、刊登 / 改价 / 下架 |
 | 广告 | Amazon Ads（SP / SB / SD） | OAuth 授权、同步结构与报告、修改竞价 / 预算 / 状态、否定关键词 |
 | 客服 | 虾皮聊天、TikTok Shop 客服、亚马逊请求评价 | 同步会话与评价、回复、请求评价 |
 | 海外仓 | 谷仓、万邑通 WINIT、4PX 海外仓 | 仓库与物流产品、库存、入库、一件代发、退件、调拨、费用 |
@@ -279,7 +279,7 @@ lemon-ecom
 
 ## English
 
-**Run all your global stores in one system.** Lemon Ecom ERP is an open-source, self-hosted ERP for cross-border e-commerce sellers, built with **Spring Boot 4 + Vue 3 + Ant Design Vue 4**. It manages multiple stores on Amazon, AliExpress, Shopee, Lazada, TikTok Shop, Temu, eBay, Shopify, Walmart, Ozon and Mercado Libre, and covers the whole seller workflow: product development, 1688 sourcing, first-mile shipping, listing and repricing, order fulfillment, FBA and overseas warehouses, advertising, after-sales, settlements, payouts and profit, all on top of real inventory, cost and accounting. Unlike subscription ERPs priced by store or order volume, it is fully open source with no paid edition and no limits on stores, users or orders, and your data stays on your own server.
+**Run all your global stores in one system.** Lemon Ecom ERP is an open-source, self-hosted ERP for cross-border e-commerce sellers, built with **Spring Boot 4 + Vue 3 + Ant Design Vue 4**. It manages multiple stores on Amazon, AliExpress, Shopee, Lazada, TikTok Shop, Temu, eBay, Shopify, Walmart, Ozon, Mercado Libre and Wildberries, and covers the whole seller workflow: product development, 1688 sourcing, first-mile shipping, listing and repricing, order fulfillment, FBA and overseas warehouses, advertising, after-sales, settlements, payouts and profit, all on top of real inventory, cost and accounting. Unlike subscription ERPs priced by store or order volume, it is fully open source with no paid edition and no limits on stores, users or orders, and your data stays on your own server.
 
 - **Multi-platform stores**: 11 channel connectors for authorization (OAuth or keys), order sync, shipment confirmation (per-package partial shipment where supported), inventory push, listing sync, publishing and repricing; stores without an API can import orders, settlements, ad reports and inventory reports from Excel
 - **Order fulfillment**: order rules assign warehouses, shipping channels and tags or hold risky orders; merge / split packages, batch labels and pick lists, scan-to-ship, address validation, buyer blacklist, tracking with delay alerts; returns, after-sales tickets, buyer messages and reviews

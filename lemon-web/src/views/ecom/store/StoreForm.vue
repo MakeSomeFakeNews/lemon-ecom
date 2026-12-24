@@ -367,7 +367,8 @@ const MARKET_DEFAULTS = {
   TH: ['THB', 'Asia/Bangkok'],
   PH: ['PHP', 'Asia/Manila'],
   VN: ['VND', 'Asia/Ho_Chi_Minh'],
-  ID: ['IDR', 'Asia/Jakarta']
+  ID: ['IDR', 'Asia/Jakarta'],
+  RU: ['RUB', 'Europe/Moscow']
 }
 function onMarketplace(v) {
   const [currency, timezone] = MARKET_DEFAULTS[v] || []

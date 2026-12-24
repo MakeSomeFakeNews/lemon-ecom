@@ -720,4 +720,6 @@ export default {
   6234: 'Enter Quotes', // 代录报价
   6235: 'Award Quote', // 选定报价
   6236: 'Apply to Shipment', // 写回头程货件
+  6510: 'Wildberries Supplies', // 野莓供货单
+  6511: 'Deliver Supply', // 交付供货单
 }
