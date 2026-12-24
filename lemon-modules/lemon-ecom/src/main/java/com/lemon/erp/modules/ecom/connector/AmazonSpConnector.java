@@ -383,6 +383,16 @@ public class AmazonSpConnector implements ChannelConnector {
 
     // ---------------------------------------------------------------- 令牌与地址
 
+    /** SP-API 接口地址（自定义地址 &gt; 区域与沙箱开关），供 FBA 入库等其他亚马逊接口使用 */
+    public String apiEndpoint(ConnectorContext ctx) {
+        return endpoint(ctx);
+    }
+
+    /** SP-API 请求头（含有效的访问令牌，快过期时先刷新） */
+    public Map<String, String> apiHeaders(ConnectorContext ctx) {
+        return headers(ctx);
+    }
+
     private Map<String, String> headers(ConnectorContext ctx) {
         ensureToken(ctx);
         return Map.of("x-amz-access-token", ctx.credentials().require("accessToken"), "Accept", "application/json");

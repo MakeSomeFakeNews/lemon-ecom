@@ -422,7 +422,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对）、刊登定价、产品开发 |
 | 订单管理（20，`/order`） | 订单处理（平台订单、包裹打单、扫描发货、物流跟踪）、售后客服（退货退款、售后工单、买家消息、评价管理、回复模板）、订单设置 |
 | 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析） |
-| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道）、FBA、海外仓 |
+| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划）、FBA、海外仓 |
 | 供应链（5，`/scm`） | 补货采购（补货建议、采购计划、采购订单 / 入库 / 退货）、1688 采购、批发销售、往来单位、进销存报表 |
 | 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务）及原有财务分组 |
 
@@ -776,6 +776,36 @@ public void onOrderApproved(FlowFinishedEvent e) {
 广告与系统订单只统计有流量数据的 店铺 + 日期，没有 ASIN 的按平台 SKU 对应的在线商品取 ASIN。
 
 **平台仓库存同步**：FBA 库存报告（`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`）写入 `ecom_fba_inventory` 时，在同一事务中更新 `ecom_platform_stock`（可售、入库中 = 处理中 + 已发货 + 接收中、预留、不可售、快照日期）；已有更新日期的快照不覆盖，报告中没有的 SKU 保留原快照。「平台仓库存 → 从平台同步」（`POST /ecom/platform-stock/sync/{storeId}`，`ecom:platformStock:sync`）创建报告任务，`ecom.fbaDailySync` 每天自动同步。
+
+### FBA 入库计划
+
+在系统内完成亚马逊建货件，不用去卖家后台。代码在 `modules/ecom/fba/inbound`（子包结构同 `fba`，Mapper 由 `FbaInboundMapperConfig` 扫描，XML 在 `mapper/ecom/fba/inbound/`），前端 `views/ecom/fba-inbound`（列表 + 分步向导子页 `PlanWizard`），接口 `api/ecom/fbaInbound.js`，语言包 `ecomFbaInbound.js`。菜单「物流管理 → 头程物流 → FBA 入库计划」（610）。对接 Fulfillment Inbound API v2024-03-20（`FulfillmentInboundClient`），箱标用仍保留的 v0 `getLabels`，接收数量用 v0 `getShipmentItemsByShipmentId`。
+
+**状态**（`FbaPlanStatus`）：草稿 → 已建计划 →（待装箱 → 已装箱）→ 已分仓 → 已确认运输 → 已完成；草稿、已取消可删除。每个操作允许的状态写在 `FbaPlanOpType` 中。
+
+| 步骤 | 接口 | 说明 |
+| --- | --- | --- |
+| 建计划 | listPrepDetails、setPrepDetails、createInboundPlan | 手工新建，或由已确认的发货计划（未生成货件的件数）、头程货件草稿生成；同一来源同时只能有一个进行中的计划。「查询备货要求」按亚马逊的限制更新备货 / 贴标负责方；没有分类的新品先设置备货分类。提交时保存发货地址快照（`ecom_fba_ship_from` 可维护多个，可对应发货仓） |
+| 装箱 | generate / list / confirmPackingOption、setPackingInformation | 按装箱组填写各箱（编辑复用头程货件的 `InboundBoxModal`），全部装完、有尺寸和重量才能提交。也可跳过，分仓后按货件装箱。系统内统一 cm / kg，美国站换算为英寸 / 磅提交（`FbaUnits`）。来源头程货件已有装箱时自动带入 |
+| 分仓 | generate / list / confirmPlacementOption | 比较各方案的入库配置费和目的仓；确认后不可更改 |
+| 运输 | generate / list / confirmTransportationOptions、generate / list / confirmDeliveryWindowOptions | 每个货件选自选承运商或亚马逊合作承运商（显示报价），方案的 preconditions 含 `CONFIRMED_DELIVERY_WINDOW` 时必须先确认送仓时间窗；一次确认全部货件 |
+| 完成 | updateShipmentTrackingDetails、getLabels、getShipmentItems | 为每个亚马逊货件生成头程货件草稿（FBA 货件号、承运商、目的仓、明细、装箱），之后沿用头程货件的发运 / 签收，本功能不动库存；回传运单号（小包裹逐箱、零担等填货运单号）、下载箱标、同步接收数量（同时更新「货件对账」） |
+
+**异步操作**：写操作都返回 operationId。`FbaInboundOpService` 先在事务中锁定计划、登记操作（`ecom_fba_plan_op`）并在计划上记下执行批次 `running_batch`，再调接口，因此重复点击、多人操作只会提交一次；按货件的操作（送仓时间窗）一批多个，全部结束才释放。结果由页面每 3 秒刷新（`POST /{id}/refresh`）和定时任务 `ecom.fbaInboundPoll`（每分钟）查询，成功后取回方案保存为快照（`ecom_fba_plan_option`，JSON）并推进状态；失败时显示亚马逊返回的 operationProblems，状态不变，可修改后重试。关闭页面、重启服务后从当前步骤继续。
+
+**结果未知**：接口返回 5xx、网络中断，或 2 小时没有结果时，操作记为 `UNKNOWN`（4xx 为明确失败）。下一次提交前自动按亚马逊的实际状态核对：建计划按「计划号 + 名称」查找并比对商品，已建好就采用；其他步骤按 getInboundPlan 中已接受的方案推进并提示重新确认。在卖家后台继续操作过时，用「与亚马逊核对」（`/{id}/reconcile`）同步。
+
+**产生费用的操作**：确认装箱方案、分仓、运输时前端二次确认并显示金额，请求带上用户确认的金额，后端与快照比对，不一致或方案过期（以接口返回的失效时间为准，一般约 24 小时）时拒绝。入库配置费、合作承运商运费只记在计划上（原币），实际扣费在平台结算中入账，不写入头程货件的费用，避免重复。
+
+**头程货件**（`FbaInboundFinishService`）：来源为发货计划时经 `EcomShipmentPlanService.generate` 生成；来源为头程货件且仍是草稿时改写为第一个货件、其余另外生成；来源已发运且被分成多个货件时不再生成（会重复扣库存），需手工关联内容一致的头程货件。头程货件取消或删除后可再次生成。取消计划时已发运的不允许取消，草稿保留并清空 FBA 货件号。
+
+权限 `ecom:fbaInbound:list/add/edit/remove/submit/confirm/cancel/generate/address/track`，确认分仓与运输（`confirm`）单独授权；电商运营全部，总经理只读。单号规则 `FBJ`。定时任务另有 `ecom.fbaInboundReceipt`（每天 5:40 同步接收数量，最近 180 天未结束的货件）。字典 410–419。
+
+**没有支持**：托盘 / 货运等级信息（因此拿不到合作承运商的零担、整车报价，自选承运商不受影响）、确认运输后修改货件内容、自约送仓时段（MX、BR、EG、SA、AE、IN）、印度站的税务信息和指定仓库。
+
+**需要用真实卖家账号核对**：见 `FulfillmentInboundClient` 类注释（角色权限、尺寸重量单位、preconditions 取值、箱号返回方式、箱标参数）。
+
+**测试**：`EcomFbaInboundTests`（桩服务模拟异步接口）：完整流程、跳过装箱与拆分来源货件、操作失败后重提、结果未知时核对、重复提交、金额与过期校验、取消、升级脚本与 init.sql 一致。
 
 ### 运营监控与团队
 

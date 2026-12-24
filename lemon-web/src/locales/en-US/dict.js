@@ -1311,4 +1311,119 @@ export default {
     'FBA': 'FBA', // FBA
     'PRICE': 'Price', // 价格
   },
+  // FBA 入库计划状态
+  ecom_fba_plan_status: {
+    'DRAFT': 'Draft', // 草稿
+    'CREATED': 'Plan Created', // 已建计划
+    'PACKING': 'To Pack', // 待装箱
+    'PACKED': 'Packed', // 已装箱
+    'PLACED': 'Placement Confirmed', // 已分仓
+    'TRANSPORTED': 'Transport Confirmed', // 已确认运输
+    'DONE': 'Done', // 已完成
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 备货 / 贴标负责方
+  ecom_fba_owner: {
+    'SELLER': 'Seller', // 卖家
+    'AMAZON': 'Amazon', // 亚马逊
+    'NONE': 'Not Required', // 不需要
+  },
+  // FBA 入库操作
+  ecom_fba_plan_op: {
+    'SET_PREP': 'Set Prep Category', // 设置备货分类
+    'CREATE_PLAN': 'Create Plan', // 创建计划
+    'GENERATE_PACKING': 'Generate Packing Options', // 生成装箱方案
+    'CONFIRM_PACKING': 'Confirm Packing Option', // 确认装箱方案
+    'SET_PACKING': 'Submit Box Contents', // 提交装箱
+    'GENERATE_PLACEMENT': 'Generate Placement Options', // 生成分仓方案
+    'CONFIRM_PLACEMENT': 'Confirm Placement', // 确认分仓
+    'GENERATE_TRANSPORT': 'Generate Transport Options', // 生成运输方案
+    'GENERATE_WINDOW': 'Get Delivery Windows', // 查询送仓时间窗
+    'CONFIRM_WINDOW': 'Confirm Delivery Window', // 确认送仓时间窗
+    'CONFIRM_TRANSPORT': 'Confirm Transport', // 确认运输
+    'UPDATE_TRACKING': 'Send Tracking Numbers', // 回传运单号
+    'CANCEL_PLAN': 'Cancel Plan', // 取消计划
+  },
+  // FBA 入库操作状态
+  ecom_fba_plan_op_status: {
+    'SUBMITTING': 'Submitting', // 提交中
+    'IN_PROGRESS': 'Processing at Amazon', // 亚马逊处理中
+    'SUCCESS': 'Success', // 成功
+    'FAILED': 'Failed', // 失败
+    'UNKNOWN': 'Result Unknown', // 结果未知
+  },
+  // 亚马逊货件状态
+  ecom_fba_shipment_status: {
+    'UNCONFIRMED': 'Unconfirmed', // 未确认
+    'WORKING': 'Working', // 处理中
+    'READY_TO_SHIP': 'Ready to Ship', // 待发货
+    'SHIPPED': 'Shipped', // 已发货
+    'IN_TRANSIT': 'In Transit', // 运输中
+    'DELIVERED': 'Delivered', // 已送达
+    'CHECKED_IN': 'Checked In', // 已登记
+    'RECEIVING': 'Receiving', // 接收中
+    'CLOSED': 'Closed', // 已完成
+    'MIXED': 'Mixed', // 多种状态
+    'CANCELLED': 'Cancelled', // 已取消
+    'DELETED': 'Deleted', // 已删除
+    'ABANDONED': 'Abandoned', // 已放弃
+  },
+  // FBA 运输方式
+  ecom_fba_shipping_mode: {
+    'GROUND_SMALL_PARCEL': 'Ground Small Parcel', // 陆运小包裹
+    'FREIGHT_LTL': 'LTL Freight', // 零担
+    'FREIGHT_FTL_PALLET': 'FTL (Palletized)', // 整车（托盘）
+    'FREIGHT_FTL_NONPALLET': 'FTL (Non-palletized)', // 整车（非托盘）
+    'OCEAN_LCL': 'Ocean LCL', // 海运拼箱
+    'OCEAN_FCL': 'Ocean FCL', // 海运整箱
+    'AIR_SMALL_PARCEL': 'Air Small Parcel', // 空运小包裹
+    'AIR_SMALL_PARCEL_EXPRESS': 'Air Express', // 空运快递
+  },
+  // FBA 承运方案
+  ecom_fba_shipping_solution: {
+    'USE_YOUR_OWN_CARRIER': 'Own Carrier', // 自选承运商
+    'AMAZON_PARTNERED_CARRIER': 'Amazon-Partnered Carrier', // 亚马逊合作承运商
+  },
+  // FBA 备货分类
+  ecom_fba_prep_category: {
+    'NONE': 'No Prep Needed', // 不需要备货
+    'ADULT': 'Adult', // 成人用品
+    'BABY': 'Baby', // 母婴用品
+    'FC_PROVIDED': 'FC Provided', // 亚马逊提供
+    'FRAGILE': 'Fragile', // 易碎品
+    'GRANULAR': 'Granular', // 颗粒 / 粉末
+    'HANGER': 'Hanger', // 挂装
+    'LIQUID': 'Liquid', // 液体
+    'PERFORATED': 'Perforated', // 有孔包装
+    'SET': 'Set', // 套装
+    'SHARP': 'Sharp', // 尖锐物品
+    'SMALL': 'Small', // 小件
+    'TEXTILE': 'Textile', // 纺织品
+    'UNKNOWN': 'Uncategorized', // 未分类
+  },
+  // FBA 备货方式
+  ecom_fba_prep_type: {
+    'ITEM_NO_PREP': 'No Prep', // 无需处理
+    'ITEM_LABELING': 'Labeling', // 贴标签
+    'ITEM_POLYBAGGING': 'Polybagging', // 装塑料袋
+    'ITEM_BUBBLEWRAP': 'Bubble Wrap', // 气泡膜包装
+    'ITEM_TAPING': 'Taping', // 胶带封装
+    'ITEM_BLACK_SHRINKWRAP': 'Black Shrink Wrap', // 黑色收缩膜
+    'ITEM_BOXING': 'Boxing', // 装盒
+    'ITEM_HANG_GARMENT': 'Hang Garment', // 服装挂装
+    'ITEM_RMOVHANG': 'Remove Hanger', // 去除衣架
+    'ITEM_CAP_SEALING': 'Cap Sealing', // 瓶盖密封
+    'ITEM_DEBUNDLE': 'Debundle', // 拆分组合
+    'ITEM_SETCREAT': 'Set Creation', // 组成套装
+    'ITEM_SETSTK': 'Set Sticker', // 贴套装标签
+    'ITEM_SUFFOSTK': 'Suffocation Sticker', // 贴窒息警告标签
+    'ITEM_SIOC': 'Ships in Own Container', // 原包装发货
+    'ITEM_BLANKSTK': 'Blank Sticker', // 贴空白标签
+  },
+  // FBA 入库计划来源
+  ecom_fba_plan_source: {
+    'MANUAL': 'Manual', // 手工新建
+    'SHIPMENT_PLAN': 'Shipment Plan', // 发货计划
+    'INBOUND': 'First-leg Shipment', // 头程货件
+  },
 }

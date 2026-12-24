@@ -53,8 +53,12 @@ import { qty } from '@/utils/number'
 
 /**
  * 头程货件装箱：每行一箱（长宽高 cm、毛重 kg）和箱内各平台 SKU 的件数，底部合计对照货件件数；可复制上一箱、按「每箱件数」批量加箱。
- * 保存后后端按装箱更新箱数、毛重、体积。ref 调用 open(inbound)，保存后触发 success
+ * 保存后后端按装箱更新箱数、毛重、体积。ref 调用 open(inbound)（id、docNo、skuLines、boxes），保存后触发 success
  */
+const props = defineProps({
+  /** 保存装箱的接口 (id, 箱子) => Promise，默认保存到头程货件；FBA 入库计划按装箱组 / 亚马逊货件保存 */
+  api: { type: Function, default: saveEcomInboundBoxes }
+})
 const emit = defineEmits(['success'])
 const { t } = useI18n()
 
@@ -125,7 +129,7 @@ async function save() {
   })).filter((b) => b.items.length)
   saving.value = true
   try {
-    await saveEcomInboundBoxes(inbound.value.id, body)
+    await props.api(inbound.value.id, body)
     message.success(t('common.msg.saveSuccess'))
     open.value = false
     emit('success')

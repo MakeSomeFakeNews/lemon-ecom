@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.fba.inbound.mapper.EcomFbaPlanMapper">
+
+    <sql id="columns">
+        p.*, s.name AS store_name, s.marketplace AS store_marketplace, fw.name AS from_warehouse_name, tw.name AS to_warehouse_name,
+        a.alias AS ship_from_alias, u.nickname AS create_by_name, COALESCE(sp.plan_no, ib.doc_no) AS source_no,
+        (SELECT COUNT(*) FROM ecom_fba_plan_shipment sh WHERE sh.plan_id = p.id) AS shipment_count
+    </sql>
+
+    <sql id="joins">
+        FROM ecom_fba_plan p
+        JOIN ecom_store s ON s.id = p.store_id
+        LEFT JOIN wms_warehouse fw ON fw.id = p.from_warehouse_id
+        LEFT JOIN wms_warehouse tw ON tw.id = p.to_warehouse_id
+        LEFT JOIN ecom_fba_ship_from a ON a.id = p.ship_from_id
+        LEFT JOIN sys_user u ON u.id = p.create_by
+        LEFT JOIN ecom_shipment_plan sp ON sp.id = p.source_id AND p.source_type = 'SHIPMENT_PLAN'
+        LEFT JOIN ecom_inbound ib ON ib.id = p.source_id AND p.source_type = 'INBOUND'
+    </sql>
+
+    <sql id="pageFilters">
+        <if test="storeId != null">p.store_id = #{storeId}</if>
+        <if test="status != null">AND p.status = #{status}</if>
+        <if test="keyword != null and keyword != ''">
+            AND (p.plan_no LIKE CONCAT('%', #{keyword}, '%') OR p.plan_name LIKE CONCAT('%', #{keyword}, '%') OR p.inbound_plan_id = #{keyword}
+                OR EXISTS (SELECT 1 FROM ecom_fba_plan_shipment x WHERE x.plan_id = p.id AND x.confirmation_id = #{keyword})
+                OR EXISTS (SELECT 1 FROM ecom_fba_plan_item y WHERE y.plan_id = p.id AND y.seller_sku = #{keyword}))
+        </if>
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.fba.inbound.entity.EcomFbaPlan">
+        SELECT <include refid="columns"/>
+        <include refid="joins"/>
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        ORDER BY p.id DESC
+    </select>
+
+    <select id="selectDetail" resultType="com.lemon.erp.modules.ecom.fba.inbound.entity.EcomFbaPlan">
+        SELECT <include refid="columns"/>
+        <include refid="joins"/>
+        WHERE p.id = #{id}
+    </select>
+
+    <!-- 各状态的条数（状态标签页）：条件与列表相同、不含状态 -->
+    <select id="countByStatus" resultType="java.util.Map">
+        SELECT p.status AS "status", COUNT(*) AS "cnt"
+        FROM ecom_fba_plan p
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        GROUP BY p.status
+    </select>
+
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.ecom.fba.inbound.entity.EcomFbaPlan">
+        SELECT * FROM ecom_fba_plan WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectPollDue" resultType="java.lang.Long">
+        SELECT o.plan_id
+        FROM ecom_fba_plan_op o
+        WHERE o.status IN ('SUBMITTING', 'IN_PROGRESS') AND o.next_poll_time &lt;= #{now}
+        GROUP BY o.plan_id
+        ORDER BY MIN(o.next_poll_time)
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectReceiptDue" resultType="java.lang.Long">
+        SELECT p.id
+        FROM ecom_fba_plan p
+        WHERE p.status IN ('TRANSPORTED', 'DONE') AND p.create_time &gt;= #{since}
+          AND EXISTS (SELECT 1 FROM ecom_fba_plan_shipment s
+                      WHERE s.plan_id = p.id AND s.confirmation_id IS NOT NULL
+                        AND (s.amazon_status IS NULL OR s.amazon_status NOT IN ('CLOSED', 'CANCELLED', 'DELETED', 'ABANDONED')))
+        ORDER BY p.id
+    </select>
+
+</mapper>

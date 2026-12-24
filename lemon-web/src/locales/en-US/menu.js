@@ -688,4 +688,16 @@ export default {
   600: 'Traffic & Conversion', // 流量转化
   6000: 'Sync Traffic Data', // 同步流量数据
   6001: 'Sync Platform Inventory', // 同步平台库存
+
+  // FBA 入库计划（头程物流 983）
+  610: 'FBA Inbound Plans', // FBA 入库计划
+  6100: 'Add Inbound Plan', // 入库计划新增
+  6101: 'Edit Inbound Plan', // 入库计划修改
+  6102: 'Delete Inbound Plan', // 入库计划删除
+  6103: 'Submit & Generate Options', // 提交与生成方案
+  6104: 'Confirm Placement & Transport (Fees Apply)', // 确认分仓与运输（产生费用）
+  6105: 'Cancel Plan', // 取消计划
+  6106: 'Create First-leg Shipments', // 生成头程货件
+  6107: 'Manage Ship-from Addresses', // 维护发货地址
+  6108: 'Box Labels, Tracking & Receipts', // 箱标、运单号与接收数量
 }
