@@ -246,7 +246,9 @@ public class ShopeeChatConnector implements MessageConnector {
 
     static ReviewDraft toReview(JsonNode cm) {
         String itemId = HttpJson.text(cm, "item_id");
-        long modelId = cm.path("model_id").asLong(0);
+        // model_id 固定返回 0（已停用），购买的规格在 model_id_list 中；一条评价对应多个规格时只记到商品
+        JsonNode models = cm.path("model_id_list");
+        long modelId = models.size() == 1 ? models.path(0).asLong(0) : cm.path("model_id").asLong(0);
         JsonNode reply = cm.path("comment_reply");
         String replyText = HttpJson.text(reply, "reply");
         return new ReviewDraft(HttpJson.text(cm, "comment_id"), modelId == 0 ? itemId : String.valueOf(modelId), modelId == 0 ? null : itemId,

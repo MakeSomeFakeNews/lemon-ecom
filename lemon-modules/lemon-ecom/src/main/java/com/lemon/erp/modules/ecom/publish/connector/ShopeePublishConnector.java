@@ -7,6 +7,7 @@ import com.lemon.erp.modules.ecom.connector.ConnectorSigns;
 import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.connector.StoreCredentials;
 import com.lemon.erp.modules.ecom.model.EcomPlatform;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
@@ -20,17 +21,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 虾皮 Shopee Open Platform v2 的刊登与改价：
  * <ul>
  *   <li>类目：GET /api/v2/product/get_category（language = en，全量返回，按上级 ID 或关键字过滤）；
- *       属性：GET /api/v2/product/get_attributes?category_id=（attribute_list，is_mandatory 为必填，attribute_value_list 为可选值）</li>
+ *       属性：GET /api/v2/product/get_attribute_tree?category_id_list=（list[].attribute_tree，mandatory 为必填，attribute_value_list 为可选值；
+ *       旧接口 get_attributes 已从开放平台移除）</li>
  *   <li>图片：先把每张图片下载后上传到图片空间 POST /api/v2/media_space/upload_image（multipart，字段 image，商户级签名
  *       HMAC-SHA256(partner_key, partner_id + path + timestamp)），取 image_info.image_id</li>
  *   <li>发布：POST /api/v2/product/add_item（item_name、description、original_price、seller_stock、weight、image.image_id_list、category_id、
  *       attribute_list、brand、logistic_info、condition、days_to_ship）；多变体时再调 POST /api/v2/product/init_tier_variation
- *       建立规格（最多两层，按变体属性名分层）与 model（model_sku、original_price、seller_stock），之后新增规格用 add_model。
+ *       建立规格（standardise_tier_variation，最多两层，按变体属性名分层；平台要求新建商品 5 秒后再调用，失败时删除刚建的商品）与 model（model_sku、original_price、seller_stock），之后新增规格用 add_model。
  *       下拉类属性要提交 value_id：发布时重新查询类目属性，按值的名称换成 value_id，找不到的按自定义值（value_id = 0）提交</li>
  *   <li>下架：POST /api/v2/product/unlist_item；改价：POST /api/v2/product/update_price（price_list 按 model_id，单品为 0，
  *       failure_list 中为失败的规格）</li>
@@ -40,11 +44,13 @@ import java.util.Set;
  * <p>
  * 说明：按开放平台公开文档实现，尚未用真实店铺联调。需要真实账号联调确认：
  * <ul>
- *   <li>新版类目 / 属性接口（get_attribute_tree、get_brand_list）在部分站点替代了 get_attributes，返回结构不同</li>
+ *   <li>可搜索的属性值（support_search_value）要另调 search_attribute_value_list，这里没有列出候选值，按自定义值提交</li>
  *   <li>upload_image 的返回结构（image_info.image_id 或 image_info_list）与图片尺寸要求（至少 500 × 500）</li>
- *   <li>init_tier_variation 的 tier_variation / model 字段名（新版为 standardise_tier_variation）</li>
+ *   <li>standardise_tier_variation 自定义规格不传 variation_id 时是否接受（文档标为非必填）</li>
+ *   <li>运费模板为空时平台要求 logistic_info（必填），由平台报错</li>
  * </ul>
  */
+@Slf4j
 @Component
 public class ShopeePublishConnector implements PublishConnector {
 
@@ -52,13 +58,22 @@ public class ShopeePublishConnector implements PublishConnector {
     static final String PRODUCTION = "https://partner.shopeemobile.com";
     static final String SANDBOX = "https://partner.test-stable.shopeemobile.com";
     static final String CATEGORY = "/api/v2/product/get_category";
-    static final String ATTRIBUTES = "/api/v2/product/get_attributes";
+    static final String ATTRIBUTES = "/api/v2/product/get_attribute_tree";
     static final String UPLOAD_IMAGE = "/api/v2/media_space/upload_image";
     static final String ADD_ITEM = "/api/v2/product/add_item";
     static final String INIT_TIER = "/api/v2/product/init_tier_variation";
     static final String UNLIST = "/api/v2/product/unlist_item";
     static final String UPDATE_PRICE = "/api/v2/product/update_price";
+    static final String DELETE_ITEM = "/api/v2/product/delete_item";
     static final String DEFAULT_WEIGHT = "0.5";
+    static final int BATCH = 50;
+    /** 平台要求新建商品后至少等 5 秒再建立规格（测试中改为 0） */
+    static volatile long variationDelayMillis = 6000;
+    /** 属性的输入方式（attribute_info.input_type） */
+    private static final Set<Integer> MULTI_INPUT = Set.of(4, 5);
+    /** 属性值的类型（attribute_info.input_validation_type）：1 整数、3 小数 */
+    private static final Set<Integer> NUMBER_INPUT = Set.of(1, 3);
+    private static final Pattern VALUE_WITH_UNIT = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(\\D.*)");
 
     @Override
     public EcomPlatform platform() {
@@ -118,25 +133,31 @@ public class ShopeePublishConnector implements PublishConnector {
             for (JsonNode v : a.path("attribute_value_list")) {
                 options.add(valueName(v));
             }
-            String type = String.valueOf(HttpJson.text(a, "input_type"));
-            String input = type.startsWith("MULTIPLE") ? PlatformAttribute.MULTI : !options.isEmpty() ? PlatformAttribute.SELECT
-                    : "INT_TYPE".equals(HttpJson.text(a, "input_validation_type")) || "FLOAT_TYPE".equals(HttpJson.text(a, "input_validation_type"))
+            JsonNode info = a.path("attribute_info");
+            String input = MULTI_INPUT.contains(info.path("input_type").asInt(0)) ? PlatformAttribute.MULTI
+                    : !options.isEmpty() ? PlatformAttribute.SELECT
+                    : NUMBER_INPUT.contains(info.path("input_validation_type").asInt(0)) && info.path("attribute_unit_list").isEmpty()
                     ? PlatformAttribute.NUMBER : PlatformAttribute.TEXT;
+            List<String> units = new ArrayList<>();
+            info.path("attribute_unit_list").forEach(u -> units.add(u.asString()));
             PlatformAttribute pa = new PlatformAttribute(HttpJson.text(a, "attribute_id"),
-                    ConnectorJson.firstNonBlank(HttpJson.text(a, "display_attribute_name"), HttpJson.text(a, "original_attribute_name")),
-                    a.path("is_mandatory").asBoolean(false), input, options, HttpJson.text(a, "attribute_unit"));
+                    ConnectorJson.firstNonBlank(HttpJson.text(a, "name"), HttpJson.text(a, "attribute_id")),
+                    a.path("mandatory").asBoolean(false), input, options, units.isEmpty() ? null : String.join(" / ", units));
             (pa.required() ? req : opt).add(pa);
         }
         req.addAll(opt);
         return req;
     }
 
+    /** 类目的属性（get_attribute_tree，旧接口 get_attributes 已下线），不展开依赖上级取值的子属性 */
     private JsonNode rawAttributes(ConnectorContext ctx, String categoryId) {
-        return get(ctx, ATTRIBUTES, "category_id=" + ConnectorSigns.enc(categoryId) + "&language=en").path("attribute_list");
+        return get(ctx, ATTRIBUTES, "category_id_list=" + ConnectorSigns.enc(categoryId) + "&language=en").path("list").path(0).path("attribute_tree");
     }
 
     private static String valueName(JsonNode v) {
-        return ConnectorJson.firstNonBlank(HttpJson.text(v, "display_value_name"), HttpJson.text(v, "original_value_name"), HttpJson.text(v, "value_id"));
+        String name = ConnectorJson.firstNonBlank(HttpJson.text(v, "name"), HttpJson.text(v, "value_id"));
+        String unit = ConnectorJson.str(v, "value_unit");
+        return unit == null ? name : name + " " + unit;
     }
 
     // ---------------------------------------------------------------- 发布
@@ -146,7 +167,7 @@ public class ShopeePublishConnector implements PublishConnector {
         if (p.categoryId() == null) {
             throw new BizException("ecom.error.pub.categoryRequired");
         }
-        List<Long> imageIds = new ArrayList<>();
+        List<String> imageIds = new ArrayList<>();
         for (String url : p.images()) {
             imageIds.add(uploadImage(ctx, url));
         }
@@ -160,7 +181,7 @@ public class ShopeePublishConnector implements PublishConnector {
         if (!p.multiVariant()) {
             body.put("item_sku", first.sellerSku());
         }
-        body.put("image", Map.of("image_id_list", imageIds.stream().map(String::valueOf).toList()));
+        body.put("image", Map.of("image_id_list", imageIds));
         body.put("category_id", parseLong(p.categoryId()));
         List<Map<String, Object>> attrs = attributeList(ctx, p);
         if (!attrs.isEmpty()) {
@@ -168,7 +189,7 @@ public class ShopeePublishConnector implements PublishConnector {
         }
         Map<String, Object> brand = new LinkedHashMap<>();
         brand.put("brand_id", parseLong(ConnectorJson.firstNonBlank(p.extra("brandId"), "0")));
-        brand.put("original_brand_name", p.brand() == null || p.brand().isBlank() ? "NoBrand" : p.brand());
+        brand.put("original_brand_name", p.brand() == null || p.brand().isBlank() ? "No Brand" : p.brand());
         body.put("brand", brand);
         List<Map<String, Object>> logistics = new ArrayList<>();
         for (String id : PublishSupport.values(p.shippingTemplate())) {
@@ -189,11 +210,25 @@ public class ShopeePublishConnector implements PublishConnector {
         }
         Map<String, String> skuIds = new LinkedHashMap<>();
         if (p.multiVariant()) {
-            skuIds.putAll(initTiers(ctx, itemId, p));
+            try {
+                skuIds.putAll(initTiers(ctx, itemId, p));
+            } catch (BizException e) {
+                // 规格没有建立时删除刚创建的商品，否则平台上留下一个单规格商品，重新发布又会重复创建
+                deleteItem(ctx, itemId);
+                throw e;
+            }
         } else {
             skuIds.put(first.sellerSku(), itemId);
         }
         return PublishResult.success(itemId, null, skuIds, Map.of(), null);
+    }
+
+    private static void deleteItem(ConnectorContext ctx, String itemId) {
+        try {
+            post(ctx, DELETE_ITEM, Map.of("item_id", parseLong(itemId)));
+        } catch (BizException e) {
+            log.warn("{} item {} was created without variations and could not be deleted: {}", PLATFORM, itemId, e.getMessage());
+        }
     }
 
     private static String description(PublishPayload p) {
@@ -216,17 +251,17 @@ public class ShopeePublishConnector implements PublishConnector {
     private List<Map<String, Object>> attributeList(ConnectorContext ctx, PublishPayload p) {
         List<Map<String, Object>> out = new ArrayList<>();
         Map<String, Map<String, Long>> valueIds = new HashMap<>();
+        Map<String, List<String>> units = new HashMap<>();
         boolean any = p.attributes().keySet().stream().anyMatch(k -> k.chars().allMatch(Character::isDigit));
         if (any) {
             for (JsonNode a : rawAttributes(ctx, p.categoryId())) {
                 Map<String, Long> names = new HashMap<>();
                 for (JsonNode v : a.path("attribute_value_list")) {
                     names.put(valueName(v).toLowerCase(Locale.ROOT), v.path("value_id").asLong(0));
-                    String original = HttpJson.text(v, "original_value_name");
-                    if (original != null) {
-                        names.put(original.toLowerCase(Locale.ROOT), v.path("value_id").asLong(0));
-                    }
                 }
+                List<String> unitList = new ArrayList<>();
+                a.path("attribute_info").path("attribute_unit_list").forEach(u -> unitList.add(u.asString()));
+                units.put(HttpJson.text(a, "attribute_id"), unitList);
                 valueIds.put(HttpJson.text(a, "attribute_id"), names);
             }
         }
@@ -240,13 +275,28 @@ public class ShopeePublishConnector implements PublishConnector {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("value_id", id);
                 if (id == 0) {
-                    m.put("original_value_name", s);
+                    customValue(m, s, units.getOrDefault(k, List.of()));
                 }
                 values.add(m);
             }
             out.add(Map.of("attribute_id", Long.parseLong(k), "attribute_value_list", values));
         });
         return out;
+    }
+
+    /** 自定义值；带单位的属性把「10 kg」拆成值与单位，没有写单位时取平台的第一个单位 */
+    private static void customValue(Map<String, Object> m, String value, List<String> units) {
+        String name = value;
+        if (!units.isEmpty()) {
+            Matcher matcher = VALUE_WITH_UNIT.matcher(value.trim());
+            String unit = matcher.matches() ? matcher.group(2).trim() : null;
+            String matched = units.stream().filter(u -> u.equalsIgnoreCase(unit)).findFirst().orElse(null);
+            if (matched != null) {
+                name = matcher.group(1);
+            }
+            m.put("value_unit", matched != null ? matched : units.get(0));
+        }
+        m.put("original_value_name", name);
     }
 
     /** 建立规格：按变体属性名分层（最多两层），返回 model_sku → model_id */
@@ -286,9 +336,11 @@ public class ShopeePublishConnector implements PublishConnector {
         }
         List<Map<String, Object>> tiers = new ArrayList<>();
         for (int i = 0; i < names.size(); i++) {
-            tiers.add(Map.of("name", names.get(i), "option_list", options.get(i).stream().map(o -> Map.of("option", o)).toList()));
+            tiers.add(Map.of("variation_name", names.get(i), "variation_option_list",
+                    options.get(i).stream().map(o -> Map.of("variation_option_name", o)).toList()));
         }
-        JsonNode resp = post(ctx, INIT_TIER, Map.of("item_id", Long.parseLong(itemId), "tier_variation", tiers, "model", models));
+        pause();
+        JsonNode resp = post(ctx, INIT_TIER, Map.of("item_id", Long.parseLong(itemId), "standardise_tier_variation", tiers, "model", models));
         Map<String, String> out = new LinkedHashMap<>();
         for (JsonNode m : resp.path("model")) {
             String sku = HttpJson.text(m, "model_sku");
@@ -299,7 +351,16 @@ public class ShopeePublishConnector implements PublishConnector {
         return out;
     }
 
-    private long uploadImage(ConnectorContext ctx, String url) {
+    private static void pause() {
+        try {
+            Thread.sleep(variationDelayMillis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BizException("ecom.error.connectorIoError", PLATFORM, "interrupted");
+        }
+    }
+
+    private String uploadImage(ConnectorContext ctx, String url) {
         StoreCredentials c = ctx.credentials();
         String partnerId = c.require("partnerId");
         long ts = Instant.now().getEpochSecond();
@@ -314,7 +375,8 @@ public class ShopeePublishConnector implements PublishConnector {
         if (id == null) {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "image_id missing");
         }
-        return parseLong(id);
+        // 图片 ID 是十六进制字符串，不是数字
+        return id;
     }
 
     // ---------------------------------------------------------------- 下架与改价
@@ -329,8 +391,8 @@ public class ShopeePublishConnector implements PublishConnector {
                 items.add(Map.of("item_id", parseLong(id), "unlist", true));
             }
         }
-        if (!items.isEmpty()) {
-            JsonNode resp = post(ctx, UNLIST, Map.of("item_list", items));
+        for (int i = 0; i < items.size(); i += BATCH) {
+            JsonNode resp = post(ctx, UNLIST, Map.of("item_list", items.subList(i, Math.min(items.size(), i + BATCH))));
             for (JsonNode f : resp.path("failure_list")) {
                 throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(f.toString()));
             }
@@ -348,27 +410,33 @@ public class ShopeePublishConnector implements PublishConnector {
                 byItem.computeIfAbsent(u.ref().productId(), k -> new ArrayList<>()).add(u);
             }
         }
-        byItem.forEach((itemId, list) -> {
-            try {
-                List<Map<String, Object>> prices = new ArrayList<>();
-                for (PriceUpdate u : list) {
-                    String model = u.ref().variantId();
-                    prices.add(Map.of("model_id", model == null ? 0L : parseLong(model), "original_price", u.price()));
-                }
-                JsonNode resp = post(ctx, UPDATE_PRICE, Map.of("item_id", parseLong(itemId), "price_list", prices));
-                Map<String, String> failed = new HashMap<>();
-                for (JsonNode f : resp.path("failure_list")) {
-                    failed.put(HttpJson.text(f, "model_id"), HttpJson.text(f, "failed_reason"));
-                }
-                for (PriceUpdate u : list) {
-                    String model = u.ref().variantId() == null ? "0" : u.ref().variantId();
-                    out.add(failed.containsKey(model) ? PriceResult.fail(u.sellerSku(), failed.get(model)) : PriceResult.ok(u.sellerSku()));
-                }
-            } catch (BizException e) {
-                list.forEach(u -> out.add(PriceResult.fail(u.sellerSku(), e.getMessage())));
+        byItem.forEach((itemId, all) -> {
+            for (int i = 0; i < all.size(); i += BATCH) {
+                updateItemPrices(ctx, itemId, all.subList(i, Math.min(all.size(), i + BATCH)), out);
             }
         });
         return out;
+    }
+
+    private static void updateItemPrices(ConnectorContext ctx, String itemId, List<PriceUpdate> list, List<PriceResult> out) {
+        try {
+            List<Map<String, Object>> prices = new ArrayList<>();
+            for (PriceUpdate u : list) {
+                String model = u.ref().variantId();
+                prices.add(Map.of("model_id", model == null ? 0L : parseLong(model), "original_price", u.price()));
+            }
+            JsonNode resp = post(ctx, UPDATE_PRICE, Map.of("item_id", parseLong(itemId), "price_list", prices));
+            Map<String, String> failed = new HashMap<>();
+            for (JsonNode f : resp.path("failure_list")) {
+                failed.put(HttpJson.text(f, "model_id"), HttpJson.text(f, "failed_reason"));
+            }
+            for (PriceUpdate u : list) {
+                String model = u.ref().variantId() == null ? "0" : u.ref().variantId();
+                out.add(failed.containsKey(model) ? PriceResult.fail(u.sellerSku(), failed.get(model)) : PriceResult.ok(u.sellerSku()));
+            }
+        } catch (BizException e) {
+            list.forEach(u -> out.add(PriceResult.fail(u.sellerSku(), e.getMessage())));
+        }
     }
 
     // ---------------------------------------------------------------- HTTP
