@@ -12,6 +12,12 @@
         </foreach>
     </insert>
 
+    <delete id="deleteByOrder">
+        DELETE FROM ecom_fee_allocation
+        WHERE store_id = #{storeId}
+          AND settlement_item_id IN (SELECT si.id FROM ecom_settlement_item si WHERE si.platform_order_no = #{orderNo})
+    </delete>
+
     <select id="selectBySettlement" resultType="com.lemon.erp.modules.ecom.entity.EcomFeeAllocation">
         SELECT a.*
         FROM ecom_fee_allocation a
@@ -29,9 +35,9 @@
         JOIN (SELECT oi2.order_id, SUM(oi2.amount + COALESCE(oi2.shipping, 0) + COALESCE(oi2.tax, 0) - COALESCE(oi2.discount, 0)) AS line_sum, COUNT(*) AS cnt
               FROM ecom_order_item oi2
               JOIN ecom_order o2 ON o2.id = oi2.order_id
-              WHERE o2.store_id = #{storeId} AND o2.order_time &gt;= #{begin} AND o2.order_time &lt; #{end}
+              WHERE o2.store_id = #{storeId} AND o2.store_time &gt;= #{begin} AND o2.store_time &lt; #{end}
               GROUP BY oi2.order_id) t ON t.order_id = o.id
-        WHERE o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         GROUP BY oi.seller_sku
         ORDER BY oi.seller_sku
     </select>

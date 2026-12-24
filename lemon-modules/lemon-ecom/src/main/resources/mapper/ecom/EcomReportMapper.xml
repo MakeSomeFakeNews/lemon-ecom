@@ -130,7 +130,7 @@
     </select>
 
     <select id="selectAdSpendBySku" resultType="map">
-        SELECT a.store_id AS "storeId", s.currency, a.seller_sku AS "sellerSku", SUM(a.spend) AS spend
+        SELECT a.store_id AS "storeId", s.currency, a.seller_sku AS "sellerSku", YEAR(a.ad_date) * 100 + MONTH(a.ad_date) AS "period", SUM(a.spend) AS spend
         FROM ecom_ad_daily a
         JOIN ecom_store s ON s.id = a.store_id
         <where>
@@ -138,7 +138,7 @@
             <if test="end != null">AND a.ad_date &lt;= #{end}</if>
             <if test="storeId != null">AND a.store_id = #{storeId}</if>
         </where>
-        GROUP BY a.store_id, s.currency, a.seller_sku
+        GROUP BY a.store_id, s.currency, a.seller_sku, YEAR(a.ad_date) * 100 + MONTH(a.ad_date)
     </select>
 
     <!-- 看板趋势：按天的广告花费（店铺币种）与费用分摊（本位币） -->
@@ -166,7 +166,7 @@
     </select>
 
     <select id="selectAdSpendByStore" resultType="map">
-        SELECT a.store_id AS "storeId", s.currency, SUM(a.spend) AS spend
+        SELECT a.store_id AS "storeId", s.currency, YEAR(a.ad_date) * 100 + MONTH(a.ad_date) AS "period", SUM(a.spend) AS spend
         FROM ecom_ad_daily a
         JOIN ecom_store s ON s.id = a.store_id
         <where>
@@ -174,7 +174,7 @@
             <if test="end != null">AND a.ad_date &lt;= #{end}</if>
             <if test="storeId != null">AND a.store_id = #{storeId}</if>
         </where>
-        GROUP BY a.store_id, s.currency
+        GROUP BY a.store_id, s.currency, YEAR(a.ad_date) * 100 + MONTH(a.ad_date)
     </select>
 
 </mapper>

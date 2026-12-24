@@ -16,6 +16,8 @@ import com.lemon.erp.modules.ecom.mapper.EcomPackageMapper;
 import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
+import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
+import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.CancelRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.PushRequest;
@@ -67,6 +69,8 @@ public class EcomOwhOutboundService {
     public static final String PENDING = "PENDING";
     /** 自动推送每次最多处理的包裹数 */
     private static final int AUTO_PUSH_LIMIT = 200;
+    /** 服务商接口暂时不可用（结果未知）的错误 */
+    private static final Set<String> UNREACHABLE = Set.of("ecom.error.owh.ioError", "ecom.error.owh.httpError", "ecom.error.owh.badResponse");
 
     private final EcomOwhOutboundMapper outboundMapper;
     private final EcomOwhProductMapper productMapper;
@@ -189,8 +193,8 @@ public class EcomOwhOutboundService {
             try {
                 pushOne(id, null);
                 out.add(new SyncResult(p.getPackageNo(), 1, null));
-            } catch (BizException e) {
-                out.add(new SyncResult(p.getPackageNo(), 0, e.getMessage()));
+            } catch (RuntimeException e) {
+                out.add(new SyncResult(p.getPackageNo(), 0, String.valueOf(e.getMessage())));
             }
         }
         return out;
@@ -232,8 +236,12 @@ public class EcomOwhOutboundService {
             if (product == null) {
                 throw new BizException("ecom.error.owh.productRequired", p.getPackageNo());
             }
-            result = support.connector(a.getProvider()).createOutbound(support.context(a), draft(p, m, product, items, orders,
-                    skuService.skus(a.getId(), items.stream().map(EcomPackageItem::getMaterialId).toList())));
+            OwhData.OutboundDraft draft = draft(p, m, product, items, orders,
+                    skuService.skus(a.getId(), items.stream().map(EcomPackageItem::getMaterialId).toList()));
+            OwhConnector connector = support.connector(a.getProvider());
+            OwhContext ctx = support.context(a);
+            result = EcomOwhSupport.createOnce(failed != null, () -> connector.findOutbound(ctx, draft.refNo()), () -> connector.createOutbound(ctx, draft),
+                    no -> new OwhData.OutboundResult(no, null, null, null));
         } catch (BizException e) {
             String msg = EcomOwhSupport.abbreviate(e.getMessage());
             transactionTemplate.executeWithoutResult(s -> {
@@ -251,7 +259,8 @@ public class EcomOwhOutboundService {
             });
             throw e;
         }
-        Long id = transactionTemplate.execute(s -> {
+        // 下单时返回的运单号只说明已取号、还没有出库：等同步到已出库再发货
+        return transactionTemplate.execute(s -> {
             LocalDateTime now = LocalDateTime.now();
             EcomOwhOutbound o = failed == null ? newOutbound(p, a, m, product) : failed;
             o.setProductCode(product);
@@ -273,10 +282,6 @@ public class EcomOwhOutboundService {
             }
             return o.getId();
         });
-        if (StringUtils.hasText(result.trackingNo())) {
-            applyState(id, new OwhData.OutboundState(OwhOutboundStatus.OUTBOUND, null, result.trackingNo(), null, null));
-        }
-        return id;
     }
 
     private EcomOwhOutbound newOutbound(EcomPackage p, EcomOwhAccount a, EcomOwhWarehouse m, String product) {
@@ -382,9 +387,9 @@ public class EcomOwhOutboundService {
             syncOne(id);
             EcomOwhOutbound after = outboundMapper.selectById(id);
             return new SyncResult(no, 1, after == null ? null : after.getStatus() == OwhOutboundStatus.OUTBOUND ? after.getErrorMsg() : null);
-        } catch (BizException e) {
-            recordError(id, e.getMessage());
-            return new SyncResult(no, 0, e.getMessage());
+        } catch (RuntimeException e) {
+            recordError(id, String.valueOf(e.getMessage()));
+            return new SyncResult(no, 0, String.valueOf(e.getMessage()));
         }
     }
 
@@ -473,7 +478,7 @@ public class EcomOwhOutboundService {
             }
             try {
                 transactionTemplate.executeWithoutResult(s -> {
-                    EcomPackage locked = packageMapper.selectForUpdate(p.getId());
+                    EcomPackage locked = packageService.lockPackage(p.getId());
                     if (locked.getStatus() == EcomPackageStatus.WAIT_LABEL) {
                         BigDecimal cost = feeService.takePendingForShipment(id, p.getId());
                         packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getCarrier, null)
@@ -508,7 +513,7 @@ public class EcomOwhOutboundService {
     // ---------------------------------------------------------------- 取消
 
     /**
-     * 取消 / 截单：推送失败的直接取消；已推送 / 截单中的调用服务商取消（事务之外），服务商已开始作业时为截单中，之后同步结果；
+     * 取消 / 截单：推送失败的先确认服务商没有创建（推送超时时可能实际已创建），没有的直接取消；已推送 / 截单中的调用服务商取消（事务之外），服务商已开始作业时为截单中，之后同步结果；
      * 取消后包裹回到待推送，选择「同时取消包裹」时包裹一并取消（订单回到待审核）
      *
      * @return 取消后的状态
@@ -516,12 +521,13 @@ public class EcomOwhOutboundService {
     public OwhOutboundStatus cancel(Long id, CancelRequest req) {
         EcomOwhOutbound o = detail(id);
         OwhOutboundStatus st;
-        if (o.getStatus() == OwhOutboundStatus.FAILED) {
+        String owhOrderNo = o.getStatus() == OwhOutboundStatus.FAILED ? createdRemotely(o) : o.getOwhOrderNo();
+        if (o.getStatus() == OwhOutboundStatus.FAILED && owhOrderNo == null) {
             st = OwhOutboundStatus.CANCELLED;
-        } else if (o.getStatus() == OwhOutboundStatus.PUSHED || o.getStatus() == OwhOutboundStatus.INTERCEPTING) {
+        } else if (o.getStatus() == OwhOutboundStatus.FAILED || o.getStatus() == OwhOutboundStatus.PUSHED || o.getStatus() == OwhOutboundStatus.INTERCEPTING) {
             EcomOwhAccount a = accountService.get(o.getAccountId());
             String reason = req == null || !StringUtils.hasText(req.reason()) ? null : req.reason().trim();
-            boolean done = support.connector(a.getProvider()).cancelOutbound(support.context(a), o.getOwhOrderNo(), reason);
+            boolean done = support.connector(a.getProvider()).cancelOutbound(support.context(a), owhOrderNo, reason);
             st = done ? OwhOutboundStatus.CANCELLED : OwhOutboundStatus.INTERCEPTING;
         } else {
             throw new BizException("ecom.error.owh.outboundNotCancellable", o.getOutboundNo());
@@ -533,6 +539,7 @@ public class EcomOwhOutboundService {
                 throw new BizException("ecom.error.owh.outboundNotCancellable", locked.getOutboundNo());
             }
             outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getStatus, st)
+                    .set(owhOrderNo != null, EcomOwhOutbound::getOwhOrderNo, owhOrderNo)
                     .set(remark != null, EcomOwhOutbound::getRemark, remark).set(EcomOwhOutbound::getErrorMsg, null)
                     .eq(EcomOwhOutbound::getId, id));
         });
@@ -540,6 +547,20 @@ public class EcomOwhOutboundService {
             packageService.cancel(o.getPackageId());
         }
         return st;
+    }
+
+    /** 推送失败的出库单在服务商处是否其实已经创建，返回服务商单号；因授权、地址等原因根本没有推出去的为 null */
+    private String createdRemotely(EcomOwhOutbound o) {
+        try {
+            EcomOwhAccount a = accountService.get(o.getAccountId());
+            EcomPackage p = packageMapper.selectById(o.getPackageId());
+            return p == null ? null : support.connector(a.getProvider()).findOutbound(support.context(a), p.getPackageNo());
+        } catch (BizException e) {
+            if (UNREACHABLE.contains(e.getMessageKey())) {
+                throw e;
+            }
+            return null;
+        }
     }
 
     private void recordError(Long id, String message) {

@@ -32,6 +32,8 @@ public class EcomOrder extends BaseEntity {
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime orderTime;
+    /** 下单时间（店铺时区）：利润、销量统计按它归日、归月 */
+    private LocalDateTime storeTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime paidTime;
 

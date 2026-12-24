@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.customs.mapper.EcomCustomsDocDetailMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_customs_doc_detail (doc_id, line_no, inbound_id, inbound_no, material_id, material_code, material_name, qty, customs_qty, declare_price,
+        currency, amount, net_weight, gross_weight, refund_rate, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.docId}, #{i.lineNo}, #{i.inboundId}, #{i.inboundNo}, #{i.materialId}, #{i.materialCode}, #{i.materialName},
+             #{i.qty}, #{i.customsQty}, #{i.declarePrice}, #{i.currency}, #{i.amount}, #{i.netWeight}, #{i.grossWeight},
+             #{i.refundRate}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+</mapper>

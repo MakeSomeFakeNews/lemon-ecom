@@ -36,6 +36,12 @@
         <div>{{ record.materialCode }}</div>
         <div class="sub-text">{{ record.materialName }}</div>
       </template>
+      <template v-else-if="column.key === 'platformQty' && record.sharedQty != null">
+        {{ qty(record.platformQty) }}
+        <div class="sub-text">
+          <a-tooltip :title="$t('ecom.replenish.sharedTip')">{{ $t('ecom.replenish.shared', { v: qty(record.sharedQty) }) }}</a-tooltip>
+        </div>
+      </template>
       <template v-else-if="column.key === 'packQty' || column.key === 'platformQty' || column.key === 'localQty'">{{ qty(record[column.key]) }}</template>
       <template v-else-if="column.key === 'sales'">{{ salesText(record) }}</template>
       <template v-else-if="column.key === 'dailySales'">

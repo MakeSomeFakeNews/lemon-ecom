@@ -6,5 +6,6 @@ export default {
   messages: 'My Messages',
   notices: 'All Notices',
   mobile: 'Mobile Operations',
+  freightQuote: 'Freight Quote',
   notFound: 'Page Not Found'
 }

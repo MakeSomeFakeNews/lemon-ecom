@@ -24,4 +24,13 @@ public interface EcomOrderMapper extends BaseMapper<EcomOrder> {
     List<EcomOrder> selectByIdsForUpdate(@Param("ids") Collection<Long> ids);
 
     List<EcomOrder> selectByStoreOrderNos(@Param("storeId") Long storeId, @Param("orderNos") Collection<String> orderNos);
+
+    /** 店铺中含有这些平台行 ID 的待付款订单（合并付款后关闭旧订单） */
+    List<Long> selectUnpaidByLineIds(@Param("storeId") Long storeId, @Param("lineIds") Collection<String> lineIds, @Param("excludeId") Long excludeId);
+
+    /** 店铺最早的下单时间 */
+    java.time.LocalDateTime selectFirstOrderTime(@Param("storeId") Long storeId);
+
+    /** 重算一段时间内订单的店铺时间 */
+    int shiftStoreTime(@Param("storeId") Long storeId, @Param("g") com.lemon.erp.modules.ecom.service.StoreTimes.Segment segment);
 }

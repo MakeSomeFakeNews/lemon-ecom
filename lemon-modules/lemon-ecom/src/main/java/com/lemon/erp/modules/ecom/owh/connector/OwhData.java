@@ -92,7 +92,7 @@ public final class OwhData {
      * 出库单创建结果
      *
      * @param owhOrderNo  服务商出库单号
-     * @param trackingNo  运单号（下单即返回的服务商），可空
+     * @param trackingNo  运单号（下单即返回的服务商），可空；此时还没有出库
      * @param estimateFee 预估费用，可空
      */
     public record OutboundResult(String owhOrderNo, String trackingNo, BigDecimal estimateFee, String feeCurrency) {
@@ -113,7 +113,7 @@ public final class OwhData {
      *
      * @param externalId 服务商的费用流水号（去重）
      * @param refNo      关联单号（服务商出入库单号或参考号），可空
-     * @param amount     金额（正数）
+     * @param amount     金额（扣费为正数，退款、返利为负数）
      */
     public record Fee(String externalId, OwhFeeType type, LocalDate date, String refNo, String warehouseCode, String sku, String currency,
                       BigDecimal amount, String remark) {
@@ -122,11 +122,13 @@ public final class OwhData {
     /**
      * 退件单（买家退货寄回海外仓）
      *
-     * @param refNo      参考号（本系统退件单号）
-     * @param trackingNo 买家寄回的运单号（可空，服务商按 SKU 与参考号认领）
+     * @param refNo         参考号（本系统退件单号）
+     * @param owhOutboundNo 原出库单在该服务商的单号（不是由它发出的为 null），部分服务商必填
+     * @param trackingNo    买家寄回的运单号（可空，服务商按 SKU 与参考号认领）
+     * @param sender        寄件人（订单的收件人）
      */
-    public record ReturnDraft(String refNo, String warehouseCode, String platformOrderNo, String carrier, String trackingNo, String buyerName,
-                              String country, List<Line> lines, String remark) {
+    public record ReturnDraft(String refNo, String warehouseCode, String owhOutboundNo, String platformOrderNo, String carrier, String trackingNo,
+                              Receiver sender, List<Line> lines, String remark) {
     }
 
     /**

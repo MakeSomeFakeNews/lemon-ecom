@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.freight.mapper.EcomFreightQuoteMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_freight_quote (rfq_id, rfq_supplier_id, supplier_id, source, channel_name, transport_mode, charge_mode, unit_price,
+        surcharge, currency, volume_divisor, days_min, days_max, valid_until, remark, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.rfqId}, #{i.rfqSupplierId}, #{i.supplierId}, #{i.source}, #{i.channelName}, #{i.transportMode}, #{i.chargeMode}, #{i.unitPrice},
+             #{i.surcharge}, #{i.currency}, #{i.volumeDivisor}, #{i.daysMin}, #{i.daysMax}, #{i.validUntil}, #{i.remark},
+             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+    <!-- 报价与询价单的货物信息：详情按询价单、历史报价按目的国 / 物流商 -->
+    <sql id="select">
+        SELECT q.*, rs.supplier_name, r.rfq_no, r.dest_country, r.dest_warehouse, r.weight, r.volume, r.volume_divisor AS rfq_divisor,
+               CASE WHEN r.awarded_quote_id = q.id THEN 1 ELSE 0 END AS awarded
+        FROM ecom_freight_quote q
+        JOIN ecom_freight_rfq r ON r.id = q.rfq_id
+        JOIN ecom_freight_rfq_supplier rs ON rs.id = q.rfq_supplier_id
+    </sql>
+
+    <select id="selectByRfq" resultType="com.lemon.erp.modules.ecom.freight.entity.EcomFreightQuote">
+        <include refid="select"/>
+        WHERE q.rfq_id = #{rfqId}
+        ORDER BY q.id
+    </select>
+
+    <select id="selectHistory" resultType="com.lemon.erp.modules.ecom.freight.entity.EcomFreightQuote">
+        <include refid="select"/>
+        <where>
+            <if test="destCountry != null and destCountry != ''">r.dest_country = #{destCountry}</if>
+            <if test="supplierId != null">AND q.supplier_id = #{supplierId}</if>
+            <if test="transportMode != null and transportMode != ''">AND q.transport_mode = #{transportMode}</if>
+            <if test="excludeRfqId != null">AND q.rfq_id &lt;&gt; #{excludeRfqId}</if>
+        </where>
+        ORDER BY q.id DESC
+    </select>
+
+</mapper>

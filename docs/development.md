@@ -1,6 +1,6 @@
 # 柠檬跨境ERP 开发文档
 
-本文档介绍柠檬跨境ERP（Lemon Ecom ERP）的功能细节、架构设计与二次开发约定。项目由开源项目柠檬ERP 衍生，保留了其仓库、采购、财务、流程中心和系统平台能力，并新增了跨境电商模块。项目简介与快速开始见根目录 [README](../README.md)。
+本文档介绍柠檬跨境ERP（Lemon Ecom ERP）的功能细节、架构设计与二次开发约定。项目由开源项目柠檬ERP 衍生，保留了其仓库、采购、财务、流程中心和系统平台能力，并新增了跨境电商模块。项目简介与快速开始见根目录 [README](../README.md)，各平台怎么接入、限制和需要真实账号核对的内容见 [platforms.md](platforms.md)，升级已有系统见 [upgrade.md](upgrade.md)。
 
 | 端 | 技术栈 |
 | --- | --- |
@@ -10,7 +10,7 @@
 
 ## 功能
 
-- **跨境电商**：平台店铺（平台、站点、结算币种、默认发货仓与平台仓、预估佣金率、补货周期与安全天数、渠道授权）、在线商品（平台 SKU 映射本地物料与多件装数量，Excel 导入）；平台订单（Excel 导入或渠道接口同步，按店铺 + SKU 匹配物料，批量出库生成销售出库、发货并回传平台、取消）、退货退款（仅退款 / 退货入库，冲减成本、重算利润）；头程货件（本地仓 → 平台仓的在途调拨，运费 / 关税分摊为单件头程成本，可接入审批）、平台仓库存（导入平台库存报告与系统库存比对）、补货建议（日均销量、可售天数、紧急 / 预警）、物流渠道（目的国 × 重量段费率、运费试算）；电商看板、平台结算（导入结算报告，费用回写订单，生成收款单核销店铺应收）、广告数据（ACOS、点击率、CPC）、利润分析（按店铺 / SKU / 国家、费用构成）（见「跨境电商」）
+- **跨境电商**：平台店铺（平台、站点、结算币种、默认发货仓与平台仓、预估佣金率、补货周期与安全天数、渠道授权）、在线商品（平台 SKU 映射本地物料与多件装数量，Excel 导入）；平台订单（Excel 导入或渠道接口同步，按店铺 + SKU 匹配物料，批量出库生成销售出库、发货并回传平台、取消）、退货退款（仅退款 / 退货入库，冲减成本、重算利润）；头程货件（本地仓 → 平台仓的在途调拨，运费 / 关税分摊为单件头程成本，可接入审批）、平台仓库存（导入平台库存报告与系统库存比对）、补货建议（日均销量、可售天数、紧急 / 预警）、物流渠道（目的国 × 重量段费率、运费试算）；电商看板、平台结算（导入结算报告，费用回写订单，生成收款单核销店铺应收）、广告数据（ACOS、点击率、CPC）、利润分析（按店铺 / SKU / 国家、费用构成）；FBA 入库计划、报关资料与出口退税测算、货代询价；亚马逊结算与流量报告自动拉取、消息通知、多渠道配送、VAT 发票、透明计划、A+ 页面（见「跨境电商」）
 - **供应链管理**：供应商（供货价格、默认供应商、物流公司标记）、客户（信用额度、账期、价格等级与执行价、关联供应商）、客户 / 供应商资料合并；采购订单（审核可接入审批流程、变更单、多币种、整单优惠、发票类型）→ 采购入库 / 退货（自动生成仓库单据、回写订单进度、生成应付，运费与订单优惠）；销售出库 / 退货直接开单（平台订单出库生成的单据也在这里查看）；进销存单据先存草稿再审核；商品速查；按再订货点的补货建议；进销存报表（销售、进货、经营状况、资产状况、商品分析、客户 RFM，代码在 ecom 模块）（见「供应链管理」）
 - **财务管理**：会计科目、凭证（审核、记账）、期末结账（自动结转损益）；科目余额表、明细账、辅助核算、资产负债表、利润表、现金流量表（小企业会计准则格式，可追溯到凭证）；应收应付（由出入库自动生成）、收付款核销（自动核销、折让 / 抹零、多收转预收预付、冲抵预收预付、冲账单、挂接应付与应收应付对冲）、账龄分析、往来汇总与对账单、发票与数电票、供应商对账；出纳日记账与资金日报、其他收入 / 费用支出单（收支类别）、账户调拨、费用报销与借款、银行对账、资金计划；固定资产与折旧、领用调拨履历、资产盘点、低值易耗品；存货成本核算（月末一次加权平均 / 移动加权 / 先进先出）、库龄分析；预算编制、执行分析与预算控制；币种汇率与期末调汇。业务单据一键生成凭证（见「财务管理」）
 - **智能（AI）**：接入国产大模型（DeepSeek、通义千问、智谱 GLM、Kimi、豆包等 OpenAI 兼容服务），按租户配置模型、功能开关与每月用量上限；AI 问数（自然语言提问，在提问人的权限范围内调用查询工具回答，流式输出）、智能录入、数据整理、智能报告；业务模块通过 `framework/ai` 契约提供查询工具、录入目标、整理来源、报告来源（见「智能（AI）」）
@@ -50,6 +50,12 @@ Docker 部署：`docker/` 目录提供后端、前端（Nginx）镜像的 Docker
 
 打包：`./gradlew build` 生成 `lemon-admin/build/libs/lemon-ecom.jar`，`java -jar lemon-ecom.jar --spring.profiles.active=prod` 运行。不装 MySQL / Redis 时 `./gradlew bootTestRun` 用 H2 内存库和内存缓存启动。
 
+### 数据库升级
+
+新建的库执行 `sql/init.sql` 得到最新结构；已有的库在新版本启动时由 `framework/upgrade/SchemaUpgrader` 自动执行 `lemon-admin/src/main/resources/db/upgrade/*.sql` 中还没有执行过的脚本（按文件名顺序，执行记录在 `sys_schema_upgrade`，多个实例同时启动时用 MySQL 命名锁互斥），升级前请先备份数据库。`lemon.upgrade.enabled=false`（环境变量 `LEMON_UPGRADE_ENABLED`）时关闭，由运维手工执行脚本并登记。
+
+编写脚本：文件名 `<yyyyMMdd>_<两位序号>_<名称>.sql`，已发布的脚本不再修改；一条 `ALTER TABLE` 只改一列；MySQL 的 DDL 不能回滚，失败后会整个脚本重新执行，表、列、索引已存在时自动跳过，写数据的语句要能重复执行（`WHERE NOT EXISTS`）；脚本不经过租户拦截器，业务数据要自己处理 `tenant_id`。同样的变更写进 `init.sql`，并在它末尾的 `sys_schema_upgrade` 中登记文件名（`SchemaUpgradeTests` 会检查）。测试环境不执行升级脚本。
+
 ### 多环境配置
 
 | 环境 | 配置文件 | 数据库 | 缓存 |
@@ -57,7 +63,7 @@ Docker 部署：`docker/` 目录提供后端、前端（Nginx）镜像的 Docker
 | dev（默认） | `application-dev.yml` | 本机 MySQL | 本机 Redis |
 | prod | `application-prod.yml` | 全部取环境变量，无默认值 | Redis |
 
-切换环境：`--spring.profiles.active=prod`。常用环境变量：`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`JWT_SECRET`（生产必须设置，至少 32 字节）、`LEMON_TENANT_ENABLED`（SaaS 多租户）、`LEMON_DEMO_ENABLED`（演示模式）。
+切换环境：`--spring.profiles.active=prod`。常用环境变量：`DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`JWT_SECRET`（生产必须设置，至少 32 字节）、`LEMON_CREDENTIAL_KEY`（加密保存店铺等平台授权的密钥，为空时用 `JWT_SECRET`；更换密钥时把原来的密钥填在 `LEMON_CREDENTIAL_OLD_KEYS`，逗号分隔）、`LEMON_JOB_POOL_SIZE`（定时任务线程数，默认 6）、`LEMON_TENANT_ENABLED`（SaaS 多租户）、`LEMON_DEMO_ENABLED`（演示模式）。
 
 **演示模式**（`lemon.demo.enabled`，环境变量 `LEMON_DEMO_ENABLED`，默认 `false`）：用于搭建对外演示环境。开启后所有用户只能查看，除 GET 以外的请求都会被 `framework/demo/DemoModeInterceptor` 拦截并提示「演示模式下不能新增、修改、删除数据」；登录、退出、标记消息已读，以及用 POST 传参的只读查询（上架建议、单据打印、批量取附件等）在 `lemon.demo.allowed-paths` 白名单中放行。顶部导航和登录页显示「演示模式」提示（`GET /auth/config` 返回 `demoMode`）。定时任务不受影响。新增用 POST 传参的只读查询接口时，要把路径加到白名单。
 
@@ -176,7 +182,7 @@ public PageResult<BizOrder> page(...) { ... }
 - 无法使用注解时（同一个类内部调用、修改前的权限校验）用编程方式：`DataPermissionContext.execute(rule, () -> ...)`，示例见 `SysUserService.checkDataScope`。
 - 只建议用在查询上：写操作中的唯一性校验等查询不应受数据权限影响。
 - 没有启用规则的 SQL 不会被解析，不影响其它查询的性能。
-- 业务模块可以注册附加的行级过滤（`framework/security/datascope/RowFilterInterceptor`），加在数据权限之后、分页之前。电商的**店铺数据权限**就是这样实现的：电商的全部接口（`@RestController`）、AI 工具、首页待办执行期间，`EcomStoreScopeAspect` 按当前用户计算可见店铺（负责的店铺 `ecom_store.owner_id` + 店铺授权 `ecom_store_member`），`EcomStoreScopeInterceptor` 给查询中每张带 `store_id` 列的 `ecom_` 表追加 `别名.store_id IN (可见店铺)`（表从数据库元数据自动识别，新表不用登记；允许为空的店铺列按「为空或可见」过滤，店铺表自身按 `id`）。超级管理员、角色数据权限为「全部数据」的用户和定时任务不受限制；电商单据（订单、退货、头程货件、发货计划）不再按部门 / 制单人过滤，统一按店铺。代码中需要绕开时用 `EcomStoreScope.unrestricted(...)`，按 ID 读取单条用 `EcomStoreScope.require(...)`。详见「跨境电商 → 运营监控与团队」。
+- 业务模块可以注册附加的行级过滤（`framework/security/datascope/RowFilterInterceptor`），加在数据权限之后、分页之前。电商的**店铺数据权限**就是这样实现的：电商的全部接口（`@RestController`）、AI 工具、首页待办执行期间，`EcomStoreScopeAspect` 按当前用户计算可见店铺（负责的店铺 `ecom_store.owner_id` + 店铺授权 `ecom_store_member`），`EcomStoreScopeInterceptor` 给查询中每张带 `store_id` 列的 `ecom_` 表追加 `别名.store_id IN (可见店铺)`（表从数据库元数据自动识别，新表不用登记；允许为空的店铺列按「为空或可见」过滤，店铺表自身按 `id`）。UPDATE / DELETE 的目标表同样追加条件；按仓库统计占用、唯一性校验等需要全部店铺数据的查询用 `EcomStoreScope.unrestricted`。自动化规则以创建人的可见店铺执行。超级管理员、角色数据权限为「全部数据」的用户和定时任务不受限制；电商单据（订单、退货、头程货件、发货计划）不再按部门 / 制单人过滤，统一按店铺。代码中需要绕开时用 `EcomStoreScope.unrestricted(...)`，按 ID 读取单条用 `EcomStoreScope.require(...)`。详见「跨境电商 → 运营监控与团队」。
 
 ## 工作流
 
@@ -413,12 +419,12 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 模块（菜单 ID） | 侧边栏分组 |
 |---|---|
-| 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对）、刊登定价、产品开发 |
-| 订单管理（20，`/order`） | 订单处理（平台订单、包裹打单、扫描发货、物流跟踪）、售后客服（退货退款、售后工单、买家消息、评价管理、回复模板）、订单设置 |
-| 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析） |
-| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道）、FBA、海外仓 |
+| 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对、透明计划）、刊登定价（刊登中心、模板、自动调价、A+ 页面等）、产品开发 |
+| 订单管理（20，`/order`） | 订单处理（平台订单、包裹打单、扫描发货、物流跟踪、野莓供货单）、售后客服（退货退款、售后工单、买家消息、评价管理、回复模板）、订单设置 |
+| 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权、亚马逊通知）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析、流量转化） |
+| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划、物料报关信息、报关单据、出口退税测算、货代询价）、FBA（含多渠道配送）、海外仓 |
 | 供应链（5，`/scm`） | 补货采购（补货建议、采购计划、采购订单 / 入库 / 退货）、1688 采购、批发销售、往来单位、进销存报表 |
-| 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务）及原有财务分组 |
+| 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务、VAT 发票）及原有财务分组 |
 
 电商看板同时是登录后的首页（有 `ecom:dashboard:list` 权限时）。顶部导航显示模块全名，不再去掉「管理」后缀。进销存报表（`ecom/jxc`，接口 `/ecom/jxc/*`）也在这个模块中，菜单在「供应链」下，见「供应链管理 → 进销存报表」。
 
@@ -426,17 +432,17 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 功能 | 说明 |
 | --- | --- |
-| 平台店铺 | `ecom_store`：编码、名称、平台（枚举 `EcomPlatform`，系统字典 `ecom_platform`：亚马逊、速卖通、eBay、Shopee、Lazada、Shopify、TikTok Shop、Temu、沃尔玛、Ozon、其他）、站点（业务字典 `ecom_marketplace`，如 US / DE / JP）、结算币种（`fin_currency`，不存在时提示先在「币种汇率」中添加）、时区、默认发货仓（自发货订单出库、头程货件调出）、平台仓（FBA / 平台海外仓，就是一个 `wms_warehouse`，平台配送订单从它出库、头程货件调入它，不能与默认发货仓相同）、预估佣金率（%，默认 15，结算回写实际费用前按它估算利润）、补货周期（天，默认 30）与安全天数（默认 15）、负责人（用户）、平台卖家 ID、渠道授权（JSON，必须是对象，调用接口时缺少平台需要的键提示 `ecom.error.credentialMissing`；由 `connector/CredentialCipher` 用 AES-256-GCM 加密保存为 `enc:` 开头的密文，密钥取 `lemon.jwt.secret` 经 SHA-256；**只写不读**：列表、详情只返回 `hasCredentials`，保存时为空表示不修改，`DELETE /ecom/store/{id}/credentials` 清除；更换 JWT 密钥后已保存的授权无法解密，需要重新填写）、最近同步时间、状态。**新建店铺自动建立对应的客户**（`scm_customer`，编码 `ST-店铺编码`，`EcomStoreService.CUSTOMER_CODE_PREFIX`，已有同编码客户时直接关联），销售出库和应收都挂在它下面；店铺改名同步客户名称。有在线商品或订单的店铺不能删除（`ecom.error.storeHasData`），只能停用；停用的店铺不能导入 / 同步订单。「测试授权」（`POST /ecom/store/{id}/test`）用保存的授权调一次平台接口，「同步」（`POST /ecom/store/{id}/sync`）手工同步订单，都需要 `ecom:store:sync`。店铺下拉 `GET /ecom/store/options` 登录即可访问 |
+| 平台店铺 | `ecom_store`：编码、名称、平台（枚举 `EcomPlatform`，系统字典 `ecom_platform`：亚马逊、速卖通、eBay、Shopee、Lazada、Shopify、TikTok Shop、Temu、沃尔玛、Ozon、美客多、野莓 Wildberries、其他）、站点（业务字典 `ecom_marketplace`，如 US / DE / JP）、结算币种（`fin_currency`，不存在时提示先在「币种汇率」中添加）、时区、默认发货仓（自发货订单出库、头程货件调出）、平台仓（FBA / 平台海外仓，就是一个 `wms_warehouse`，平台配送订单从它出库、头程货件调入它，不能与默认发货仓相同）、预估佣金率（%，默认 15，结算回写实际费用前按它估算利润）、补货周期（天，默认 30）与安全天数（默认 15）、负责人（用户）、平台卖家 ID、渠道授权（JSON，必须是对象，调用接口时缺少平台需要的键提示 `ecom.error.credentialMissing`；由 `connector/CredentialCipher` 用 AES-256-GCM 加密保存为 `enc:` 开头的密文，密钥取 `lemon.jwt.secret` 经 SHA-256；**只写不读**：列表、详情只返回 `hasCredentials`，保存时为空表示不修改，`DELETE /ecom/store/{id}/credentials` 清除；更换 JWT 密钥后已保存的授权无法解密，需要重新填写）、最近同步时间、状态。**新建店铺自动建立对应的客户**（`scm_customer`，编码 `ST-店铺编码`，`EcomStoreService.CUSTOMER_CODE_PREFIX`，已有同编码客户时直接关联），销售出库和应收都挂在它下面；店铺改名同步客户名称。有在线商品或订单的店铺不能删除（`ecom.error.storeHasData`），只能停用；停用的店铺不能导入 / 同步订单。「测试授权」（`POST /ecom/store/{id}/test`）用保存的授权调一次平台接口，「同步」（`POST /ecom/store/{id}/sync`）手工同步订单，都需要 `ecom:store:sync`。店铺下拉 `GET /ecom/store/options` 登录即可访问 |
 | 在线商品 | `ecom_listing`：店铺 × 平台 SKU（卖家 SKU）唯一（`ecom.error.listingSkuExists`），平台商品 ID（ASIN / Item ID）、父商品 ID、标题、变体属性、售价（店铺币种）、配送方式（`FulfillmentType`：PLATFORM 平台仓配送 / SELLER 自发货）、平台可售数量、状态（`ListingStatus`：在售 / 下架 / 信息不完整 / 已删除）、图片、链接；**映射本地物料** `material_id`（必须是启用的物料，多规格款式本身不能映射，要映射到具体的 SKU，`ecom.error.materialIsTemplate`）和**多件装数量** `pack_qty`（一个平台 SKU 对应的物料数量，默认 1；订单的物料数量 = 件数 × pack_qty）。`PUT /ecom/listing/{id}/map` 只改映射。**Excel 导入**（`POST /ecom/listing/import`，`ImportRequest<EcomListing>` + `ImportExecutor`，与其他主数据导入相同，`ecom:listing:import`）：按 店铺编码 + 平台 SKU 新增或更新（物料按编码匹配），任何一行出错整批不导入并列出出错的行。订单导入 / 同步时按 店铺 + SKU 在这里匹配物料，未匹配的订单为「异常」，补映射后在订单上「重新匹配」 |
 | 平台订单 | `ecom_order` / `ecom_order_item`。**来源**：① Excel 导入（`POST /ecom/order/import`，`OrderImportRow`，一行一个订单行：店铺编码、平台订单号、下单 / 付款时间、平台状态、配送方式、买家与收件信息、币种、商品金额 / 运费 / 税费 / 优惠（订单级）、平台订单行 ID、平台 SKU、件数、单价、行金额等；同一 店铺 + 平台订单号 的多行合并为一张订单，已存在的订单号整单跳过，其他行错误整批不导入并列出）；② 渠道接口同步（`EcomSyncService` → `ConnectorRegistry` 按店铺平台取 `ChannelConnector`，拉取最近更新的订单后按同样规则写入，返回 `SyncResult`；没有授权的店铺提示只能手工导入，没有实现接口的平台提示 `connectorUnsupported`）；定时任务 `ecom.orderSync`（`EcomOrderSyncJob`，默认每 30 分钟，按租户逐个执行）同步所有启用且配置了授权的店铺，也可在店铺上手工「同步」。写入时：买家实付 `total_amount` = 商品 + 运费 + 税 − 优惠；汇率取下单日所在月（`rateOf`），`total_base` = 实付 × 汇率；佣金 `platform_fee` 先按店铺佣金率估算（`fee_actual = 0`，结算确认后改为实际值）；明细按 店铺 + SKU 匹配在线商品得到 `material_id` 和 `material_qty`（件数 × 多件装），有未匹配的 SKU 时处理状态为「异常」并记录原因。**两个状态**：平台状态 `EcomOrderStatus`（待付款 / 待发货 / 已发货 / 已取消 / 已退款，由导入 / 同步带入，退满后为已退款）和处理状态 `EcomLocalStatus`（待处理 → 已出库 → 已发货；取消 / 退款的为已关闭；SKU 未匹配、库存不足等为异常，处理后可重新出库）。**出库**（`POST /ecom/order/outbound`，`OutboundRequest`：订单 ID 列表 + 可选仓库，`ecom:order:outbound`）：待付款、已取消 / 已退款的订单不能出库；仓库按配送方式取（`FulfillmentType.PLATFORM` 从店铺的平台仓，没有设置时报错；`SELLER` 从店铺默认发货仓；也可指定），按直接开单生成销售出库单（`ScmTradeDocService.create`，`orderId` 为空 + 客户 = 店铺客户，明细物料 = 映射的物料、数量 = `material_qty`、单价 = 本行本位币金额 ÷ 物料数量（4 位小数）、税率 0，库位 / 批次等按直接开单的规则处理），记录 `trade_doc_id` / `trade_doc_no` / `warehouse_id`，商品成本 `cost_amount` 取出库单的计价流水（`StockCostService.docCosts`，即出库时的移动加权成本，按行记入 `ecom_order_item.cost`）；平台配送订单的物流成本 `shipping_cost` = Σ 各物料最近一次已发运货件的单件头程成本 `unit_landed` × 物料数量（`landedCost`）；平台状态已是「已发货」的订单（FBA 订单通常如此）出库后处理状态直接为已发货。**批量出库每张订单一个事务**（`TransactionTemplate`），失败的订单处理状态记为异常、`exception` 记原因，接口返回 `{订单 ID: 失败原因}`。**重新匹配**（`POST /ecom/order/{id}/rematch`）：补好 SKU 映射后重算明细物料，匹配齐后回到待处理。**发货**（`POST /ecom/order/{id}/ship`，`ShipRequest`：承运商、运单号、可选物流渠道 + 重量，`ecom:order:ship`）：只有已出库的订单可发货（`ecom.error.orderNotOutbound`）；选了渠道和重量时按渠道费率试算运费作为物流成本（自发货），也可直接填写运费；记录 `ship_time`，处理状态与平台状态都改为已发货，重算利润；事务提交后调用平台接口回传发货（`ChannelConnector.confirmShipment`，没有授权或平台接口不支持回传时跳过，失败只记日志不影响发货）。**取消**（`POST /ecom/order/{id}/cancel`）只允许未出库的订单（已出库的提示走退货退款），平台状态改为已取消、处理状态已关闭。**编辑**（`PUT /ecom/order/{id}`，`OrderEditRequest`）只能改收件信息、配送方式、备注等，不改金额。**利润（本位币）** = `total_base` − (佣金 + 配送费 + 其他费用 + 退款) × 汇率 − 商品成本 − 物流成本，每次出库、发货、退款、结算回写后重算。订单返回 `feeActual`，列表据此显示费用是否已结算。列表可按店铺、平台状态、处理状态、国家、日期、平台订单号 / 买家 / 运单号筛选，`?localStatus=`、`?overdue=true`（承诺发货截止已过且未发货）由首页待办带入。数据权限按制单人部门 + 制单人（`EcomConstants.ORDER_RULE`：`dept_id` / `create_by`；同步的订单 `create_by` 为空，有「全部数据」权限的人可见） |
-| 渠道接口 | `connector/ChannelConnector`（SPI）：`platform()`、`fetchOrders(store, credentials, since)`（按最近更新时间拉取订单，转为 `OrderDraft`）、`supportsShipmentConfirm()` / `confirmShipment`（回传发货，可选，默认不支持）、`test`（测试授权，默认拉取最近一天的订单）；`ConnectorRegistry` 收集全部实现，按 `EcomPlatform` 查找；`StoreCredentials` 是解密后的授权键值，`HttpJson` 封装 JDK HttpClient 的 JSON 请求。已有实现：`AmazonSpConnector`（Selling Partner API：LWA 刷新令牌换取访问令牌后调用 Orders API v0 的 getOrders / getOrderItems，发货回传 confirmShipment；授权信息 region（NA / EU / FE）、marketplaceId、clientId、clientSecret、refreshToken；getOrders 限速约每分钟 1 次，同步间隔不要过短）、`AliExpressConnector`（速卖通开放平台 TOP 协议，网关 `gw.api.taobao.com/router/rest`，MD5 签名：secret + 按键排序的参数名值串 + secret 取大写；aliexpress.solution.order.get 分页拉取、aliexpress.solution.order.info.get 取明细、aliexpress.solution.order.fulfill 回传发货；授权信息 appKey、appSecret、accessToken）。**两者都按平台公开文档实现，尚未用真实卖家账号联调**，接入时请先在自己的店铺上验证；接口错误统一转为 `ecom.error.connector*`。接口调用不放在数据库事务中：同步先拉取再逐单写入，发货回传在事务提交后执行。新增平台：在 `EcomPlatform` 和字典 `ecom_platform` 登记，实现 `ChannelConnector` 并注册为 Bean，前端店铺表单按平台提示授权字段 |
+| 渠道接口 | `connector/ChannelConnector`（SPI）：`platform()`、`fetchOrders(store, credentials, since)`（按最近更新时间拉取订单，转为 `OrderDraft`）、`supportsShipmentConfirm()` / `confirmShipment`（回传发货，可选，默认不支持）、`test`（测试授权，默认拉取最近一天的订单）；`ConnectorRegistry` 收集全部实现，按 `EcomPlatform` 查找；`StoreCredentials` 是解密后的授权键值，`HttpJson` 封装 JDK HttpClient 的 JSON 请求。已有实现：`AmazonSpConnector`（Selling Partner API：LWA 刷新令牌换取访问令牌后调用 Orders API v0 的 getOrders / getOrderItems，发货回传 confirmShipment；授权信息 region（NA / EU / FE）、marketplaceId、clientId、clientSecret、refreshToken；getOrders 限速约每分钟 1 次，同步间隔不要过短）、`AliExpressConnector`（速卖通开放平台新网关 `api-sg.aliexpress.com`，协议在 `AliExpressApi`：HMAC-SHA256 签名、毫秒时间戳、OAuth 授权并自动刷新令牌；旧的淘宝网关已下线，店铺仍填写旧地址时自动改用新网关；aliexpress.trade.seller.orderlist.get 分「进行中」「已结束」两段拉取，aliexpress.trade.new.redefining.findorderbyid 取明细，aliexpress.solution.order.fulfill 回传发货；授权信息 appKey、appSecret）。**两者都按平台公开文档实现，尚未用真实卖家账号联调**，接入时请先在自己的店铺上验证；接口错误统一转为 `ecom.error.connector*`。接口调用不放在数据库事务中：同步先拉取再逐单写入，发货回传在事务提交后执行。新增平台：在 `EcomPlatform` 和字典 `ecom_platform` 登记，实现 `ChannelConnector` 并注册为 Bean，前端店铺表单按平台提示授权字段 |
 | 退货退款 | `ecom_return` / `ecom_return_item`，单号规则 `TK`（`EcomDocNos.RETURN`）。类型 `ReturnType`：**仅退款**（不退货）/ **退货退款**（货物退回仓库后退款，只有已出库的订单可以）；原因为业务字典 `ecom_return_reason`（运输破损、送达太迟、质量问题、其他，租户可扩展，`DictLookup.check`）；币种、汇率取订单；明细按订单行填写退回件数（不能超过订单行的可退数量 = 件数 − 已退，`ecom.error.returnQtyExceeds`）和本行退款金额，表头退款金额默认为明细合计、可修改。状态 `EcomReturnStatus`：待处理 →（退货退款）已入库 → 已退款；仅退款直接从待处理退款；可关闭（取消）。**退货入库**（`POST /ecom/return/{id}/receive`，`ecom:return:receive`）：按订单的出库单生成销售退货单（引用出库单对应的隐式订单明细，数量按多件装折算为物料数量，退回仓库为 `ReturnRequest.warehouseId`），库存增加、生成红字应收，退货单的成本按原出库成本冲减订单的 `cost_amount`（`ScmStockCosts`），记录 `trade_doc_id` / `trade_doc_no`。**登记退款**（`POST /ecom/return/{id}/refund`，`ecom:return:refund`）：订单的 `refund_amount` 累加本单退款金额并重算利润，退款累计达到买家实付时平台状态改为已退款；记录 `refund_time`。待处理的单可「关闭」（`POST /ecom/return/{id}/close`），待处理 / 已关闭的可删除。数据权限 `EcomConstants.RETURN_RULE` |
-| 头程货件 | `ecom_inbound` / `ecom_inbound_item`，单号规则 `HJ`（`EcomDocNos.INBOUND`）。店铺、平台货件号（FBA Shipment ID）、调出仓（本地仓）→ 调入仓（平台仓 / 海外仓，两者不能相同）、物流渠道（可选）、承运商、运单号、发运 / 预计到达 / 签收日期、箱数、毛重（kg）、体积（m³）、头程运费 / 关税 / 其他费用（本位币），明细为物料（可带平台 SKU）和数量。状态 `InboundStatus`：草稿 →（审批中）→ 已发运 → 已签收，草稿可取消。**提交发运**（`POST /ecom/inbound/{id}/submit`，`ecom:inbound:ship`）：接入审批 `ApprovalFlow("ecom_inbound", "ecom_inbound:")`，流程变量 `amount`（费用合计）、`totalQty`（数量合计）、`storeName`（店铺），发布了该标识的流程时先进入审批中、通过后发运，未发布时直接发运；**发运**调用 `WmsStockDocService.createConfirmed(TRANSFER, 在途)` 生成并确认一张在途调拨单（库存从本地仓调出、处于在途，单据号记在 `transfer_doc_id` / `transfer_doc_no`，来源单号为货件号），同时计算**单件头程成本** `unit_landed` = (运费 + 关税 + 其他费用) ÷ 数量合计，写到每行。**签收**（`POST /ecom/inbound/{id}/receive`，可填收货日期，`ecom:inbound:receive`）调用调拨收货（`WmsStockDocService.receive`），平台仓库存增加，明细 `received_qty` 更新。**补录费用**（`PUT /ecom/inbound/{id}/costs`）：已发运 / 已签收后仍可修改承运商、运单、箱数 / 重量 / 体积和运费、关税、其他费用，重新计算各行的 `unit_landed`（之后出库的平台配送订单按新值取物流成本，已出库的不回溯）。取消审批中的货件时撤销流程实例（`approvalSupport.cancelIfRunning`）。平台配送订单出库时取各物料**最近一次已发运货件**的 `unit_landed` 作为单件物流成本。数据权限 `EcomConstants.INBOUND_RULE`。头程运费 / 关税本身不生成应付：按货代开票在「采购入库运费」或「其他收支 / 应付」中登记 |
+| 头程货件 | `ecom_inbound` / `ecom_inbound_item`，单号规则 `HJ`（`EcomDocNos.INBOUND`）。店铺、平台货件号（FBA Shipment ID）、调出仓（本地仓）→ 调入仓（平台仓 / 海外仓，两者不能相同）、物流渠道（可选）、承运商、运单号、发运 / 预计到达 / 签收日期、箱数、毛重（kg）、体积（m³）、头程运费 / 关税 / 其他费用（本位币），明细为物料（可带平台 SKU）和数量。状态 `InboundStatus`：草稿 →（审批中）→ 已发运 → 已签收，草稿可取消。**提交发运**（`POST /ecom/inbound/{id}/submit`，`ecom:inbound:ship`）：接入审批 `ApprovalFlow("ecom_inbound", "ecom_inbound:")`，流程变量 `amount`（费用合计）、`totalQty`（数量合计）、`storeName`（店铺），发布了该标识的流程时先进入审批中、通过后发运，未发布时直接发运；**发运**调用 `WmsStockDocService.createConfirmed(TRANSFER, 在途)` 生成并确认一张在途调拨单（库存从本地仓调出、处于在途，单据号记在 `transfer_doc_id` / `transfer_doc_no`，来源单号为货件号），同时计算**单件头程成本** `unit_landed` 写到每行：头程费用（运费 + 关税 + 其他费用）按货件的分摊方式 `cost_alloc`（`InboundCostAlloc`）分到各行——按数量（默认）、按重量 / 体积（取「FBA 费用核查 → 商品尺寸」的单件重量、尺寸 × 件数，缺少尺寸时报错并列出 SKU）、按货值（物料参考成本 × 数量）。**签收**（`POST /ecom/inbound/{id}/receive`，可填收货日期，`ecom:inbound:receive`）调用调拨收货（`WmsStockDocService.receive`），平台仓库存增加，明细 `received_qty` 更新。**补录费用**（`PUT /ecom/inbound/{id}/costs`）：已发运 / 已签收后仍可修改承运商、运单、箱数 / 重量 / 体积和运费、关税、其他费用，重新计算各行的 `unit_landed`（之后出库的平台配送订单按新值取物流成本，已出库的不回溯）。取消审批中的货件时撤销流程实例（`approvalSupport.cancelIfRunning`）。平台配送订单出库时按**先进先出的批次**取头程成本（`LandedCost.fifo`）：平台仓现有库存由最近签收的货件组成，先出最早的一批，从现有库存倒推，不受期初、盘点、移除影响；该仓库没有签收过货件时取店铺最近一次货件的 `unit_landed`。数据权限 `EcomConstants.INBOUND_RULE`。头程运费 / 关税本身不生成应付：按货代开票在「采购入库运费」或「其他收支 / 应付」中登记 |
 | 物流渠道 | `ecom_logistics_channel`：编码、名称、物流商 / 货代、运输方式（业务字典 `ecom_transport_mode`：空运、海运、铁路、卡航、专线小包、国际快递）、对应的供应商（结算运费，只列物流公司）、参考时效（最短 / 最长天数）、状态；费率 `ecom_logistics_rate` = 目的国家 / 地区代码（`*` 为通用）× 重量段（下限含、上限不含，为空不限），运费 = 固定费 `base_fee` + 每公斤 `per_kg` × 重量（本位币）。**运费试算** `GET /ecom/logistics/estimate?country=&weight=`（登录即可）对每条启用的渠道取精确国家的费率、没有时取通用费率，返回各渠道的运费和时效（`LogisticsEstimate`），平台订单发货、头程货件选渠道时调用。`init.sql` 预置示例渠道：美国空派（AIR-US，10–15 天）、美国海派（SEA-US，35–45 天）、国际快递（EXPRESS，5–8 天）及其费率，和示例平台仓「美国 FBA 仓」（FBA-US）。权限 `ecom:logistics:list/add/edit/remove`，前端 `views/ecom/logistics`（`FreightEstimate.vue` 试算） |
 | 平台结算 | `ecom_settlement` / `ecom_settlement_item`。**导入结算报告**（`POST /ecom/settlement/import`，`SettlementImportRow`，一行一笔：店铺编码、结算编号、周期起止、币种、入账日期、类型、原始类型、平台订单号、平台 SKU、金额、说明）：类型 `SettlementItemType`（订单收入 ORDER、退款 REFUND、平台佣金 COMMISSION、配送费 FULFILLMENT、月度仓储费 STORAGE、长期仓储费 LONG_STORAGE、移除 / 弃置费 REMOVAL、退货处理费 RETURN_FEE、入库配置费 INBOUND_FEE、订阅费 SUBSCRIPTION、促销费 PROMOTION、优惠券 COUPON、秒杀费 DEAL、广告费 AD、赔偿 REIMBURSEMENT（正数）、预留 / 释放 RESERVE、平台代收代缴税 MARKETPLACE_TAX、其他 OTHER、调整 ADJUSTMENT；收入为正、费用为负）可以不填，改填平台报告中的**原始类型名**（`raw_type`，如 `FBAPerUnitFulfillmentFee`），按「费用映射」识别（见「利润与财务」），识别不了的整批报错；按 店铺 + 结算编号 合并为一张结算单，结算编号已导入过的拒绝（`ecom.error.settlementExists`）；汇总订单收入 / 退款 / 佣金 / 配送费 / 仓储费（含长期仓储费）/ 广告费 / 其他（其余细分类型）/ 调整（含预留、代收代缴税）/ 净额，按结算周期结束日所在月的汇率折算 `net_base`。导入时同时**分摊不挂订单的费用**（`ecom_fee_allocation`）并按净额生成一条**未到账**的回款记录（`ecom_payout`，净额为正时）。**确认**（`POST /ecom/settlement/{id}/confirm?accountId=`，`ecom:settlement:confirm`，`EcomSettlementService.confirm`）：先按当前订单重新分摊不挂订单的费用，再按 平台订单号 + 类型（`SettlementItemType.orderFeeColumn`）把佣金、配送费、退款、退货处理费、其他费用回写订单（`EcomOrderService.applySettlementFees`，费用为负数记为正数，退佣 / 赔偿等正数冲减，`fee_actual = 1`）并重算利润，订单收入、广告费、预留、代收代缴税不回写；传入收款账户（现金 / 银行末级科目）时按结算净额生成收款单（`FinSettlementService.create`，客户 = 店铺客户，净额必须为正、客户必须有未核销的应收）：按单据日期先到期先核销店铺客户的未核销应收单，**平台费用（订单收入 + 退款 − 净额，本位币）先确认为费用**：按凭证科目设置「电商平台费用」（`AccountRole.PLATFORM_FEE`，维度为结算明细类型 `ecom_settlement_item_type`，佣金、配送费、仓储费、广告费、退货处理费等可分别设置，默认销售费用 6601）取科目，每个科目生成一张红字应收（来源 `PLATFORM_FEE`，日期为结算周期结束日，该期间已结账时为当天；`EcomSettlementFees`，凭证 借 费用科目 / 贷 应收账款），收款单只按净额收款、用这些红字应收冲抵（不再作为收款折让计入财务费用；电商利润分析的口径不变），净额超过未核销应收的部分「转为预收」；收款单 ID 记在 `fin_settlement_id`，已匹配到账的回款随即生成差额凭证。不传账户时只回写费用，收款另行在财务中登记。状态 `SettlementStatus`：已导入 → 已确认；未确认的可删除（已登记到账的不能删除，`ecom.error.payout.settlementMatched`），分摊结果与未到账记录一并删除。详情显示原始类型和费用分摊结果（`GET /{id}/allocations`），可改为按销量 / 按销售额重新分摊（`POST /{id}/allocate?method=`，`ecom:settlement:allocate`，记在 `alloc_method`） |
 | 广告数据 | `ecom_ad_daily`：店铺 × 日期 × 广告活动 × 平台 SKU（唯一，重复导入覆盖），曝光、点击、花费（店铺币种）、广告销售额、广告订单数。**导入广告报告**（`POST /ecom/ad/import`，`AdImportRow`，`ecom:ad:import`）；汇总（`GET /ecom/ad/summary`）按店铺 / 活动 / SKU：ACOS = 花费 ÷ 广告销售额、点击率 = 点击 ÷ 曝光、单次点击成本 = 花费 ÷ 点击。利润分析按店铺 / SKU 扣除广告花费（按店铺币种、统计截止日所在月的汇率折算本位币） |
 | 平台仓库存 | `ecom_platform_stock`：店铺 × 平台 SKU 只保留最近一次导入（可售、入库中、预留、不可售、快照日期）。**导入平台库存报告**（`POST /ecom/platform-stock/import`，`PlatformStockImportRow`，`ecom:platformStock:import`）后，列表把平台可售数量与系统平台仓库存（映射物料在店铺平台仓的库存 ÷ 多件装）并列显示差异，便于核对 FBA / 海外仓的盘亏盘盈 |
-| 补货建议 | `EcomReplenishService` 实时计算，分两段（`ecom:replenish:list`，页面 `views/ecom/replenish` 用「平台仓补货 / 本地仓采购」切换）。**日均销量**：最近 7 / 14 / 30 / 60 天销量的日均按权重加权（参数 `w7`、`w14`、`w30`、`w60`，`ReplenishWeights`，全部为空取默认 7 天 × 0.5 + 30 天 × 0.5，页面可选预设或自定义）× 系数，设置了手工日均时取手工日均；**排除断货日**（销量预测参数中开启时，默认开启）：各期间销量 = 非断货日的销量 ÷ 非断货天数 × 期间天数、不低于原销量（快照在日终记录，卖完最后一件的那天也是断货日；`StockoutCalc.excludeStockout`，断货日取库存快照，见「数据分析」），行上返回 `stockoutDays`（加权用到的最长期间内的断货天数）与排除前的 `rawWeightedDaily`，页面在日均下方标出「排除断货 N 天」。**平台仓补货**（`GET /ecom/replenish`，店铺 × 在售在线商品，平台 SKU 件数）：平台仓库存 = 平台仓库存 ÷ 多件装；头程在途 = 已发运未签收的货件（显示最早预计到达）；可售天数 = (平台仓库存 + 头程在途) ÷ 日均；建议补货 = 日均 × (补货周期 + 安全天数) − 平台仓库存 − 头程在途（向上取整，不为负）；级别 `ReplenishLevel`：可售天数不超过补货周期为紧急，不超过补货周期 + 安全天数为预警，日均为 0 为充足。**本地仓采购**（`GET /ecom/replenish/purchase`，物料，汇总全部启用店铺）：建议采购 = 各店铺平台仓建议（折算为物料）+ 本地仓安全库存（日均 × 采购周期 + 物料安全库存）− 本地仓库存（启用店铺的默认发货仓，不含平台仓）− 采购在途（已审核、部分入库的采购订单未入库数量），不足默认供应商最小起订量时按起订量；采购周期取物料级补货设置 → 默认供应商的提前期（`scm_supplier_price.lead_days`）→ 店铺补货周期（多个店铺取最长）；本地可用天数 = (本地仓库存 + 采购在途 − 平台仓建议) ÷ 日均，不超过采购周期为紧急。**组合商品**按 `EcomBundleService.componentsOf` 折算：平台仓 / 本地仓库存、头程在途为各组件 数量 ÷ 用量 的最小值，本地仓采购把组合 SKU 的建议、日均按用量计入各组件物料。**补货设置**（`ecom_replenish_setting`，`GET / PUT /ecom/replenish/setting`，按钮权限 `ecom:replenish:setting`）：在线商品级或物料级的补货周期、安全天数、采购周期（物料级）、手工日均、系数、不补货，为空的项不覆盖，按 在线商品级 → 物料级 → 店铺设置 取值；全部清空保存即删除。**在途构成** `GET /ecom/replenish/transit?materialId=`（采购订单、头程货件）。勾选平台仓补货「生成发货计划」调用 `POST /ecom/shipment-plan/from-replenish`，勾选本地仓采购「生成采购计划」见「采购计划」。电商看板和首页待办显示紧急补货 SKU 数（默认加权） |
+| 补货建议 | `EcomReplenishService` 实时计算，分两段（`ecom:replenish:list`，页面 `views/ecom/replenish` 用「平台仓补货 / 本地仓采购」切换）。**日均销量**：最近 7 / 14 / 30 / 60 天销量的日均按权重加权（参数 `w7`、`w14`、`w30`、`w60`，`ReplenishWeights`，全部为空取默认 7 天 × 0.5 + 30 天 × 0.5，页面可选预设或自定义）× 系数，设置了手工日均时取手工日均；**排除断货日**（销量预测参数中开启时，默认开启）：各期间销量 = 非断货日的销量 ÷ 非断货天数 × 期间天数、不低于原销量（快照在日终记录，卖完最后一件的那天也是断货日；`StockoutCalc.excludeStockout`，断货日取库存快照，见「数据分析」），行上返回 `stockoutDays`（加权用到的最长期间内的断货天数）与排除前的 `rawWeightedDaily`，页面在日均下方标出「排除断货 N 天」。**平台仓补货**（`GET /ecom/replenish`，店铺 × 在售在线商品，平台 SKU 件数）：平台仓库存 = 平台仓库存 ÷ 多件装；头程在途 = 已发运未签收的货件（显示最早预计到达）；可售天数 = (平台仓库存 + 头程在途) ÷ 日均；建议补货 = 日均 × (补货周期 + 安全天数) − 平台仓库存 − 头程在途（向上取整，不为负）；**共用库存**：同一物料在同一平台仓有多个在线商品时（多个站点共用一个仓、一个物料多个平台 SKU），库存与在途按日均销量分给各行（都没有销量时平均分），`sharedQty` 为共用总数，避免每行都按全部库存计算而少补货；带条件查询时也按全部共用的商品分摊。级别 `ReplenishLevel`：可售天数不超过补货周期为紧急，不超过补货周期 + 安全天数为预警，日均为 0 为充足。**本地仓采购**（`GET /ecom/replenish/purchase`，物料，汇总全部启用店铺）：建议采购 = 各店铺平台仓建议（折算为物料）+ 本地仓安全库存（日均 × 采购周期 + 物料安全库存）− 本地仓库存（启用店铺的默认发货仓，不含平台仓）− 采购在途（已审核、部分入库的采购订单未入库数量），不足默认供应商最小起订量时按起订量；采购周期取物料级补货设置 → 默认供应商的提前期（`scm_supplier_price.lead_days`）→ 店铺补货周期（多个店铺取最长）；本地可用天数 = (本地仓库存 + 采购在途 − 平台仓建议) ÷ 日均，不超过采购周期为紧急。**组合商品**按 `EcomBundleService.componentsOf` 折算：平台仓 / 本地仓库存、头程在途为各组件 数量 ÷ 用量 的最小值，本地仓采购把组合 SKU 的建议、日均按用量计入各组件物料。**补货设置**（`ecom_replenish_setting`，`GET / PUT /ecom/replenish/setting`，按钮权限 `ecom:replenish:setting`）：在线商品级或物料级的补货周期、安全天数、采购周期（物料级）、手工日均、系数、不补货，为空的项不覆盖，按 在线商品级 → 物料级 → 店铺设置 取值；全部清空保存即删除。**在途构成** `GET /ecom/replenish/transit?materialId=`（采购订单、头程货件）。勾选平台仓补货「生成发货计划」调用 `POST /ecom/shipment-plan/from-replenish`，勾选本地仓采购「生成采购计划」见「采购计划」。电商看板和首页待办显示紧急补货 SKU 数（默认加权） |
 | 采购计划 | 「库存与物流 → 采购计划」（`ecom_purchase_plan` / `ecom_purchase_plan_item`，`EcomPurchasePlanService`，单据编号 `CJ`（`EcomPurchaseDocNos`），按制单人部门 + 制单人做数据权限）。由本地仓采购建议勾选生成（`POST /ecom/purchase-plan/from-replenish`，后端按同样的加权参数重新计算，一个物料一行，带出默认供应商、单价（`ScmPricingService.defaults`：供应商价格 / 阶梯价 → 最近进价 → 参考成本）、税率、到货日期 = 今天 + 采购周期、各店铺的需求构成 `demand`，收货仓默认取需求店铺中最多的发货仓），也可手工新建。草稿可调整数量、供应商、单价、税率、到货日期 → 审核（`:approve`，未生成订单时可反审核）→ 生成采购订单（`POST /{id}/orders`，`:order`）：还没有下单（或订单已被删除）的明细按供应商拆单，调用 `ScmOrderService.createDraft` 生成草稿采购订单（来源 `OrderSource.PURCHASE_PLAN`，明细交货日期取到货日期，订单交货日期取最早的），回写订单号，计划变为已下单；采购订单入库后明细的已到货数量取订单明细的已入库数量。已审核、已下单的计划可关闭。权限 `ecom:purchasePlan:list/add/edit/remove/approve/order` |
 | 电商看板与利润分析 | `EcomReportService` / `EcomProfitService`，接口 `/ecom/report/*`，金额均为本位币。**看板**（`ecom:dashboard:list`）：`overview`（今日 / 本月的订单数与销售额、退款、平台费用、商品成本、物流成本，待处理 / 异常 / 逾期未发货的订单数，在途货件数，紧急补货 SKU 数；**本月利润**取利润报表订单口径的合计，即订单利润再扣除广告花费和不挂订单费用的分摊）、`trend`（按天的订单数、销售额、利润，利润同样扣除当天的广告花费和费用分摊）。**利润报表**（`ecom:report:list`）：`profit`（`?basis=ORDER|SETTLEMENT&dimension=…`，多维、两种口径，见「利润与财务」）；原有的 `store` 按店铺、`sku` 按平台 SKU、`country` 按收件国家汇总仍保留（看板、AI 问数使用；订单级的费用、退款、税额、物流成本按本行金额占比分摊到 SKU，费用含退货处理费，利润扣除税额），`fees` 结算费用构成（按 `SettlementItemType` 汇总已导入结算单的各项费用）。前端 `views/ecom/dashboard`、`views/ecom/profit`（维度标签页 + 口径切换 + 费用构成，导出 Excel）。看板的关键指标、实时销量、排行与待处理事项见「数据分析 → 电商看板」。首页待办（`EcomTodoProvider`）：待处理订单、异常订单、逾期未发货、在途货件、待处理退货退款，链接带筛选参数 |
 
@@ -463,12 +469,33 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 审单规则 | `ecom_order_rule`（页面「订单规则」）：按优先级逐条匹配，条件（店铺、平台、配送方式、收件国家、平台 SKU / 物料、本位币金额区间、重量区间）留空不限；动作：发货仓、物流渠道、截单时间取第一条设置了它的规则，任一条要求人工审核就挂起，否则有规则要求自动审核时自动审核，「命中后停止」不再往下匹配。订单写入后在同一事务中执行，也可对选中订单「重新应用规则」（会释放由规则挂起的订单，人工挂起的不释放） |
 | 审核与库存 | 审核时按发货仓可用量（空闲库存 − 其他未发货包裹已占用）检查，够则生成包裹进入待打单，不够进入缺货；补货后「重新检查库存」。挂起、已取消 / 退款的订单不能打单或发货；平台取消已打单的订单时自动挂起并写明原因 |
 | 包裹 | `ecom_package` / `ecom_package_item`（单号前缀 PK）：一个包裹对应一个或多个订单的部分或全部行、一个仓库、一个物流渠道、运单号与面单。**合并**：同店铺、同收件地址、都待打单的订单合成一个包裹；**拆分**：按行和件数分到多个包裹，各自检查库存。发货时包裹里每个订单各自生成销售出库，成本记到订单，运费按订单金额分摊到物流成本；订单全部发完后回传平台（每个平台订单回传同一运单号）；拆成多个包裹的订单在支持部分发货的平台上按包裹回传，见「订单增强」 |
-| 物流商对接 | `ecom/carrier` 包的 `CarrierConnector`（与平台连接器分开）：下单取号、取面单 PDF、取消、查轨迹，声明授权字段和正式 / 测试地址，由 `CarrierRegistry` 管理。物流渠道上选择对接物流商并填写加密授权、环境与自定义地址；已实现 **4PX 递四方**（`open.4px.com`，测试 `open-test.4px.com`，MD5 签名）和 **云途 YunExpress**（`oms.api.yunexpress.com`，测试 `omsapi.uat.yunexpress.com`，Basic 认证），均按公开文档实现、待真实账号联调。没对接的渠道手工填写运单号。面单保存在附件目录 `ecom-label/yyyy/MM/` |
+| 物流商对接 | `ecom/carrier` 包的 `CarrierConnector`（与平台连接器分开）：下单取号、取面单 PDF、取消、查轨迹，声明授权字段和正式 / 测试地址，由 `CarrierRegistry` 管理。物流渠道上选择对接物流商并填写加密授权、环境与自定义地址；已实现 **4PX 递四方**（`open.4px.com`，测试 `open-test.4px.com`，MD5 签名）和 **云途 YunExpress**（`oms.api.yunexpress.com`，测试 `omsapi.uat.yunexpress.com`，Basic 认证），均按公开文档实现、待真实账号联调。下单接口都要求客户单号（包裹号）唯一，超时后重新申请前先按包裹号查询（`CarrierConnector.findOrder`），已下单的直接取回运单号。没对接的渠道手工填写运单号。面单保存在附件目录 `ecom-label/yyyy/MM/` |
 | 批量打单与发货 | 页面「包裹打单」：批量申请运单号、合并打印面单（OpenPDF 合并）、打印拣货单（按仓库分组、按库位区域 → 拣货顺序 → 编码汇总，模板 `ecom.pickList`）、批量发货；页面「扫描发货」：扫运单号确认发货。订单详情可「重新回传发货」（`POST /ecom/order/{id}/ship-confirm`） |
 
 接口：`/ecom/order` 的 `status-counts`、`audit`、`recheck`、`apply-rules`、`hold` / `unhold`、`merge`、`{id}/split`、`{id}/ship-confirm`；`/ecom/package`（分页、申请运单 `{id}/label` / `labels`、面单文件、`pick-list`、`ship`、`scan`、`{id}/cancel`、`{id}/track`）；`/ecom/order-rule`；`/ecom/logistics/carriers`。权限 `ecom:orderRule:*`、`ecom:order:audit`、`ecom:order:merge`、`ecom:package:label`、`ecom:package:ship`。测试 `EcomOrderOpsTests`、`CarrierConnectorTests`（本地 HttpServer 模拟物流商）。
 
 已知限制：重量规则依赖订单上的预估重量（物料没有重量字段，利润预估在没有预估重量时按历史包裹的单件重量估算）。部分发货回传、多包裹退货见下一节「订单增强」。
+
+### 订单一致性规则
+
+修改订单、包裹、退款相关代码时遵守：
+
+- **加锁与事务**：修改订单状态、金额前先 `EcomOrderService.lock(id)`（事务中的第一个读取），涉及包裹时先锁订单、后锁包裹（`EcomPackageService.lockPackage`）；事务用 `EcomTx` 或 `@Transactional(isolation = READ_COMMITTED)`，默认的可重复读在等到锁之后仍读旧快照。按库存分配包裹前 `StockReservationService.lockMaterials` 锁定物料。
+- **平台状态变化**（`EcomOrderService.syncStatus`）：取消 / 退款时货没有出库的释放包裹并关闭，已打单或已推送海外仓的挂起；已出库的不能再发货；已发货的取消保留「已发货」并在订单上提示登记退货（取消的订单不计入报表）。平台恢复时重新打开，本系统人工取消的除外。已发货不回退为待发货。付款后重新执行审单规则。
+- **退款**：订单退款金额 = max（已登记的退货退款单合计，已确认结算单的退款合计），两个来源不相加。未关闭的退货退款单合计不超过买家实付；仅退款不占用可退件数。全额退款时货没有出库的订单停止发货。退货入库同时冲减订单和订单行的成本。
+- **可售数**（回传平台）：空闲库存 − 未发货包裹占用 − 已下单未分配包裹的自发货订单需求，按仓库统计全部店铺（`EcomPackageService.sellable`），再 ÷ 多件装 − 店铺保留数量。
+- **结算回写**：订单费用取全部已确认结算单的累计，结算币种与订单不同时按汇率折为订单币种；结算单先于订单导入的，订单写入时补回写并删除分摊结果。一张结算单只能有一种币种；按映射识别为订单收入、金额为负的行按退款处理。
+- **订单级运费、税**：平台只给订单级金额时分摊到订单行，行合计等于买家实付。
+- **平台修改订单行**：未处理的订单按平台行 ID 增删行、重新匹配物料并重算金额；已生成包裹 / 已出库的不改，挂起（已出库的写入异常说明）并提示。平台没有返回行、全部行没有金额、行没有 ID 时不当成取消。
+- **买家申请取消**：连接器每次同步填写 `OrderDraft.cancelRequested`（原因 `cancelRequestReason`），未发货的订单挂起；同一次申请人工取消挂起后不重复挂起，变回 false 时自动恢复。
+- **合并付款**：行 ID 在平台内唯一的平台（`EcomOrderService.GLOBAL_LINE_ID`，目前为 eBay），新订单包含旧待付款订单的全部行时关闭旧订单。
+- **超长内容**：姓名、电话、地址、标题等按列长度截断并记日志，订单号、SKU、行 ID 不截断。
+- **库存回传失败**：连接器覆盖 `ChannelConnector.pushInventoryBatch` 返回失败的 SKU（`InventoryPushResult`），其余记水位；没有覆盖、整批抛异常的由框架对半拆分重试。授权失效、限流、网络错误仍抛异常，停止本店铺的回传。
+- **配送方式**：未处理的订单按平台更新 `fulfillment` 并重新执行审单规则，已生成包裹的改为平台仓配送时挂起；在本系统人工改过的不覆盖（按处理记录识别）。
+- **接口令牌**：连接器在 `ensureToken` 中用 `ctx.refreshToken(valid, refresh)` 刷新：先占用数据库锁（`ecom_token_lock`，带到期时间，不占用事务），再读取数据库最新授权，已被别人刷新的直接使用。`updateCredentials` 只传变化的字段，在独立短事务中锁定店铺行、合并保存（`EcomCredentialStores`）；手里的刷新令牌已不是最新的不保存。广告授权、1688 授权同样处理。
+- **回传发货的扩展**：`combinedShipment()` 为 true 时合并包裹中的全部订单一次提交，`wholeLineShipment()` 为 true 时同一行拆到多个包裹的订单等全部发完一次提交，都调用 `confirmShipments(ctx, List<ChannelShipment>)`；默认逐单、逐包裹。平台拆成多个包裹时返回 `ShipmentResult.platformManaged(List<Parcel>)`，运单号按订单行写回包裹。
+- **回传发货的重试**（`EcomShipRetryService`，任务 `ecom.shipRetry`）：网络错误、限流、平台故障和 `ShipmentResult.retryLater` 按 5 分钟到 8 小时退避重试 5 次；授权失效、平台明确拒绝的不重试。停止重试时在订单上提示人工处理。
+- **没有登录用户**：定时任务写入时 `SecurityUtils.getLoginUser()` 会抛出异常，先用 `getUserIdOrNull()` 判断。
 
 ### 订单增强
 
@@ -527,16 +554,18 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 平台 | 实现 |
 | --- | --- |
 | 亚马逊 | Product Type Definitions（searchDefinitionsProductTypes 选商品类型；getDefinitionsProductType 下载 JSON Schema 列出必填与可选值，系统字段不列出）；Listings Items putListingsItem（多变体先父体 parentage_level / variation_theme 再子体 child_parent_sku_relationship，ACCEPTED 为受理、INVALID 的 issues 为失败原因；ASIN 由「同步商品」补上）、deleteListingsItem 下架、patchListingsItem 改价（purchasable_offer）；Product Pricing getCompetitiveSummary 批量（每批 20）取购物车价与最低价 |
-| 虾皮 | get_category / get_attributes；media_space/upload_image 上传图片（商户级签名）→ add_item（属性值按名称换 value_id）→ init_tier_variation 建规格（后续增加规格用 add_model）；unlist_item 下架、update_price 改价 |
-| TikTok Shop | 202309 categories / attributes；images/upload（multipart 签名不含请求体）→ products 创建（skus、sales_attributes、product_attributes）；prices/update 改价、products/deactivate 下架 |
+| 虾皮 | get_category / get_attribute_tree；media_space/upload_image 上传图片（商户级签名）→ add_item（属性值按名称换 value_id）→ init_tier_variation 建规格（`standardise_tier_variation`，新建商品 5 秒后调用，失败时删除刚建的商品；后续增加规格用 add_model）；unlist_item 下架、update_price 改价 |
+| TikTok Shop | 202309 categories / attributes（`category_version` 按站点：美国、东南亚、欧盟、英国、日本 v2，其他 v1，创建商品用同一版本）；images/upload（multipart 签名不含请求体）→ products 创建（skus、sales_attributes、product_attributes，仓库必填，没有填写时取默认发货仓）；prices/update 改价（印尼盾、日元、越南盾为整数）、products/deactivate 下架（检查 `data.errors`） |
 | eBay | Taxonomy（get_category_suggestions 搜索、get_category_subtree 浏览、get_item_aspects_for_category）；Inventory API inventory_item → inventory_item_group（多变体）→ offer（运费 / 退货 / 付款政策、发货地点）→ publish / publish_by_inventory_item_group；bulk_update_price_quantity 改价、offer withdraw 下架 |
-| Shopify | 无平台类目；productSet（一次带选项、变体、图片与库存）发布、productVariantsBulkUpdate 改价、productUpdate 改为 DRAFT 下架 |
-| 沃尔玛 | MP_ITEM feed 发布（异步，定时查询 feed 结果）、PUT /v3/price 改价、DELETE /v3/items 下架；类目填商品类型 |
-| Lazada | category/tree、category/attributes；image/migrate → product/create；price_quantity/update 改价、product/deactivate 下架 |
-| 速卖通 | TOP 协议：seller.category.tree.query 类目、product.schema.get 属性；aliexpress.solution.product.post 发布（之后平台审核）；batch.product.price.update 改价、offline.redefining.offlineaeproduct 下架 |
-| Temu | 半托管 / 本土店铺：bg.goods.cats.get / bg.goods.attrs.get；bg.goods.image.upload → bg.goods.add；bg.local.goods.sku.list.price.update 改价、bg.local.goods.sale.status.set 下架（全托管不适用） |
-| Ozon | description-category/tree（类目 > 商品类型，ID 为「类目 ID:类型 ID」）与 attribute；/v3/product/import 发布（异步，定时查询 /v1/product/import/info）；import/prices 改价、product/archive 下架 |
-| 美客多 | domain_discovery 搜索 / categories 浏览、categories/{id}/attributes；POST /items（多变体 variations）+ description 发布；PUT /items 改价、status = paused 下架 |
+| Shopify | 无平台类目；productSet（一次带选项、变体、图片与库存，重新发布时带商品 ID 更新原商品）发布，新商品再用 publishablePublish 上架到 Online Store、productVariantsBulkUpdate 改价、productUpdate 改为 DRAFT 下架 |
+| 沃尔玛 | 仅美国站；MP_ITEM feed 发布（Item Spec 5.0，版本号过期后在其他参数 specVersion 中填写新版本；异步，定时查询 feed 结果）、PUT /v3/price 改价、DELETE /v3/items 下架；类目填商品类型 |
+| Lazada | category/tree、category/attributes；image/migrate → product/create（销售属性写在 SKU 的 `saleProp`）；price_quantity/update 改价（整批被拒绝时逐个更新）、product/deactivate 下架 |
+| 速卖通 | seller.category.tree.query 类目、product.schema.get 属性；solution.schema.product.instance.post 按同一份 Schema 发布（属性值换成平台值 ID，自定义规格值用 alias，之后平台审核）；batch.product.price.update 改价（带上原有折扣价）、postproduct.redefining.offlineaeproduct 下架 |
+| Temu | 本土店铺：bg.local.goods.cats.get / bg.local.goods.template.get（属性键为 refPid）；bg.local.goods.image.upload、bg.local.goods.spec.id.get（自定义规格值）→ bg.local.goods.add；bg.local.goods.priceorder.change.sku.price 改申报价（生成调价单）、bg.local.goods.sale.status.set 下架（全托管不适用） |
+| Ozon | description-category/tree（类目 > 商品类型，ID 为「类目 ID:类型 ID」）与 attribute；/v3/product/import 发布（异步，定时查询 /v1/product/import/info；字典型属性按填写的文字换成字典 ID，多规格用相同的型号名称 9048 合并卡片）；import/prices 改价（不改划线价）、product/archive 下架 |
+| 美客多 | domain_discovery 搜索 / categories 浏览、categories/{id}/attributes；POST /items（多变体 variations；带 user_product_seller 标签的卖家每个规格一个刊登，用 family_name 归组）+ description 发布，发布前按 SELLER_SKU 查询已有刊登防止重复；PUT /items 改价（须列出全部变体，漏掉的会被平台删除）、status = paused 下架 |
+| 美客多跨境店铺（Global Selling，授权信息 site = CBT） | marketplace/domain_discovery 搜索 / sites/CBT/categories 浏览；POST /global/items 一次发布到多个站点（sites_to_sell，取其他参数 `sites`，没有时取店铺 `cbtSites`，都没有为账号已开通的全部站点；自发货为 remote，平台配送为 fulfillment）。价格为美元，按店铺 `cbtPricing` 提交售价或净收益 net_proceeds（二者互斥，各站点同价，Full 只能用售价）。账号带 user_product_seller 标签时每个规格一个商品（family_name，图片先上传），否则为旧模式 variations（各规格必须同价）；平台自 2026-07-31 起逐步关闭旧模式。平台全托管账号只提交 global_net_proceeds。发布前按 SELLER_SKU 查已有商品，已有的只补缺少的站点，部分站点失败算成功并提示。改价按站点商品提交（开启价格自动化的商品平台自 2026-12-24 起拒绝接口改价）；下架暂停全部站点。实现 `MercadoLibreGlobalPublish` |
+| 野莓 Wildberries | object/parent/all（父类目，ID 前加 P）→ object/all（子类目，叶子）、object/charcs 属性（另列必填的包装长宽高与毛重，属性值填俄文）；每个货号一张卡片，尺码在卡片内、平台 SKU 写成「货号-尺码」，其他规格各一张卡片合并为一组；cards/upload 建卡（货号已存在时 cards/update 覆盖，保留原有尺码、条码、证书），异步查询卡片与 cards/error/list → media/save 传图 → 设置售价，都完成才算成功（最长 90 分钟）；upload/task 改价（保留折扣率，折扣前价格为整数，查询任务结果，进入价格隔离按失败）；没有下架接口，下架为清零全部 FBS 仓库库存（回收站中的商品有库存仍会销售，且 30 天后删除） |
 | 其他 | 暂不支持从系统刊登与改价（提交时提示），竞品价格手工录入 / 导入 |
 
 **演示店铺**（编码以 `DEMO-` 开头，`EcomPublishSupport.isDemoStore`）不调用平台接口：发布直接记为失败（「演示店铺不调用平台接口」）、改价 / 改库存只改本地、不拉取竞品价格、下架只改本地，避免刊登队列与自动调价用演示授权外呼；演示数据也不生成待发布 / 发布中的记录。
@@ -551,10 +580,11 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 部分 | 说明 |
 | --- | --- |
-| 连接器 SPI | `connector/ChannelConnector`：`info()` 声明授权方式 `AuthType`（OAUTH / KEYS）、授权字段 `CredentialField`、正式与沙箱地址、能力 `ConnectorCapability`（ORDERS、SHIP_CONFIRM、INVENTORY_PUSH、LISTINGS、PLATFORM_STOCK）和文档地址；按能力实现 `fetchOrders`、`confirmShipment`、`pushInventory`、`fetchListings`，OAuth 平台再实现 `authorizeUrl`、`exchangeCode`、`ensureToken`（刷新后 `ctx.updateCredentials` 加密写回）。地址一律取 `ctx.baseUrl(info)`：店铺填了自定义地址时用它（测试时指向模拟服务器），否则按环境取默认地址。`ConnectorInfo` 还可声明 `perStoreBaseUrl`（每店域名不同，如 Shopify）、`redirectNote` / `orderWindowNote`（回调地址、订单时间窗口的说明，消息键，店铺页面显示）和 `lookbackHours`（定时同步额外回看的小时数，如 Ozon 只能按创建时间过滤）；连接器自己缓存的令牌、过期时间声明为 `CredentialField.cached`（表单不显示，修改店铺时始终保留）。`confirmShipment` 返回 `ShipmentResult`（CONFIRMED / PLATFORM_MANAGED 平台物流托管 / SKIPPED），平台返回运单号时框架写入订单和还没有运单号的包裹（`EcomPackageService.fillPlatformTracking`）。`OrderDraft` 的订单级 `shippingAmount` / `taxAmount` 有值时优先于明细合计。ID 约定：在线商品 `platformItemId` 为最细一级 ID、`parentItemId` 为所属商品，平台特有 ID 放 `ListingDraft.extra`（存 `ecom_listing.platform_extra`，回传库存时随 `InventoryUpdate.extra` 传回，`warehouseId` 键作为 `platformWarehouseId`）；订单明细没有父 ID 字段，仍可能是「父:子」组合编码，回传库存兼容旧的组合编码（`InventoryUpdate.parentAndChild`）。工具：签名 `ConnectorSigns`；HTTP `HttpJson`（非 2xx 抛 `ConnectorHttpException`，带状态码 / 响应头 / 响应体摘要，令牌与密钥已遮盖；429 / 503 按 Retry-After 或指数退避自动重试，最多 3 次、总等待 30 秒，`lemon.ecom.connector.http-retry.*` 可关闭；`requestRaw` 原样发送字符串请求体，供签名包含请求体的平台使用）；取值与时间换算 `ConnectorJson`（`str`、`decimal`、`unixSeconds` / `unixMillis`、`isoTime`、`firstNonBlank`、`join`，时间一律换算为服务器时区） |
-| 已实现的平台 | 亚马逊 SP-API（含静态沙箱）、速卖通、虾皮 Shopee（官方沙箱 `partner.test-stable.shopeemobile.com`）、Lazada（按站点选网关，用测试店铺）、TikTok Shop（Partner Center 测试店铺）、Temu（半托管 / 本土卖家，按区域选网关）、eBay（沙箱 `api.sandbox.ebay.com`）、Shopify（Admin GraphQL，开发商店）、沃尔玛（沙箱 `sandbox.walmartapis.com`）、Ozon（FBS / FBO）、美客多。均按官方公开文档实现，每个连接器有模拟服务器单元测试（`lemon-ecom/src/test/.../connector`，验证签名、授权、分页、报文与错误），**尚未用真实开发者账号联调**，各连接器 javadoc 中列出了需要核对的点。平台物流（Lazada、虾皮 SLS、Ozon、美客多 me2）的运单号由平台生成，不能由 ERP 回传：回传发货返回平台物流托管，能取到时带回平台运单号写入订单与包裹（虾皮 SLS 不代为安排揽收，需在卖家中心操作） |
+| 连接器 SPI | 除下述方法外可按需声明：`combinedShipment` / `wholeLineShipment` + `confirmShipments`（合并包裹、拆分件数时一次提交全部运单号，如 Temu）、`pushInventoryBatch`（返回失败的 SKU）、`ShipmentResult.retryLater`（平台还在处理，稍后自动再回传，如 Ozon）、`OrderDraft.cancelRequested`（买家申请取消，框架挂起未发货的订单，变回 false 时自动恢复）。`connector/ChannelConnector`：`info()` 声明授权方式 `AuthType`（OAUTH / KEYS）、授权字段 `CredentialField`、正式与沙箱地址、能力 `ConnectorCapability`（ORDERS、SHIP_CONFIRM、INVENTORY_PUSH、LISTINGS、PLATFORM_STOCK）和文档地址；按能力实现 `fetchOrders`、`confirmShipment`、`pushInventory`、`fetchListings`，OAuth 平台再实现 `authorizeUrl`、`exchangeCode`、`ensureToken`（刷新后 `ctx.updateCredentials` 加密写回）。地址一律取 `ctx.baseUrl(info)`：店铺填了自定义地址时用它（测试时指向模拟服务器），否则按环境取默认地址。`ConnectorInfo` 还可声明 `perStoreBaseUrl`（每店域名不同，如 Shopify）、`redirectNote` / `orderWindowNote`（回调地址、订单时间窗口的说明，消息键，店铺页面显示）和 `lookbackHours`（定时同步额外回看的小时数，如 Ozon 只能按创建时间过滤）；取值固定的字段用 `CredentialField.select` 声明可选值，表单显示为下拉框；连接器自己缓存的令牌、过期时间声明为 `CredentialField.cached`（表单不显示，修改店铺时始终保留）。`confirmShipment` 返回 `ShipmentResult`（CONFIRMED / PLATFORM_MANAGED 平台物流托管 / SKIPPED），平台返回运单号时框架写入订单和还没有运单号的包裹（`EcomPackageService.fillPlatformTracking`）。`OrderDraft` 的订单级 `shippingAmount` / `taxAmount` 有值时优先于明细合计。ID 约定：在线商品 `platformItemId` 为最细一级 ID、`parentItemId` 为所属商品，平台特有 ID 放 `ListingDraft.extra`（存 `ecom_listing.platform_extra`，回传库存时随 `InventoryUpdate.extra` 传回，`warehouseId` 键作为 `platformWarehouseId`）；订单明细没有父 ID 字段，仍可能是「父:子」组合编码，回传库存兼容旧的组合编码（`InventoryUpdate.parentAndChild`）。工具：签名 `ConnectorSigns`；HTTP `HttpJson`（非 2xx 抛 `ConnectorHttpException`，带状态码 / 响应头 / 响应体摘要，令牌与密钥已遮盖；429 / 503 按 Retry-After 或指数退避自动重试，最多 3 次、总等待 30 秒，`lemon.ecom.connector.http-retry.*` 可关闭；`requestRaw` 原样发送字符串请求体，供签名包含请求体的平台使用）；取值与时间换算 `ConnectorJson`（`str`、`decimal`、`unixSeconds` / `unixMillis`、`isoTime`、`firstNonBlank`、`join`，时间一律换算为服务器时区） |
+| 已实现的平台 | 亚马逊 SP-API（含静态沙箱）、速卖通、虾皮 Shopee（官方沙箱 `partner.test-stable.shopeemobile.com`）、Lazada（按站点选网关，用测试店铺）、TikTok Shop（Partner Center 测试店铺）、Temu（半托管 / 本土卖家，按区域选网关）、eBay（沙箱 `api.sandbox.ebay.com`）、Shopify（Admin GraphQL，开发商店）、沃尔玛（沙箱 `sandbox.walmartapis.com`）、Ozon（FBS / FBO）、美客多（本地店铺与跨境店铺 Global Selling）、野莓 Wildberries（FBS / FBW，见「野莓 Wildberries」）。均按官方公开文档实现，每个连接器有模拟服务器单元测试（`lemon-ecom/src/test/.../connector`，验证签名、授权、分页、报文与错误），**尚未用真实开发者账号联调**，各连接器 javadoc 中列出了需要核对的点。平台物流（Lazada、虾皮 SLS、Ozon、美客多 me2）的运单号由平台生成，不能由 ERP 回传：回传发货返回平台物流托管，能取到时带回平台运单号写入订单与包裹。虾皮 SLS、TikTok 平台物流（`shipping_type = TIKTOK`）在授权信息填写了 `shipMethod`（pickup / dropoff）时由系统安排发货，没有填写且平台上也没有安排时回传报错 `ecom.error.connectorShipmentNotArranged`；Lazada 打包后通知揽收，跨境店铺按承运商匹配中转仓。TikTok 卖家自选物流：美、英、欧、日用 Mark Package As Shipped，东南亚等站点按平台包裹调 Ship Package。一次性刷新令牌（虾皮、Lazada、TikTok、速卖通、美客多）由 `TokenRefresher` 刷新：经 `ConnectorContext.refreshToken` 跨线程、跨实例独占（`EcomTokenLock`，表 `ecom_token_lock`），拿到锁后先读取数据库最新的授权，别的实例已经刷新过的直接使用；批量回传库存中单个商品被拒绝时其余照常回传（`PushErrors`）；放在 200 响应体中的限流码按 HTTP 429 抛出，保留订单续拉位置 |
+| 美客多跨境店铺 | 与本地店铺共用平台 `MERCADO_LIBRE`，店铺表单「店铺类型与站点」（授权信息 `site`）选「跨境店铺」（CBT）时 `MercadoLibreConnector` 转到 `MercadoLibreGlobal`，本地店铺不受影响。**一个跨境账号建一个店铺，覆盖全部站点**（店铺站点选「全球站」GLOBAL、币种 USD）：平台的 refresh_token 只能用一次且只有最后一个有效，多个店铺共用一个账号会互相作废；库存在全局商品（CBT…）上由各站点共用，拆店会互相覆盖；同一 SKU 只需映射一次；价格与订单都是美元。代价是佣金率、店铺时区不能按站点设置，分站点利润看利润报表的「国家」维度。订单不带卖家条件按 last_updated 分段查询全部站点，已取消的另查一次，购物车订单取 `orders` 中的订单号；订单合计 = 折后单价 × 数量（美元，对应账单 `transaction_amount_usd`），平台不提供可信的税额、买家运费归属未说明，都不计入。平台仓（Full）按运单或站点用户的物流方式识别。me2 由平台生成运单号，me1 回传。库存回传到全局商品：旧模式 `PUT /global/items`，User Products 模式 `PUT /global/user-products/{id}`（ID 在 `platform_extra.userProductId`，平台在 200 / 206 响应体中返回的部分失败按失败处理）。按净收益定价的店铺，同步在线商品时不用平台售价覆盖 ERP 价格 |
 | 授权 | OAuth：店铺上「授权」调 `POST /ecom/store/{id}/authorize-url` 打开平台授权页，平台回调 `GET /api/ecom/oauth/callback/{平台}`（匿名访问，按签名的 state 确定租户与店铺，30 分钟有效），换取令牌后合并保存、记录授权时间与卖家 ID。回调地址默认按请求推算，部署在反向代理后要配置 `lemon.ecom.public-url`（含 `/api` 的后端外网地址），并在平台开发者后台登记。KEYS：直接填写密钥。修改店铺时提交的授权字段与已保存的合并（留空不修改，OAuth 令牌保留） |
-| 同步 | 拉取订单（定时 `ecom.orderSync` 每 30 分钟，增量水位为上次同步时间往前重叠 2 小时）、回传发货（发货事务提交后）、回传库存（`ecom.inventoryPush` 每 15 分钟，自发货在售已映射的商品，可售 = ⌊默认发货仓空闲库存 ÷ 多件装⌋ − 保留数量，只推变化的）、拉取在线商品（`ecom.listingSync` 每天，不覆盖已有映射，SKU 等于物料编码时自动映射）、令牌维护（`ecom.tokenRefresh` 每小时，失败标记需重新授权），日志 `ecom_sync_log` 保留 90 天（`ecom.syncLogClean`） |
+| 同步 | 拉取订单（定时 `ecom.orderSync` 每 30 分钟，增量水位为上次同步时间往前重叠 2 小时。**没有拉完**时——达到连接器的分页上限、亚马逊取到一部分后被限流——连接器用 `ConnectorContext.continueOrdersAt` 记下续拉位置，保存在店铺 `order_cursor`，不推进水位，下次从中断处继续，23 小时内有效；手工指定的起始时间晚于增量水位时不推进水位。**每张订单一个事务**，写入失败（如缺少汇率）的保留内容在 `ecom_order_sync_failure`，不影响其他订单，下次同步自动重试并在店铺上提示。**已有的订单**再次取到时，除平台状态外，还没审核出库的按平台更新件数和金额、补充空的收件信息（待付款的订单平台往往不给），不覆盖人工填写的收件信息，变化后重新执行审单规则）、回传发货（发货事务提交后；网络错误、限流、平台故障由 `ecom.shipRetry` 按 5 分钟到 8 小时退避自动重试，最多 5 次，授权失效或平台明确拒绝的提示人工处理）、回传库存（`ecom.inventoryPush` 每 15 分钟，自发货在售已映射的商品，可售 = ⌊默认发货仓空闲库存 ÷ 多件装⌋ − 保留数量，空闲库存扣除未发货包裹的占用和未分配包裹的订单需求、合计共用该仓的全部店铺，只推变化的；一个 SKU 失败不影响其他）、拉取在线商品（`ecom.listingSync` 每天，不覆盖已有映射，SKU 等于物料编码时自动映射）、令牌维护（`ecom.tokenRefresh` 每小时，失败标记需重新授权），日志 `ecom_sync_log` 保留 90 天（`ecom.syncLogClean`） |
 | 页面 | 平台店铺：按连接器声明动态生成授权表单（敏感字段密码框、已设置提示、OAuth 字段只读）、环境开关、高级设置（自定义地址）、同步开关；操作授权、同步订单、同步商品、回传库存、测试授权、同步日志。渠道接入（`/ecom/channel`）：按平台列出各店铺授权状态、环境、各能力最近一次结果与 24 小时失败次数，以及全部同步日志 |
 
 新增平台：实现 `ChannelConnector` 并注册为 Bean，在 `EcomPlatform` 与字典 `ecom_platform` 中加入平台（前端 `npm run gen:enums`，`locales/en-US/dict.js` 补英文），授权字段的显示名称写进 `ecom.properties`（`ecom.label.cred.<平台>.*`）；订单、库存、店铺页面不用改。测试 `EcomSyncHubTests`（用测试连接器覆盖授权、回调、同步、库存回传、商品同步、令牌刷新）。
@@ -579,6 +609,12 @@ public void onOrderApproved(FlowFinishedEvent e) {
 测试 `lemon-admin/src/test/java/com/lemon/erp/modules/ecom/EcomProfitFinanceTests`：费用映射识别（内置 / 自定义 / 大小写、无法识别整批不导入、汇总栏）、仓储费等分摊（按销量 / 销售额 / SKU 直接归属、广告费不分摊、重新分摊、利润报表扣除）、VAT 拆分与平台代扣（退款冲减、没有税率不拆、补税率后重算）、VAT 汇总（含头程进口增值税）、回款匹配（容差、流水号去重、未匹配、撤销与手工匹配、本位币到账）与汇兑差额凭证、多维利润两种口径（店铺、国家、SKU、物料、月份、平台、关键字）。
 
 已知限制：结算口径中挂订单的明细即使带 SKU 也按订单行占比分摊；进项按店铺站点归属国家（站点代码与国家代码不同时，如 UK / GB，需按站点查看）；收款平台结汇后到账（本位币）的差额不区分手续费与汇率；差额凭证使用「期末调汇」来源，在凭证管理中按来源单号（结算编号）查找；导入结算单后才写入的订单要在确认（或重新分摊）后才不再参与分摊。
+
+**店铺时区**：订单的 `order_time` 按服务器时区保存，`store_time` 为店铺时区的下单时间（`StoreTimes`，店铺没有设置时区时相同）。利润分析、VAT 汇总、费用分摊、销量统计、商品分析、运营绩效、促销效果按 `store_time` 归日、归月，与平台后台一致；看板（实时）、销量预测与断货判断（与库存快照同一口径）、补货的滚动销量、订单列表按 `order_time`。修改店铺时区后自动重算该店铺已有订单的 `store_time`（按夏令时分段批量更新）。
+
+**平台配送订单自动出库**：店铺开启 `auto_outbound` 后，定时任务 `ecom.autoOutbound`（每 30 分钟）把平台已发货、待处理的平台配送订单从平台仓出库记账，每张一个事务，失败的记为异常并写明原因（如平台仓库存不足），不反复重试。
+
+**结算记账**：平台费用按结算明细类型取「凭证科目设置 → 电商平台费用」的科目，预留 / 释放默认其他应收款（1221）、代收代缴税默认其他应付款（2241），其余默认销售费用；各科目按结算汇率折算，费用为红字应收，预留释放、赔偿等平台付给卖家的合计为正时为蓝字应收，合计 =（订单收入 + 退款）− 净额。净额不是正数的结算单没有收款，确认时照常生成平台费用应收，余额由以后的回款冲抵。
 
 ### 数据分析
 
@@ -639,7 +675,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 部分 | 说明 |
 | --- | --- |
 | 客服连接器 SPI | `cs/connector/MessageConnector`（与订单的 `ChannelConnector` 分开，`MessageConnectorRegistry` 按 `EcomPlatform` 查找）：`capabilities()` 声明 `CsCapability`（MESSAGES 拉取会话、SEND_MESSAGE 发送、REVIEWS 拉取评价、REVIEW_REPLY 回复评价、REVIEW_REQUEST 请求评价），`replyHours()` 平台要求的回复时限（默认 24 小时）；`fetchThreads(ctx, since)` 返回 `ThreadDraft`（会话 ID、买家 ID / 名称、未读数、关联订单号、`MessageDraft` 列表），`sendMessage` / `markRead`（`ThreadRef`），`fetchReviews` / `replyReview`（`ReviewDraft`），`requestReview`（`SolicitationResult`）。**复用店铺的渠道授权**：`EcomCsSupport.prepare(store)` 用 `EcomSyncService.requireContext`（即 `EcomStoreService.context`）组装 `ConnectorContext`，平台有订单连接器时先调它的 `ensureToken` 刷新令牌（加密写回店铺），客服连接器只读取 ctx 中的令牌；地址规则相同（店铺自定义地址 &gt; 沙箱 / 正式） |
-| 已实现的平台 | **虾皮** `ShopeeChatConnector`：sellerchat `get_conversation_list`（latest → older 按纳秒游标翻页，早于 since 停止）、`get_message`（offset 翻页，`from_shop_id` 为本店的是卖家消息，订单卡片的 `order_sn` 为关联订单）、`send_message`（to_id 为买家）、`read_conversation`；评价 `product/get_comment`（cursor 翻页）/ `reply_comment`；回复时限 12 小时。**TikTok Shop** `TikTokCsConnector`：Customer Service API 202309 的会话、消息（`content` 为 JSON 字符串，SYSTEM / ROBOT 消息跳过，ORDER_CARD 的 order_id 为关联订单）、发送（type = TEXT）、已读；公开文档中没有商品评价接口，评价只支持导入；回复时限 24 小时。**亚马逊** `AmazonSolicitationConnector`：买家消息不开放读取，只实现 Solicitations API 的「请求评价」（先 `getSolicitationActionsForOrder` 确认有 `productReviewAndSellerFeedback`，再 POST；400 / 403 / 404 记为不符合条件）。三者均按官方公开文档实现、用本地模拟服务器做单元测试（`lemon-ecom/src/test/.../cs/connector`），**尚未用真实账号联调**，javadoc 中列出了待核对的点（sellerchat / customer_service 权限申请、时间戳精度、消息顺序、发送报文格式等） |
+| 已实现的平台 | **虾皮** `ShopeeChatConnector`：sellerchat `get_conversation_list`（latest → older 按纳秒游标翻页，早于 since 停止）、`get_message`（offset 翻页，`from_shop_id` 为本店的是卖家消息，订单卡片的 `order_sn` 为关联订单）、`send_message`（to_id 为买家）、`read_conversation`；评价 `product/get_comment`（cursor 翻页）/ `reply_comment`；回复时限 12 小时。**TikTok Shop** `TikTokCsConnector`：Customer Service API 202309 的会话、消息（`content` 为 JSON 字符串，SYSTEM / ROBOT 消息跳过，ORDER_CARD 的 order_id 为关联订单）、发送（type = TEXT）、已读；公开文档中没有商品评价接口，评价只支持导入；回复时限 24 小时。**亚马逊** `AmazonSolicitationConnector`：买家消息不开放读取，只实现 Solicitations API 的「请求评价」（先 `getSolicitationActionsForOrder` 确认有 `productReviewAndSellerFeedback`，再 POST；400 / 403 / 404 记为不符合条件）。三者均按官方公开文档实现、用本地模拟服务器做单元测试（`lemon-ecom/src/test/.../cs/connector`），**尚未用真实账号联调**，javadoc 中列出了待核对的点（sellerchat / customer_service 权限申请、时间戳精度、消息顺序、发送报文格式等）。**野莓** `WildberriesCsConnector`：商品页的买家问题（一个问题一个会话，回答经平台审核后公开）与买家聊天进买家消息，评价（含没有文字、直接归档的）进评价管理，可回复和修改回复 |
 | 买家消息 | `ecom_message_thread`（店铺 × 平台会话 ID 唯一：买家、关联订单、主题、最近消息与时间、未读数、状态 `CsThreadStatus` 待回复 / 已回复 / 已关闭、回复截止 `reply_deadline`、负责人（新会话默认店铺负责人）、标签、备注）与 `ecom_message`（方向 `CsDirection`、类型、内容、附件 JSON、发送时间、发送状态 `CsSendStatus`、失败原因、模板、回复人；会话 + 平台消息 ID 唯一）。**同步**（`EcomCsSyncService`，定时任务 `ecom.csMessageSync` 每 10 分钟，或按店铺手工同步 `POST /ecom/cs/thread/sync/{storeId}`）：增量起点为上次成功同步往前 30 分钟（第一次 7 天），平台接口在事务外调用，每个会话一个事务写入（`EcomCsThreadService.saveThread`：消息按平台 ID 去重；会话没有订单号时按买家名称关联店铺中最近的订单；未读数取平台值，没有时累加新的买家消息），同步日志 `ecom_sync_log` 类型 MESSAGES。**状态与超时**：最近一条已发送的卖家消息之后还有买家消息为待回复，回复截止 = 其中最早一条 + 平台回复时限，过了截止为超时（列表 `overdue`，`?overdue=true` 筛选，`/counts` 返回各状态与超时数）；已关闭的会话收到新消息重新变为待回复，截止从新消息算起。**回复**（`POST /{id}/reply`）：先保存为发送中，事务外调用平台接口，成功为已发送（记录平台消息 ID）、失败记录原因并返回，可 `POST /message/{id}/resend` 重发；`recordOnly` 只登记（已在平台后台回复，或平台不支持发送）。打开会话 `POST /{id}/read` 本地未读清零并尽量同步平台已读。订单侧栏 `GET /{id}/order` 按订单的数据权限返回关联订单与买家最近 5 张订单，`PUT /{id}/order` 按平台订单号改关联 |
 | 回复模板 | `ecom_reply_template`：名称 + 语言（业务字典 `ecom_cs_language`：英、德、日、西、法、意、中，租户可扩展）唯一，可限定平台、场景、顺序、状态。变量 `{buyerName}` `{orderNo}` `{trackingNo}` `{carrier}` `{productName}` `{storeName}`：`GET /ecom/cs/template/{id}/render?threadId= / reviewId= / orderId=` 按会话 / 评价关联的订单替换（`EcomReplyTemplateService.renderText`），取不到值的变量替换为空并在 `missing` 中列出，不认识的变量原样保留。`init.sql` 预置几条示例模板（平台租户） |
 | 评价监控 | `ecom_review`（店铺 × 评价 ID 唯一；平台商品 ID / SKU 匹配在线商品，评分、标题、内容、评价人、日期、关联订单、回复、处理状态 `CsReviewStatus`、处理人与说明、来源 IMPORT / SYNC）与 `ecom_feedback`（店铺反馈，如亚马逊 Feedback Manager）。**导入**（`POST /ecom/cs/review/import`、`/feedback/import`，`ReviewImportRow` / `FeedbackImportRow`，`ImportExecutor` 整批校验）：没有评价 / 反馈 ID 的按内容生成稳定 ID，重复导入更新不重复；**同步**（平台支持 REVIEWS 时，定时任务 `ecom.csReviewSync` 每小时，或手工 `POST /sync/{storeId}`，日志类型 REVIEWS）。**低分提醒**：评分不超过 3 星（`CsConstants.LOW_RATING`）的新评价 / 反馈处理状态为待处理、处理人为店铺负责人，并发站内消息（类别预警，去重键按记录，只提醒一次）给负责人，店铺没有负责人时发给有 `ecom:csReview:edit` 的用户。**统计**：`/summary`（评价数、平均分、差评数与差评率、待处理、已回复）、`/trend`（按天的评价数、平均分、差评数，默认最近 30 天，没有评价的日期补 0）、`/sku-stats`（按 店铺 + SKU 的平均分、差评率），均在 XML 中 GROUP BY。回复：同步来的评价调用平台接口（可只登记），导入的评价和店铺反馈只登记回复内容 |
@@ -706,7 +742,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 功能 | 说明 |
 | --- | --- |
-| 亚马逊报告框架 | `fba/connector/AmazonReportsClient`（复用店铺的 SP-API 授权，调用前 `AmazonSpConnector.ensureToken`）：Reports API 2021-06-30 的 createReport → getReport → getReportDocument → 下载预签名地址（GZIP 解压，按 Content-Type 字符集解码，没有时 UTF-8 严格解码、失败按 ISO-8859-1）；`TsvReport` 解析制表符报告（表头规范化为小写连字符，兼容新旧列名，日期支持 ISO 与 M/d/yyyy、d.M.yyyy）。任务表 `ecom_amz_report`（`AmzReportService`）：创建时先登记再调接口（不在事务中），状态 `AmzReportStatus`：已提交 → 生成中 → 已完成 / 失败 / 已取消；定时任务 `ecom.amzReportPoll`（`AmzReportPollJob`，每 2 分钟）轮询到期任务，生成中的按次数拉长间隔（最长 30 分钟，最多 120 次）；完成后按报告类型交给 `AmzReportHandler` 写入（库存健康、库存流水 / 赔偿、移除订单、预估费用分别由各服务实现）。没有接口授权时在卖家平台下载报告文件后「上传」（`POST /ecom/amz-report/upload`），走同样的处理器。`ecom.fbaDailySync`（`FbaDailySyncJob`，默认停用，参数 `days=30`）每天给有授权的亚马逊店铺创建库存规划、FBA 库存、分类账、赔偿、移除订单报告。报告类型 `AmzReportType`（字典 `ecom_amz_report_type`）：`GET_FBA_INVENTORY_PLANNING_DATA`、`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`、`GET_LEDGER_DETAIL_VIEW_DATA`、`GET_FBA_REIMBURSEMENTS_DATA`、`GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA`、`GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA` |
+| 亚马逊报告框架 | `fba/connector/AmazonReportsClient`（复用店铺的 SP-API 授权，调用前 `AmazonSpConnector.ensureToken`）：Reports API 2021-06-30 的 createReport → getReport → getReportDocument → 下载预签名地址（GZIP 解压，按 Content-Type 字符集解码，没有时 UTF-8 严格解码、失败按 ISO-8859-1）；`TsvReport` 解析制表符报告（表头规范化为小写连字符，兼容新旧列名，日期支持 ISO 与 M/d/yyyy、d.M.yyyy）。任务表 `ecom_amz_report`（`AmzReportService`）：创建时先登记再调接口（不在事务中），状态 `AmzReportStatus`：已提交 → 生成中 → 已完成 / 失败 / 已取消；定时任务 `ecom.amzReportPoll`（`AmzReportPollJob`，每 2 分钟）轮询到期任务，生成中的按次数拉长间隔（最长 30 分钟，最多 120 次）；完成后按报告类型交给 `AmzReportHandler` 写入（库存健康、库存流水 / 赔偿、移除订单、预估费用分别由各服务实现）。没有接口授权时在卖家平台下载报告文件后「上传」（`POST /ecom/amz-report/upload`），走同样的处理器。`ecom.fbaDailySync`（`FbaDailySyncJob`，默认启用，参数 `days=30`，只处理启用、有渠道授权的非演示亚马逊店铺，没有时不调用接口）每天给有授权的亚马逊店铺创建库存规划、FBA 库存、分类账、赔偿、移除订单报告。报告类型 `AmzReportType`（字典 `ecom_amz_report_type`）：`GET_FBA_INVENTORY_PLANNING_DATA`、`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`、`GET_LEDGER_DETAIL_VIEW_DATA`、`GET_FBA_REIMBURSEMENTS_DATA`、`GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA`、`GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA`，以及结算报告、销售与流量报告（见「亚马逊结算报告」「流量转化」）；处理器默认按制表符解析，其他格式覆盖 `AmzReportHandler.process`。按天的报告（`AmzReportType.daily`）由 `createDaily` 每天登记一个任务，轮询任务每次每店最多提交 2 个；自动生成的报告（`listedOnly`）不能创建，由 `pullListed` 列出后下载 |
 | 库存健康 | `ecom_fba_inventory`（店铺 × SKU 只保留最近一次）：库存规划报告写入库龄 0–90 / 91–180 / 181–270 / 271–365 / 365 天以上（兼容 0–30 / 31–60 / 61–90、366–455 / 456 以上的细分列）、30 天发货、预估仓储费；FBA 库存报告写入可售、在途（处理中 + 已发货 + 接收中）、预留、不可售、调查中。没有报告时「按头程推算」（`POST /ecom/fba/health/rebuild`）：在库数量取平台库存快照（没有时取系统平台仓库存 ÷ 多件装），按已签收头程货件先进先出推算库龄（签收记录不够的部分按最早一笔，`FbaHealthCalc.fifoBuckets`），7 天内由报告写入的不覆盖。查询时计算（`FbaHealthCalc`）：日均 = 最近 30 天订单件数 ÷ 30（没有订单取报告的 30 天发货）；可售天数 = 可售 ÷ 日均；冗余 = 可售 − 日均 × 阈值天数（默认 90，页面可改）；月度仓储费 = (可售 + 预留 + 不可售) × 单件体积 × 当月费率（按尺寸类别、月份区间）；超龄附加费 = Σ 各库龄分段件数 × 单件体积 × 与该分段重叠的库龄段费率（费率按亚马逊的库龄段维护，如欧洲 241–270 / 271–300 / 301–330 / 331–365 / 365 天以上，与页面分段重叠的部分按天数占比折算，`FbaHealthCalc.agedFee`）；建议 `FbaHealthAdvice`：有 365 天以上库存或超龄且没有销量 → 移除 / 弃置，冗余且超龄 → 降价清仓，冗余 → 站外推广，否则健康。单件体积与尺寸类别取「商品尺寸」按配送费分段匹配，没有尺寸不估算费用。汇总（`/summary`）折算本位币，并带出可索赔金额。仓储费费率 `ecom_fba_storage_rate`（按站点，月度：尺寸类别 + 月份区间；超龄：尺寸类别 + 库龄段；每立方英尺或每立方米）内置美国、德国、英国、日本站（见下方「费率来源与维护」），新租户由 `FbaTenantInitializer` 复制 |
 | 移除订单 | `ecom_fba_removal` / `_item`，单号规则 `YC`（`FbaDocNos`）。类型 `FbaRemovalType`（退回 / 弃置），状态 `FbaRemovalStatus`：草稿 → 已提交（亚马逊没有开放创建移除订单的接口，在卖家平台按计划创建后填写移除订单号）→ 处理中 → 亚马逊已完成 → 已收货（退回收完），可取消。移除订单报告按 店铺 + 移除订单号 同步各 SKU + 库存状态（可售 / 不可售）的取消、已发、已弃置数量和移除费（卖家平台直接创建的自动建立）。**本地仓收货**（`POST /{id}/receive`）：良品从店铺平台仓调拨到退回仓、不良品调拨到不良品仓（各一张已确认的调拨单，物料数量 = 件数 × 多件装），不能超过已发数量（没有已发时按 申请 − 取消），可分多次。**弃置出库**（`/{id}/dispose`）：按已弃置数量从平台仓报废出库。移除费按报告记在单据上（店铺币种，按完成日期折算本位币）；实际扣费在平台结算中以「移除 / 弃置费」类型经费用分摊计入 SKU 成本（利润分析），这里不重复生成费用 |
 | 索赔 | `ecom_fba_claim`，单号规则 `SP`，类型 `FbaClaimType`、状态 `FbaClaimStatus`（待提交 / 已提交 / 已赔付 / 已驳回 / 已忽略），`source_key` 保证同一来源只生成一次。自动识别（`POST /ecom/fba/claim/detect`，分类账上传后也自动执行）：仓库丢失（`ecom_fba_ledger` 调整原因 M / 5 的减少，同一 FNSKU 的找到 F 从最早的丢失开始冲抵，有未核对数量时取它）、仓库损坏（E / 6 / 7），截止 = 发生 + 60 天；入库短少（「货件对账」`ecom_fba_inbound_receipt` 中亚马逊实收少于发货件数，手工填写或调用 FBA Inbound API `getShipmentItemsByShipmentId` 同步），截止 = 签收 + 60 天；退货未退回（平台配送订单退货退款已退款超过 45 天，分类账中没有该订单的退货入库、也没有赔偿），截止 = 退款 + 120 天；已过截止日的不生成。估算单价 = 售价 × (1 − 佣金率)，退货按退款金额 ÷ 件数。赔偿报告写入 `ecom_fba_reimbursement`（店铺 + 赔偿编号 + SKU 去重），依次按 Case 编号、订单号、原因对应类型 + SKU / FNSKU 匹配待提交 / 已提交的索赔，匹配后为已赔付并累加赔付金额（本位币按批准日汇率）；赔付已在平台结算中以「赔偿」类型计入收入，不重复生成收入凭证 |
@@ -723,13 +759,104 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 英国（UK，GBP） | 同上，英国列 | 同德国 | 每立方英尺；同上 |
 | 日本（JP，JPY） | 日本站 2025 年 4 月改定后的配送代行手数料（售价 1,000 日元以上一档）、在庫保管手数料与長期在庫追加手数料 | 小型、标准 1–4（标准 2–4 按三辺合計）、大型 1–8、特大型 1–4b，按实重 | 每立方米；超龄 271–300 / 301–330 / 331–365 / 365 天以上 |
 
-未内置的规则：服装 / 鞋包 / 危险品 / 锂电池附加费、低价 FBA（欧洲）与售价 1,000 日元以下的优惠档（日本）、欧洲特殊大件、德国参加中欧计划（CEP，每件少 0.26 欧元）、旺季附加费、仓储利用率附加费、日本 365 天以上每件最低 20 日元（2026-04-15 起）。**维护**：平台调价时在「FBA 费用核查 → 尺寸分段与费率」修改分段与重量段费率、在「FBA 库存健康 → 仓储费费率」修改月度 / 超龄费率（按租户生效；内置行可直接修改）；需要的附加规则可另建分段（如参加 CEP 的德国站把各档减 0.26）。新版本的内置费率通过 `sql/upgrade/` 升级脚本按 站点 + 分段编码 更新 `builtin = 1` 的行，不覆盖租户自建的行。欧洲、日本的费率按公开费率表和公开资料整理，启用前请与 Seller Central 的费率页面核对一次。
+未内置的规则：服装 / 鞋包 / 危险品 / 锂电池附加费、低价 FBA（欧洲）与售价 1,000 日元以下的优惠档（日本）、欧洲特殊大件、德国参加中欧计划（CEP，每件少 0.26 欧元）、旺季附加费、仓储利用率附加费、日本 365 天以上每件最低 20 日元（2026-04-15 起）。**维护**：平台调价时在「FBA 费用核查 → 尺寸分段与费率」修改分段与重量段费率、在「FBA 库存健康 → 仓储费费率」修改月度 / 超龄费率（按租户生效；内置行可直接修改）；需要的附加规则可另建分段（如参加 CEP 的德国站把各档减 0.26）。新版本的内置费率通过 `lemon-admin/src/main/resources/db/upgrade/` 升级脚本按 站点 + 分段编码 更新 `builtin = 1` 的行，不覆盖租户自建的行。欧洲、日本的费率按公开费率表和公开资料整理，启用前请与 Seller Central 的费率页面核对一次。
 
 **需要用真实卖家账号核对**（见 `AmazonReportsClient` 类注释）：报告与 FBA 角色权限、分类账的日期范围上限、没有数据时报告返回 DONE 空文件还是 CANCELLED、各报告的实际表头与日期格式、新版入库接口创建的货件上 `QuantityReceived` 是否仍返回。
 
 **演示数据**：`fba/demo/FbaDemoContributor`（order 120）基于亚马逊美国 / 德国 / 日本演示店铺，使用内置费率：平台仓 SKU 的尺寸（按结算实扣反推，约三分之一多收）、库存规划与 FBA 库存报告（超龄、冗余、滞销）、移除订单（草稿、已提交、处理中、待收货、已收货含不良品、弃置已出库、已取消）、库存分类账（丢失 / 找到 / 损坏）、货件短少、退货未退回、多收配送费索赔与各种处理状态、赔偿报告自动匹配，以及失败 / 已取消的报告任务。
 
+亚马逊扩展与报关的演示数据：`customs/demo/CustomsFreightDemoContributor`（order 125）写入物料报关信息、四张报关单据（已放行、已申报、草稿）和三张货代询价单；`fba/inbound/demo/FbaInboundDemoContributor`（order 126）写入草稿、待分仓、待选运输、已完成的入库计划各一个，方案快照直接写入；`notify/demo/AmazonExtraDemoContributor`（order 135）由演示订单反推 60 天流量，并写入通知日志、多渠道配送单、德国站 VAT 发票、透明码与 A+ 页面。平台返回的内容直接写入，队列为停用，不使用定时任务会查询的状态，所以不会访问平台。
+
 **测试**：集成测试 `EcomFbaTests`（本地桩服务模拟 LWA、createReport、getReport 轮询、getReportDocument 与 GZIP 文件；库龄 / 冗余 / 仓储费计算与按头程推算；移除订单同步、分批收货、不良品仓、弃置出库；索赔识别与赔偿匹配；费用核查与生成索赔；欧洲 / 日本站的试算、费用核查与仓储费；演示数据），单元测试 `FbaCalcTest`（TSV 解析、解码、配送费分段与续重、三边合计与实重判断、先进先出库龄、仓储费、超龄附加费按库龄段折算、建议、赔偿原因映射）。
+
+### 亚马逊结算报告
+
+`fba/service/AmzSettlementService`（解析 `AmzSettlementFile`、类型识别 `AmzSettlementTypes`），报告类型 `GET_V2_SETTLEMENT_REPORT_DATA_FLAT_FILE_V2`。亚马逊按结算周期自动生成，不能调用 createReport：用 `getReports`（reportTypes + marketplaceIds + createdSince）列出后下载。
+
+- **拉取**：定时任务 `ecom.amzSettlementSync`（每天 06:10，参数 `days=30`）处理还没处理过的报告，失败的（如缺汇率）每天重试；「平台结算 → 从亚马逊拉取」（`POST /ecom/settlement/amazon/sync/{storeId}`）列出最近 90 天，另外会重新导入结算单已被删除的报告——补充费用映射后，删除未确认的结算单再拉取即可按新映射导入。处理过的报告按报告 ID 记在 `ecom_amz_report`，结算编号存 `ref_no`。也可上传文件（`POST /ecom/settlement/amazon/upload`，或「亚马逊报告 → 上传」）。权限 `ecom:settlement:import`。
+- **解析**：首行汇总行取结算编号、周期、币种、`total-amount`，其余为明细。金额按站点格式：文件中有「逗号 + 1～2 位小数」的金额时按小数逗号（欧洲站），否则逗号为千分位；日期支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`dd.MM.yyyy`，`a/b/yyyy` 按文件中大于 12 的数字判断日月。
+- **类型**：按费用映射从具体到一般匹配：`transaction-type/amount-type/amount-description`、`transaction-type/amount-description`、`amount-type/amount-description` → `amount-description` → `amount-type` → `transaction-type`（订单、退款类交易不用）。`Principal`、`Shipping` 等只有 amount-type 为 `ItemPrice` 时才是订单收入（促销、多渠道配送中也有同名描述），退款类交易中记为退款。预留金为 `RESERVE`，税与代收代缴税为 `MARKETPLACE_TAX`。没有匹配的记为 `OTHER`，`raw_type` 保存为可以直接用来新增映射的写法（如 `ItemFees/XxxFee`），并列在报告任务的说明中。
+- **写入与核对**：经 `EcomSettlementService.importRows` 生成结算单；同一店铺的同一结算编号不重复导入；明细写明的站点都不是店铺站点时不导入（欧洲统一账号）。明细合计与 `total-amount` 不一致时仍导入，差额写在报告任务说明和结算单备注中。
+
+需要真实账号核对：各站点实际的日期格式、`marketplaceIds` 过滤对欧洲统一账号的效果、内置映射没有覆盖的费用类型。测试 `EcomAmzReportsTests`。
+
+### 野莓 Wildberries
+
+代码：`ecom/connector`（`WildberriesConnector` 订单 / 发货 / 库存 / 商品、`WbApi` 接口调用与限流、`WbToken` 令牌解析、`WbItems` 商品编码与价格）、`ecom/publish/connector/WildberriesPublishConnector`、`ecom/cs/connector/WildberriesCsConnector`、`ecom/wb`（供货单、销售报告、定时任务，接口 `/ecom/wb/*`）；前端 `views/ecom/wb-supply`、`api/ecom/wb.js`、语言包 `ecomWb.js`。官方文档：中国门户 https://dev.wildberries.cn ，俄罗斯门户 https://dev.wildberries.ru 。按公开文档实现，**尚未用真实账号联调**，需要核对的点见各类注释。
+
+**店铺配置**：
+1. 野莓后台「设置 → API 集成 → 创建令牌 → 手工集成」，类型选**个人令牌**（基础令牌的统计接口 2～3 小时才能调用一次，且不能取销售报告），访问级别「读写」，勾选 内容、价格与折扣、Marketplace、统计（必需），评价与问题、买家聊天（客服）、财务（销售报告）按需勾选
+2. 新建店铺：平台「野莓」，站点「俄罗斯」，**币种与野莓后台的结算币种一致**（中国公司一般为人民币），时区 Europe/Moscow；填写 API 令牌，有多个 FBS 仓库时填写仓库 ID。平台配送（FBW）订单要设置平台仓
+3. 「测试授权」检查令牌的类别、读写权限与币种
+4. 令牌 180 天有效、不能续期，定时任务 `ecom.wbTokenRemind`（每天 09:00）在到期前 14、7、3、1 天和到期后提醒店铺负责人
+
+| 内容 | 说明 |
+| --- | --- |
+| 域名与限流 | 按令牌中的注册国家选择域名：中国账号 `*.wildberries.cn`，其他 `*.wildberries.ru`。限流按响应头 `X-Ratelimit-Remaining`、`X-Ratelimit-Retry` 等待，等待过久时直接报错、期间不再请求平台 |
+| 商品编码 | 平台 SKU = 货号（vendorCode），有尺码的为「货号-尺码」；platformItemId = 尺码 ID（chrtID），parentItemId = 商品编号（nmID） |
+| 订单粒度 | 一个装配任务固定一件商品、单独贴标、可单独取消，本地一个任务一张订单，不按购物车合并。平台订单号取 rid（统计、结算、聊天接口中的 srid），任务号在订单行和备注中 |
+| FBS | 按创建时间查询，定时同步回看 7 天更新状态；没有买家地址（按「平台没有返回收件地址」提示，不拦截） |
+| FBW | 取统计接口（延迟约 30 分钟），买家买断后记为已发货并从平台仓出库，之前为待发货（平台没有已发货状态，拒收率较高）；统计接口被限流时先保存 FBS 订单，下次继续 |
+| 金额 | 卖家折扣后的价格（不是买家实付），与销售报告同一口径；刚下单、还没有统计数据的取 salePrice 并按平台的换算关系折成卖家币种 |
+| 发货 | 订单发货后自动加入属性相同的未交付供货单（没有时新建）。一批装完后在「订单管理 → 订单处理 → 野莓供货单」打印订单贴纸、交付、打印供货单二维码；缺少标识码时列出任务号，箱子、交货方式要在野莓后台设置 |
+| 销售报告 | 定时任务 `ecom.wbSettlementSync`（每天 06:40，参数 `days=30`）或「平台结算 → 从平台拉取 → 从野莓拉取」（一次最多 2 份，平台每分钟只能取一份）导入每周报告，每份报告一张结算单。销售拆为订单收入与佣金，两者之和等于平台应付；明细中没有的仓储费等按汇总补足；合计与平台应付总额不一致时写入备注。费用按「费用映射」识别，删除未确认的结算单后会重新导入 |
+
+**未接入**：DBS、DBW、EDBS、到店自提（中国门户没有开放），买家退货申请，广告，平台仓库存。订单贴纸没有接入包裹打单（物流商接口拿不到平台订单号）。
+
+权限：`ecom:wbSupply:list`、`ecom:wbSupply:deliver`，拉取报告沿用 `ecom:settlement:import`。测试：`WildberriesConnectorTest`、`WildberriesPublishConnectorTest`、`WildberriesCsConnectorTest`、`EcomWildberriesTests`。
+
+### 流量转化
+
+「运营管理 - 数据分析 - 流量转化」（菜单 600，`ecom:traffic:list`，同步 `ecom:traffic:sync`）。代码在 `modules/ecom/traffic`（Mapper 由 `TrafficMapperConfig` 登记，XML 在 `mapper/ecom/traffic/`），前端 `views/ecom/traffic`、`api/ecom/traffic.js`、语言包 `ecomTraffic.js`。
+
+- **数据**：报告 `GET_SALES_AND_TRAFFIC_REPORT`（JSON，`dateGranularity=DAY`、`asinGranularity=CHILD`）。其中 ASIN 数据是整个请求范围的合计、没有日期，因此每天单独创建一份报告。`ecom_traffic_daily` 按 店铺 × 日期 × 子 ASIN 保存，`asin` 为空的行是全店合计；同一天重复处理时整天覆盖。上传多天范围的报告只写全店按天数据。日期是站点当地日期。
+- **同步**：定时任务 `ecom.amzTrafficSync`（每天 07:30，参数 `days=5,delay=2`）重取到 2 天前为止的最近 5 天（数据约延迟 2 天且会回刷）；页面「同步流量数据」一次最多 60 天，任务排队提交。
+- **口径**：
+
+| 指标 | 口径 |
+| --- | --- |
+| 访客数 / 浏览量 | 报告的 `sessions` / `pageViews`。不带关键字时取全店合计行（访客数跨 ASIN 去重，小于各 ASIN 之和）；按关键字或 ASIN 查询时为各 ASIN 之和 |
+| 转化率 | 订购件数 ÷ 访客数（同 `unitSessionPercentage`），多天时用合计重新计算 |
+| 购买按钮赢得率 | 报告的 `buyBoxPercentage`，多天、多 ASIN 时按浏览量加权 |
+| 订购销售额 | `orderedProductSales`；总览按日期所在月汇率折算本位币（没有汇率的币种不计入并提示），明细为店铺币种 |
+| 自然流量占比 | (访客数 − 广告点击) ÷ 访客数，不小于 0。广告点击取广告日报。估算值：同一访客 24 小时内多次点击广告只算一个访客，会低估自然流量 |
+| 自然订单占比 | (订购商品笔数 `totalOrderItems` − 广告订单数) ÷ 订购商品笔数；广告订单按归因窗口统计，可能含其他日期的点击 |
+| 系统订单件数 | 系统中的平台订单（不含已取消），按店铺时区的下单日，用来核对订单是否同步完整 |
+| 环比 | 紧挨在前、同样天数的区间；数量与金额为增长率，比率为相差的百分点 |
+
+广告与系统订单只统计有流量数据的 店铺 + 日期，没有 ASIN 的按平台 SKU 对应的在线商品取 ASIN。
+
+**平台仓库存同步**：FBA 库存报告（`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`）写入 `ecom_fba_inventory` 时，在同一事务中更新 `ecom_platform_stock`（可售、入库中 = 处理中 + 已发货 + 接收中、预留、不可售、快照日期）；已有更新日期的快照不覆盖，报告中没有的 SKU 保留原快照。「平台仓库存 → 从平台同步」（`POST /ecom/platform-stock/sync/{storeId}`，`ecom:platformStock:sync`）创建报告任务，`ecom.fbaDailySync` 每天自动同步。
+
+### FBA 入库计划
+
+在系统内完成亚马逊建货件，不用去卖家后台。代码在 `modules/ecom/fba/inbound`（子包结构同 `fba`，Mapper 由 `FbaInboundMapperConfig` 扫描，XML 在 `mapper/ecom/fba/inbound/`），前端 `views/ecom/fba-inbound`（列表 + 分步向导子页 `PlanWizard`），接口 `api/ecom/fbaInbound.js`，语言包 `ecomFbaInbound.js`。菜单「物流管理 → 头程物流 → FBA 入库计划」（610）。对接 Fulfillment Inbound API v2024-03-20（`FulfillmentInboundClient`），箱标用仍保留的 v0 `getLabels`，接收数量用 v0 `getShipmentItemsByShipmentId`。
+
+**状态**（`FbaPlanStatus`）：草稿 → 已建计划 →（待装箱 → 已装箱）→ 已分仓 → 已确认运输 → 已完成；草稿、已取消可删除。每个操作允许的状态写在 `FbaPlanOpType` 中。
+
+| 步骤 | 接口 | 说明 |
+| --- | --- | --- |
+| 建计划 | listPrepDetails、setPrepDetails、createInboundPlan | 手工新建，或由已确认的发货计划（未生成货件的件数）、头程货件草稿生成；同一来源同时只能有一个进行中的计划。「查询备货要求」按亚马逊的限制更新备货 / 贴标负责方；没有分类的新品先设置备货分类。提交时保存发货地址快照（`ecom_fba_ship_from` 可维护多个，可对应发货仓） |
+| 装箱 | generate / list / confirmPackingOption、setPackingInformation | 按装箱组填写各箱（编辑复用头程货件的 `InboundBoxModal`），全部装完、有尺寸和重量才能提交。也可跳过，分仓后按货件装箱。系统内统一 cm / kg，美国站换算为英寸 / 磅提交（`FbaUnits`）。来源头程货件已有装箱时自动带入 |
+| 分仓 | generate / list / confirmPlacementOption | 比较各方案的入库配置费和目的仓；确认后不可更改 |
+| 运输 | generate / list / confirmTransportationOptions、generate / list / confirmDeliveryWindowOptions | 每个货件选自选承运商或亚马逊合作承运商（显示报价），方案的 preconditions 含 `CONFIRMED_DELIVERY_WINDOW` 时必须先确认送仓时间窗；一次确认全部货件 |
+| 完成 | updateShipmentTrackingDetails、getLabels、getShipmentItems | 为每个亚马逊货件生成头程货件草稿（FBA 货件号、承运商、目的仓、明细、装箱），之后沿用头程货件的发运 / 签收，本功能不动库存；回传运单号（小包裹逐箱、零担等填货运单号）、下载箱标、同步接收数量（同时更新「货件对账」） |
+
+**异步操作**：写操作都返回 operationId。`FbaInboundOpService` 先在事务中锁定计划、登记操作（`ecom_fba_plan_op`）并在计划上记下执行批次 `running_batch`，再调接口，因此重复点击、多人操作只会提交一次；按货件的操作（送仓时间窗）一批多个，全部结束才释放。结果由页面每 3 秒刷新（`POST /{id}/refresh`）和定时任务 `ecom.fbaInboundPoll`（每分钟）查询，成功后取回方案保存为快照（`ecom_fba_plan_option`，JSON）并推进状态；失败时显示亚马逊返回的 operationProblems，状态不变，可修改后重试。关闭页面、重启服务后从当前步骤继续。
+
+**结果未知**：接口返回 5xx、网络中断，或 2 小时没有结果时，操作记为 `UNKNOWN`（4xx 为明确失败）。下一次提交前自动按亚马逊的实际状态核对：建计划按「计划号 + 名称」查找并比对商品，已建好就采用；其他步骤按 getInboundPlan 中已接受的方案推进并提示重新确认。在卖家后台继续操作过时，用「与亚马逊核对」（`/{id}/reconcile`）同步。
+
+**产生费用的操作**：确认装箱方案、分仓、运输时前端二次确认并显示金额，请求带上用户确认的金额，后端与快照比对，不一致或方案过期（以接口返回的失效时间为准，一般约 24 小时）时拒绝。入库配置费、合作承运商运费只记在计划上（原币），实际扣费在平台结算中入账，不写入头程货件的费用，避免重复。
+
+**头程货件**（`FbaInboundFinishService`）：来源为发货计划时经 `EcomShipmentPlanService.generate` 生成；来源为头程货件且仍是草稿时改写为第一个货件、其余另外生成；来源已发运且被分成多个货件时不再生成（会重复扣库存），需手工关联内容一致的头程货件。头程货件取消或删除后可再次生成。取消计划时已发运的不允许取消，草稿保留并清空 FBA 货件号。
+
+权限 `ecom:fbaInbound:list/add/edit/remove/submit/confirm/cancel/generate/address/track`，确认分仓与运输（`confirm`）单独授权；电商运营全部，总经理只读。单号规则 `FBJ`。定时任务另有 `ecom.fbaInboundReceipt`（每天 5:40 同步接收数量，最近 180 天未结束的货件）。字典 410–419。
+
+**没有支持**：托盘 / 货运等级信息（因此拿不到合作承运商的零担、整车报价，自选承运商不受影响）、确认运输后修改货件内容、自约送仓时段（MX、BR、EG、SA、AE、IN）、印度站的税务信息和指定仓库。
+
+**需要用真实卖家账号核对**：见 `FulfillmentInboundClient` 类注释（角色权限、尺寸重量单位、preconditions 取值、箱号返回方式、箱标参数）。
+
+**测试**：`EcomFbaInboundTests`（桩服务模拟异步接口）：完整流程、跳过装箱与拆分来源货件、操作失败后重提、结果未知时核对、重复提交、金额与过期校验、取消、升级脚本与 init.sql 一致。
 
 ### 运营监控与团队
 
@@ -759,16 +886,16 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 功能 | 说明 |
 | --- | --- |
-| 连接器 SPI | `owh/connector/OwhConnector`（与 `ChannelConnector`、`CarrierConnector` 相互独立，由 `OwhRegistry` 按 `OwhProvider` 查找）：`info()` 声明授权字段（复用 `CarrierField`）、正式 / 测试地址、能力 `OwhCapability`；`warehouses`、`products`（物流产品）、`inventory`（可用 / 在途 / 锁定，内部分页取完）、`createInbound` / `queryInbound`（状态 + 各 SKU 收货数量）、`createOutbound` / `queryOutbound`（状态 + 运单号 + 承运商）/ `cancelOutbound`（返回已取消或已提交截单）、`fees`（按日期区间）、`createReturn` / `queryReturn`（退件：良品 / 不良品数量）、`createTransferOut` / `queryTransferOut`（调拨出库，默认同出库单，三家都覆盖为 B2B 出库）、`cancelInbound` / `cancelReturn`（取消已推送未收货的入库单 / 退件单，默认抛出 `ecom.error.owh.cancelUnsupported`，能力 `CANCEL_INBOUND` / `CANCEL_RETURN`）。数据结构在 `OwhData`，服务商状态归一到 `OwhInboundStatus` / `OwhOutboundStatus`，费用名称按关键字归一到 `OwhFeeType`（`OwhMaps.feeType`）；HTTP 与 JSON 读取在 `OwhHttp`，错误统一为 `ecom.error.owh.*`。调用方保证不在数据库事务中调用 |
-| 已实现的服务商 | **谷仓** `GoodcangConnector`：OMS 开放接口 `/public_open/<模块>/<方法>`，请求头 `app-key` / `app-token`，返回 `ask = Success`；**万邑通** `WinitConnector`：`/openapi/service` 统一入口，MD5 大写签名 `token + action… + data(原文) + … + version + token`（请求体按签名用的 data 原文拼接），返回 `code = 0`，出库 / 库存接口要求的仓库 ID 由仓库代码经 `queryWarehouse` 换取；**4PX 海外仓** `FourPxFb4Connector`：与 4PX 物流商相同的网关与 MD5 小写签名（公共参数在查询串），方法 `fu.wms.*`、`com.basis.*`。三家都按公开文档实现、尚未用真实账号联调，需要核对的点（状态码、费用接口与字段、沙箱地址、截单返回值）写在各类注释中 |
+| 连接器 SPI | `owh/connector/OwhConnector`（与 `ChannelConnector`、`CarrierConnector` 相互独立，由 `OwhRegistry` 按 `OwhProvider` 查找）：`info()` 声明授权字段（复用 `CarrierField`）、正式 / 测试地址、能力 `OwhCapability`；`warehouses`、`products`（物流产品）、`inventory`（可用 / 在途 / 锁定，内部分页取完）、`createInbound` / `queryInbound`（状态 + 各 SKU 收货数量）、`createOutbound` / `queryOutbound`（状态 + 运单号 + 承运商）/ `cancelOutbound`（返回已取消或已提交截单）、`fees`（按日期区间）、`createReturn` / `queryReturn`（退件：良品 / 不良品数量）、`createTransferOut` / `queryTransferOut`（调拨出库，默认同出库单，万邑通为 2B 整箱出库，4PX 为其他出库 O）、`cancelInbound` / `cancelReturn`（取消已推送未收货的入库单 / 退件单，默认抛出 `ecom.error.owh.cancelUnsupported`，能力 `CANCEL_INBOUND` / `CANCEL_RETURN`）、`findInbound` / `findOutbound` / `findReturn`（按参考号查找服务商已有的有效单据）。**防重复**：创建接口超时时服务商可能已经创建，`EcomOwhSupport.createOnce` 在创建失败后、以及重推以前失败过的单据之前先按参考号查找，已存在时直接关联。数据结构在 `OwhData`，服务商状态归一到 `OwhInboundStatus` / `OwhOutboundStatus`，费用名称按关键字归一到 `OwhFeeType`（`OwhMaps.feeType`）；HTTP 与 JSON 读取在 `OwhHttp`，错误统一为 `ecom.error.owh.*`。调用方保证不在数据库事务中调用 |
+| 已实现的服务商 | **谷仓** `GoodcangConnector`：OMS 开放接口 `/public_open/<模块>/<方法>`，请求头 `app-key` / `app-token`，V1 返回 `ask = Success`、费用流水（V2）返回 `code = 0`；创建入库单、出库单时 `verify = 1` 直接提交审核（否则停在草稿）；取消返回 `cancel_status` 2 拦截成功、3 拦截失败；仓租取按 SKU 的仓租明细。**万邑通** `WinitConnector`：`/openapi/service` 统一入口，用户签名 `sign`（两端为 token）与应用签名 `client_sign`（两端为 client_secret），授权需要万邑联账号、token、应用 Code、Client ID、Client Secret，`data` 字段按名称排序且不含空值；推送入库单另需头程产品编码；作废出库单后要再查状态，`VO` 才是已作废；费用每次最多查 2 天。**4PX 海外仓** `FourPxFb4Connector`：与 4PX 物流商相同的网关与 MD5 小写签名（公共参数在查询串），列表接口必须带创建时间区间（出库最长 30 天、入库 90 天，逐段往前查），状态 `E` 是异常而不是取消；费用只能逐单查询，没有仓租接口。三家都按官方文档实现、尚未用真实账号联调，需要核对的点写在各类注释中 |
 | 账号与映射 | `ecom_owh_account`：编码、名称、服务商、**自动同步**（`auto_sync`，关闭后定时任务都跳过该账号的库存、费用、出库、入库、退件、调拨，只能手工操作；演示 / 测试账号关闭）、授权（`CredentialCipher` 加密，只写不读，详情只返回 `hasCredentials`，保存时留空不修改，`DELETE /{id}/credentials` 清除）、测试环境、自定义接口地址、费用币种（服务商返回的费用没有币种时使用）、最近库存 / 费用同步时间与失败原因；「测试授权」拉取仓库列表。有入库 / 出库单的账号不能删除、不能更换服务商。`ecom_owh_warehouse` 仓库映射：系统仓库（唯一）→ 服务商仓库代码（可从服务商实时拉取仓库列表选择）、默认物流产品、**自动推送**（审核后由定时任务推送）、**不良品仓**（退件质检不良的转入，为空时报废出库）、收货地址（联系人、电话、州、城市、邮编、地址，海外仓之间调拨时作为收件信息）、状态；有单据的映射不能删除 / 改仓库。`ecom_owh_product` 物流产品：从服务商拉取（新增、更新名称，服务商已没有的停用），可设置**对应的物流渠道**与承运商名称（回传平台用） |
 | SKU 映射 | `ecom_owh_sku`（账号 + 物料唯一、账号 + 服务商 SKU 唯一），在账号的「SKU 映射」标签页维护（`/ecom/owh/account/{id}/skus`，权限 `ecom:owhAccount:mapping`）。推送入库 / 出库 / 退件 / 调拨时物料转为服务商 SKU；库存、费用、收货结果中的服务商 SKU 先按映射、再按物料编码识别物料（已映射到其他 SKU 的物料不再按编码识别） |
 | 库存同步与差异 | `ecom_owh_stock`（映射 × SKU 保留最近一次，服务商已没有的 SKU 删除）：定时任务每 2 小时或手工同步，SKU 按物料编码匹配物料（匹配不到的标「未匹配物料」）。列表并列显示 海外仓可用 / 在途 / 锁定、ERP 账面（系统仓库现存量）、ERP 在途（调入该仓库的在途调拨），**差异 = 海外仓（可用 + 锁定）− ERP 账面**（锁定的是已推送未出库的订单，ERP 中还在库），可只看差异。选中行「按海外仓调整」（`ecom:owhStock:adjust`）：按仓库汇总，盘盈生成一张其他入库、盘亏一张其他出库（已确认，来源单号 OWH-时间，收发类别「其他」） |
 | 入库（头程到海外仓） | `ecom_owh_inbound` / `_box` / `_item`，单号规则 `OWI`（`EcomOwhDocNos`）。从调入仓是海外仓的**头程货件**（草稿 / 审批中 / 已发运）或**在途调拨单**生成（`GET /ecom/owh/inbound/sources` 列出可用来源，同一来源只能有一张有效入库单）；装箱取货件的装箱信息（箱内平台 SKU 件数按货件明细的 数量 ÷ SKU 件数 折算为物料数量，折算不一致或没有装箱时全部放在第 1 箱），箱唛号 = 入库单号-三位箱号。草稿可修改头程承运商、运单号、运输方式、预计到仓和装箱（各物料合计必须与来源一致）→ 推送（ASN：参考号为入库单号，按箱 × SKU）→ 定时（每小时）/ 手工同步状态与各 SKU 收货数量（已推送 → 收货中 → 已收货）→ **收货完成后 ERP 签收来源单据**：货件调用 `EcomInboundService.receive`、调拨单调用 `WmsStockDocService.receive`，在途转为海外仓可用（日期取服务商完成日期，早于来源日期时取来源日期；货件还没发运时记录原因，发运后下次同步再签收）。实收少于发货数量时仍整单签收，差异在「海外仓库存」中调整 |
-| 出库（一件代发） | `ecom_owh_outbound`，单号规则 `OWO`。审单规则（或店铺默认发货仓）把发货仓指定为海外仓的订单审核后照常生成包裹，但**不在本地打单**：`EcomPackageService` 申请运单号时由 `OwhPackageGuard` 拦截（提示推送海外仓），已推送的包裹不能直接取消。「海外仓出库」的**待推送**标签页列出海外仓的待打单包裹，「推送海外仓」（包裹打单页面也可以）：物流产品按 指定 → 包裹物流渠道对应的产品 → 仓库映射的默认产品，出库单按物料汇总（SKU = 物料编码，申报价值 = 售价 × 件数），参考号为包裹号；失败记为**推送失败**并显示原因（同一包裹复用记录、记推送次数），可重推。定时任务每 15 分钟自动推送（映射开启自动推送、从未推送过的包裹）并同步处理中的出库单：服务商已出库且返回运单号 → 包裹写入承运商、运单号、运费（出库单已同步的操作费 + 尾程运费），按现有流程发货（逐单生成销售出库、成本、订单已发货，事务提交后回传平台）→ 已发货；发货失败（如 ERP 库存不足）保持已出库并记录原因，下次同步重试；包裹已在打单页面手工发货的直接记为已发货。**取消 / 截单**：推送失败的直接取消；已推送 / 截单中的调用服务商取消，服务商已开始作业时为截单中，之后同步结果；取消后包裹回到待推送，可选同时取消包裹（订单回到待审核）。包裹列表增加「海外仓出库」列（`GET /ecom/owh/outbound/by-packages`），订单详情显示该订单的海外仓出库单（`by-order/{orderId}`） |
-| 退件 | `ecom_owh_return` / `_item`，单号规则 `OWR`。从**退回仓库是海外仓**、待处理的退货退款单（`ecom_return`）生成（`GET /ecom/owh/return/sources`，同一退货单一张有效退件单），明细为物料数量（多件装折算、组合商品拆为组件），可填买家寄回的承运商与运单号 → 推送 → 定时（每小时）/ 手工同步收货质检结果（各 SKU 良品 / 不良品）→ **收货完成后 ERP 退货入库**：调用现有 `EcomReturnService.receive`（销售退货、红字应收、冲减订单成本，全部入海外仓），不良品再转入映射的不良品仓（已确认的普通调拨）或报废出库（`SCRAP`），单号记在 `defect_doc_no`；入库失败记录原因、下次同步重试。三家服务商都有退件接口（谷仓 `return_order/*`、万邑通 `createReturnOrder` / `queryReturnOrder`、4PX `fu.wms.return.*`），按文档实现待核对；草稿可取消（推送后需在服务商后台作废） |
+| 出库（一件代发） | `ecom_owh_outbound`，单号规则 `OWO`。审单规则（或店铺默认发货仓）把发货仓指定为海外仓的订单审核后照常生成包裹，但**不在本地打单**：`EcomPackageService` 申请运单号时由 `OwhPackageGuard` 拦截（提示推送海外仓），已推送的包裹不能直接取消，平台取消了已推送的订单时订单挂起、不关闭，由人工到「海外仓出库」取消。「海外仓出库」的**待推送**标签页列出海外仓的待打单包裹，「推送海外仓」（包裹打单页面也可以）：物流产品按 指定 → 包裹物流渠道对应的产品 → 仓库映射的默认产品，出库单按物料汇总（SKU = 物料编码，申报价值 = 售价 × 件数），参考号为包裹号；失败记为**推送失败**并显示原因（同一包裹复用记录、记推送次数），可重推。定时任务每 15 分钟自动推送（映射开启自动推送、从未推送过的包裹）并同步处理中的出库单：服务商已出库且返回运单号 → 包裹写入承运商、运单号、运费（出库单已同步的操作费 + 尾程运费），按现有流程发货（逐单生成销售出库、成本、订单已发货，事务提交后回传平台）→ 已发货；发货失败（如 ERP 库存不足）保持已出库并记录原因，下次同步重试；包裹已在打单页面手工发货的直接记为已发货。**取消 / 截单**：推送失败的先按参考号确认服务商没有创建（已创建的一并作废，服务商暂时不可用时不能取消），再取消；已推送 / 截单中的调用服务商取消，服务商已开始作业时为截单中，之后同步结果；取消后包裹回到待推送，可选同时取消包裹（订单回到待审核）。包裹列表增加「海外仓出库」列（`GET /ecom/owh/outbound/by-packages`），订单详情显示该订单的海外仓出库单（`by-order/{orderId}`） |
+| 退件 | `ecom_owh_return` / `_item`，单号规则 `OWR`。从**退回仓库是海外仓**、待处理的退货退款单（`ecom_return`）生成（`GET /ecom/owh/return/sources`，同一退货单一张有效退件单），明细为物料数量（多件装折算、组合商品拆为组件），可填买家寄回的承运商与运单号 → 推送 → 定时（每小时）/ 手工同步收货质检结果（各 SKU 良品 / 不良品）→ **收货完成后 ERP 退货入库**：调用现有 `EcomReturnService.receive`（销售退货、红字应收、冲减订单成本，全部入海外仓），不良品再转入映射的不良品仓（已确认的普通调拨）或报废出库（`SCRAP`），单号记在 `defect_doc_no`；入库失败记录原因、下次同步重试。三家服务商都有退件接口（谷仓 `return_order/*`、万邑通 `rma.returnGoodsOrder.*`、4PX `re.grs.*`），推送时带上原出库单在服务商的单号与寄件人；万邑通只接受由它发出的订单的退件 |
 | 海外仓调拨 | `ecom_owh_transfer` / `_item`，单号规则 `OWT`。海外仓之间、海外仓与本地仓之间（两个都是本地仓提示用库存调拨）。**提交**：调出仓是海外仓时向调出服务商推送调拨出库单（B2B 出库，收件人为调入仓地址：海外仓取映射的收货地址，本地仓取仓库地址）→ 调出仓处理中；调出仓是本地仓时直接生成 ERP 在途调拨单 → 在途。**同步**：调出服务商已出库 → 生成并确认 ERP 在途调拨单（来源单号为调拨单号，记运单号）→ 在途；调入仓是海外仓时由在途调拨单生成海外仓入库单（来源为调拨单，调入账号开启自动同步时立即推送，否则草稿，同步调拨单时推送），入库单收货完成、ERP 调拨收货后（入库单签收事件 `InboundReceivedEvent`）调拨单为已收货；调入仓是本地仓时「确认收货」调拨收货。**取消**：草稿直接取消，调出仓处理中的取消调出服务商的出库单（服务商已开始作业时提交截单，之后同步结果） |
-| 推送后取消 | 已推送、服务商还没有收货的入库单 / 退件单可以「取消」：调用服务商取消接口（事务之外），成功后为已取消。谷仓（`inbound_order/cancel_grn`、`return_order/cancel_return_order`）、4PX（`fu.wms.inbound.cancel`、`fu.wms.return.cancel`）两种都支持；万邑通支持入库单（`voidInboundOrder`），公开文档中没有作废退件单的接口——能力中没有 `CANCEL_RETURN`，页面不显示「取消」而显示「标记已作废」，并提示到服务商后台作废后再标记（`POST /{id}/void`，只改本地状态，备注作废原因）。取消 / 作废后 ERP 来源单据保持原状态（头程货件 / 调拨单仍在途、退货单仍待处理），可以重新生成并推送；调入海外仓的调拨单在入库单被取消后，同步时由同一张在途调拨单重新生成入库单。已开始收货的不能取消 |
+| 推送后取消 | 已推送、服务商还没有收货的入库单 / 退件单可以「取消」：调用服务商取消接口（事务之外），成功后为已取消。谷仓（`inbound_order/del_grn`、`return_order/discard`）、万邑通（`winit.wh.inbound.voidOrder`、`rma.returnGoodsOrder.voidOrder`）、4PX（`fu.wms.inbound.cancel`、`re.grs.rma.cancel`）两种都支持；没有取消接口的服务商页面显示「标记已作废」，到服务商后台作废后再标记（`POST /{id}/void`，只改本地状态，备注作废原因）。取消 / 作废后 ERP 来源单据保持原状态（头程货件 / 调拨单仍在途、退货单仍待处理），可以重新生成并推送；调入海外仓的调拨单在入库单被取消后，同步时由同一张在途调拨单重新生成入库单。已开始收货的不能取消 |
 | 按实收收货与收货差异 | `ecom_owh_diff`（`EcomOwhDiffService`），页面「收货差异」（527）。入库单、退件单、调拨单都按**实收**收货，实收与单据数量不一致的物料逐条记录（单据数量、实收、差异、原因、关联单据），差异出入库单号记在差异上：**入库单 / 调拨单**——ERP 的在途调拨只能整单收货（保证在途存货金额、凭证一致），所以整单收货后同时把短少数量其他出库（收发类别其他，备注「差异出库待处理」）、溢收数量其他入库，收货仓库存等于实收；入库单的实收同时写回头程货件明细的已收数量，差异关联头程货件；调入本地仓的调拨「确认收货」时逐物料填写实收与差异原因。**退件单**——收货前把 ERP 退货单各行改为实收件数（单品按多件装折算，组合商品按各组件能凑成的整套数，凑不成整套的零散组件其他入库），销售退货、红字应收、冲减成本只按实收，全部没收到时不入库（退货单保持待处理）。**处理**（`POST /ecom/owh/diff/{id}/handle`，权限 `ecom:owhDiff:handle`）：短少的「确认损耗」（必须有原因；调拨为调出方损耗，入库为头程货件损耗，差异出库保留）或「找回补收」（补收数量其他入库到收货仓），溢收的「确认溢收」；各单据详情显示自己的差异 |
 | 费用 | `ecom_owh_fee`（账号 + 服务商流水号唯一，没有流水号时按内容取摘要）：定时任务每天同步最近 7 天，或按账号、日期区间手工同步；本位币按费用日期所在月的汇率（`ExchangeRateProvider`，没有汇率时报错）。按关联单号匹配出库单（服务商单号 / 出库单号 / 包裹号）或入库单，**入账**（`ecom_owh_fee_alloc` 记录去向）：出库单的**操作费、尾程运费**——包裹已发货的按订单本位币金额分摊加到订单物流成本（`shipping_cost`）并重算利润（利润报表的尾程运费）；还没发货的待入账，发货时作为包裹运费；**仓租、入库费**等按 SKU 的费用按费用当月从该仓库发出的销量分摊到 店铺 × 平台 SKU（当月没有销量时平均分到映射该物料的在线商品），利润报表作为仓储费（仓租）/ 入库配置费 / 其他费用扣除（`EcomProfitMapper.selectAllocations`、看板 `selectAllocationByDay` 合并了 `order_id` 为空的分摊行）；入库单的费用没有 SKU 时计入来源货件的店铺；都归属不了的为「无法归属」，补充在线商品映射后可「重新入账」。页面按类型汇总并可查看每条费用的入账明细 |
 
@@ -778,9 +905,33 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 **演示数据**：`owh/demo/OwhDemoContributor`（order 130）：谷仓美国（映射「美国海外仓（洛杉矶）」）、万邑通英国（新建「万邑通英国仓（伯明翰）」）两个测试环境账号（**关闭自动同步**，定时任务不会请求服务商，页面上不出现连接失败）与物流产品，万邑通账号 3 个物料使用自己的 SKU（`WN-` + 物料编码），英国仓设置了不良品仓与收货地址；国内仓发往海外仓的在途调拨与 TikTok 美国店的头程货件生成入库单（已收货并已转可用、收货中、已推送、草稿，其中英国仓一批少收 1 件，产生一条待处理的收货差异）；审单规则「美国 / 英国订单走海外仓」与 Shopify、eBay 店铺近两周的美国 / 英国订单，推送后分别为已发货（自动出库、回传）、已推送、截单中、已取消、推送失败和待推送；已发货出库单的尾程运费与操作费（计入订单物流成本）、未发货出库单的操作费（待入账）、近 4 个月各 SKU 的仓租；已发货订单的退货生成退件单（已收货含不良品：英国仓转入不良品仓、美国仓多件时报废出库，已推送，草稿）；海外仓调拨（美国到英国海外仓在途、英国海外仓到国内仓调出仓处理中、国内仓到英国海外仓已收货、草稿）；按 ERP 账面生成的库存快照（含锁定、在途，几个 SKU 有盘盈 / 盘亏，另有一个系统没有的退货 SKU）。演示中不调用服务商，推送 / 同步的结果经 `EcomOwhInboundService.applyRemote`、`EcomOwhOutboundService.applyState`、`EcomOwhReturnService.applyRemote`、`EcomOwhTransferService.recordPushed` / `applyOutState` 写入（服务商回调也可以用这些方法），之后的出库、回传、入账都走正常流程。
 
-**测试**：`EcomOverseasWarehouseTests`（本地 HTTP 服务模拟谷仓、万邑通、4PX：万邑通 / 4PX 签名由模拟服务重新计算核对、谷仓请求头、授权只写不读与缺少授权的提示；库存同步、差异、盘盈 / 盘亏调整、服务商已没有的 SKU；货件生成入库单、修改装箱、推送报文、部分收货与收货完成后 ERP 签收（定时任务以系统身份执行）；审单规则指定海外仓的订单不能本地打单、推送失败与重推、同步拿到运单号后自动发货回传、已推送的包裹不能直接取消、直接取消与截单；费用去重、计入订单物流成本与利润、未发货的待入账在发货时作为运费、仓租分摊到店铺 SKU 并出现在利润报表的仓储费中；关闭自动同步的账号被库存、出库定时任务跳过而手工同步照常；SKU 映射在库存识别、出库报文、入库明细中的转换与唯一性；退件推送、质检结果同步后 ERP 退货入库与不良品转入不良品仓；海外仓之间调拨的 B2B 出库报文、出库后在途、调入入库单收货后已收货，海外仓到本地仓确认收货，本地仓到海外仓直接在途，取消；入库单少收后按实收入库、差异出库、头程货件记实收、差异处理（确认损耗需原因、找回补收、不能重复处理）；退件少收时退货单按实收生成销售退货；调入本地仓按实收确认收货与调出方损耗；已推送入库单 / 退件单的接口取消、标记已作废、重新生成，已开始收货的不能取消，万邑通退件没有取消接口的提示）。
+**测试**：`EcomOverseasWarehouseTests`（本地 HTTP 服务模拟谷仓、万邑通、4PX：万邑通 / 4PX 签名由模拟服务重新计算核对、谷仓请求头、授权只写不读与缺少授权的提示；库存同步、差异、盘盈 / 盘亏调整、服务商已没有的 SKU；货件生成入库单、修改装箱、推送报文、部分收货与收货完成后 ERP 签收（定时任务以系统身份执行）；审单规则指定海外仓的订单不能本地打单、推送失败与重推、同步拿到运单号后自动发货回传、已推送的包裹不能直接取消、直接取消与截单；费用去重、计入订单物流成本与利润、未发货的待入账在发货时作为运费、仓租分摊到店铺 SKU 并出现在利润报表的仓储费中；关闭自动同步的账号被库存、出库定时任务跳过而手工同步照常；SKU 映射在库存识别、出库报文、入库明细中的转换与唯一性；退件推送、质检结果同步后 ERP 退货入库与不良品转入不良品仓；海外仓之间调拨的 B2B 出库报文、出库后在途、调入入库单收货后已收货，海外仓到本地仓确认收货，本地仓到海外仓直接在途，取消；入库单少收后按实收入库、差异出库、头程货件记实收、差异处理（确认损耗需原因、找回补收、不能重复处理）；退件少收时退货单按实收生成销售退货；调入本地仓按实收确认收货与调出方损耗；已推送入库单 / 退件单的接口取消、标记已作废、重新生成，已开始收货的不能取消；推送响应丢失后重推与取消都不会重复发货）；`OwhConnectorsTest`（lemon-ecom 单元测试）核对三家服务商的报文字段与状态映射。
 
 说明：组合商品按组件物料出库 / 退件（海外仓按物料 SKU 管理库存）；入库单 / 调拨单的「按实收」在 ERP 中表现为「在途调拨整单收货 + 同时差异出入库」，在途存货金额与凭证保持一致。
+
+### 报关资料与货代询价
+
+代码在 `modules/ecom/customs`（报关）和 `modules/ecom/freight`（询价），各自有 `*MapperConfig` 登记 Mapper；前端 `views/ecom/customs-info`、`customs-doc`、`customs-refund`、`freight-rfq` 和免登录页 `views/freight-quote`；语言包 `ecomCustoms.js`、`ecomRfq.js`。单据编号：报关单据 `BGD`（`EcomCustomsDocNos`）、头程询价单 `XJ`（`EcomFreightDocNos`）。
+
+| 功能 | 说明 |
+| --- | --- |
+| 物料报关信息 | `ecom_material_customs`（每个物料一条，不改物料表）+ `ecom_material_customs_dest`（目的国 HS 编码与关税率）。申报单价按**报关单位**，`unit_ratio` 为 1 物料单位等于多少报关单位；净重、毛重按物料单位。可以只保存一部分，生成单据时再检查。Excel 导入按物料编码新增或更新，空单元格保留原值，目的国编码写成一列 `US:8504409550:25;DE:85044090:3.7`；列表导出的列与导入模板相同。有报关信息的物料不能删除 |
+| 报关单据 | `ecom_customs_doc` 及 `_inbound`（货件）、`_item`（商品行）、`_detail`（物料明细）、`_box`（装箱明细）。由一个或多个头程货件生成，计算在 `CustomsDocBuilder`（纯计算）：按 HS 编码 + 中文品名合并（报关单位、原产国不同时不能相加，分开列）；净重 = 数量 × 单件净重；毛重取各箱毛重，混装箱按箱内物料的重量占比分摊，箱数计入占比最大的一行；没有装完箱或有箱没填毛重时取货件表头并给出提示；申报币种不同的按当月记账汇率折算。`POST /ecom/customs-doc/preview` 返回缺少资料的物料和字段，缺少时不能生成。**保存的是快照**，之后修改资料、货件不影响，草稿可「重新取数」。一个货件只能在一张未取消的单据中。状态 `CustomsStatus`：草稿 → 已申报 → 已放行，已申报可退回草稿，草稿、已申报可取消 |
+| 打印与导出 | 报关草单 `ecom.customsDeclaration`、商业发票 `ecom.commercialInvoice`、出口装箱单 `ecom.exportPackingList`、申报要素表 `ecom.declareElements`，都由 `customs-doc/customsPrint.js` 从同一份快照组装；导出 Excel 为一个文件、每种单据一个工作表（`utils/excel.js` 的 `writeWorkbook`） |
+| 出口退税测算 | `GET /ecom/customs-doc/refund`：按申报日期统计已申报、已放行的单据，可退税额 = 数量 × 不含税采购单价 × 退税率（快照）。采购单价取申报日期前（最早到统计起始日前一年）已勾稽增值税专用发票的采购入库均价（`RefundBasis.INVOICE`），没有时用物料参考成本并标注（`REF_COST`）；缺成本或退税率的物料不计入。只供参考，不做申报 |
+| 货代询价 | `ecom_freight_rfq`（询价单）、`ecom_freight_rfq_supplier`（物流商与报价链接）、`ecom_freight_quote`（报价）。由头程货件 / 发货计划带出或手工填写，货物性质按物料的带电、带磁自动带出。状态 `FreightRfqStatus`：草稿 → 询价中（生成链接，货物信息不能再改，可以追加物流商、调整截止时间）→ 已选定；未选定前可取消 |
+| 比价与写回 | `EcomFreightQuoteService`：计费重按 `FreightChargeMode`（毛重；体积重与毛重取大；整票），总价 = 单价 × 计费重 + 附加费，按当月汇率折算本位币；没有汇率的报价排在最后、不能选定。选定时固定计费重、汇率、总价。写回调用 `EcomInboundService.applyFreight`：更新运费、承运商、物流渠道（不选时按供应商 + 渠道名匹配），草稿直接更新，已发运的按补录费用重新分摊单件头程成本；一张询价单只写回一个货件，写回后不能撤销选定 |
+
+**免登录报价接口** `/ecom/public/freight-quote`（GET 查看、PUT 提交，`SecurityConfig` 放行），改动时注意：
+
+- 令牌为 `SecureRandom` 32 字节，明文只在生成时返回一次，库中只存 SHA-256；页面地址为 `/freight-quote#令牌`，放在 `#` 之后、请求时走 `X-Quote-Token` 请求头，不进访问日志、Referer 和操作日志。链接在截止时间后 3 天失效，可撤销、重新生成（原链接失效）。
+- 格式不对、不存在、过期、撤销、租户停用一律返回 `ecom.error.freight.linkInvalid`。按哈希跨租户查找（只取租户与 ID）后，用 `TenantContext.callAs` 进入所属租户，再由 `EcomStoreScope.unrestricted` 排除访问者自己登录状态的影响。
+- 返回 `FreightViews.PublicRfq`：不含店铺、来源单据、内部备注、其他物流商和选定结果；内部代录的报价也不显示给物流商。新增字段时先确认可以对外。
+- `FreightPublicGuard`：每个 IP 每分钟 120 次请求、20 次提交（按实例计数），请求体不超过 64 KB；每个物流商最多 10 个渠道报价。保存时锁定询价单，与选定、取消互斥。
+
+数据权限：询价单按来源单据的店铺过滤，手工询价（没有店铺）都可见；报关单据可以跨店铺，包含不可见店铺的货件时整张不可见（`ecom_customs_doc_inbound.owner_store_id`）。
+
+权限：`ecom:customsInfo:list/add/edit/remove/import`、`ecom:customsDoc:list/add/edit/remove/declare`（申报、放行、退回、取消）、`ecom:customsRefund:list`、`ecom:freightRfq:list/add/edit/remove/invite/quote/award/apply`。测试 `EcomCustomsTests`、`EcomFreightRfqTests`。
 
 ### 演示数据
 
@@ -809,15 +960,15 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 生成物料 | 审批通过时按项目的名称、品类、品牌、参考成本 = 预估采购价新建物料（编码按物料编码规则，单位默认「个」），图片复制为物料图片（`WmsMaterialImageService.copyFromUrls`）；物料被删除后可在项目中重新生成（可指定编码、单位、规格）。详情中「创建刊登草稿」直接打开刊登中心的新建刊登（`views/ecom/publish/CreateDraftModal`，带出物料与标题，保存后进入刊登中心），「新建在线商品」跳到在线商品并打开新增表单带出该物料（`/ecom/listing?newMaterialId=`） |
 | 开发看板 `/ecom/dev-board` | `GET /ecom/dev/project/board`：每个状态一列（项目数 + 最近更新的 200 张卡片），卡片显示图片、平台站点、目标售价、试算利润率（≥15% 绿、<15% 橙、负数红）、样品合格 / 全部、负责人。拖拽改状态：可手工流转的状态之间移动（放弃要填原因），拖到「待审批」为提交审批，从「待审批」拖到「已通过 / 已驳回」为手工审批（没有发起流程时）；不允许的列在拖动时变灰 |
 | 利润试算 `/ecom/profit-calc` | `EcomProfitCalcService` 解析参数后由纯计算的 `ProfitCalculator` 计算（详情中的「利润试算」页签复用同一组件 `ProfitCalculator.vue`，参数变化自动重算）。收入 = 售价 × 汇率；税费：VAT / GST 为价内税 = 售价 − 售价 ÷ (1 + 税率)，销售税由平台代收不计；佣金 = max(售价 × 佣金率, 最低佣金) + 每单固定费；广告 = 售价 × 广告占比；退货损失 = 售价 × 退货率；配送费 / 尾程运费手填，亚马逊可勾选「FBA 自动估算」——按「FBA 费用核查」中维护的站点尺寸分段与费率（`FbaRateService.quote`），该站点没有维护时美国站用内置估算 `FbaFeeEstimator`（按尺寸分段：小号标准 / 大号标准 / 大件 / 超大件，发货重量取实重与体积重 ÷ 139 的较大者，售价低于 10 美元按低价 FBA 减免）；头程：按物流渠道费率（`EcomLogisticsService.estimate`，目的国 = 站点国家，UK → GB）、每公斤单价或每立方米单价，计费重 = 海运按实重、其他按 max(实重, 长 × 宽 × 高 ÷ 6000)，或手填单件头程；关税 = 采购价 × 关税率。利润 = 收入 − 站点费用 × 汇率 − (采购价 + 头程 + 关税 + 其他成本)，利润率 = 利润 ÷ 收入，ROI = 利润 ÷ 落地成本；**保本价**、**目标利润率的建议售价**对售价二分求解（配送费随售价变化时也成立，向上取到分），无法达到时提示。没有填写的佣金率 / 最低佣金 / 固定费按「佣金费率」匹配，币种按佣金费率 → 站点（`DevMarketplaces`），汇率取当月汇率（`ExchangeRateProvider`，没有时报错 `ecom.error.dev.exchangeRateMissing`），税率按佣金费率上的默认 VAT → 「税务」中站点国家的启用税率 → 不计税（`GET /defaults` 供页面显示为占位值）。结果含本位币与站点币种的成本明细、占收入比例、计费重、FBA 分段与提示。**多平台对比**（`POST /compare`，最多 12 个）：同一产品在多个平台 / 站点按各自的佣金、币种、汇率、税率试算，售价留空时按目标利润率反算，某个平台失败（如没有汇率）只在该行提示。**试算方案** `ecom_profit_scheme`：保存时服务端重新试算并保存参数 JSON 与结果摘要（列表不返回参数），可载入；在开发项目中保存的方案回写项目的试算利润与利润率 |
-| 佣金费率 | `ecom_commission_rate`：平台 × 站点（空为全部站点）× 类目（空为默认）唯一，佣金率、单件最低佣金、每单固定费（站点币种）、币种、默认 VAT；匹配顺序 站点 + 类目 → 站点 → 全部站点 + 类目 → 全部站点。内置常见平台的默认值（亚马逊美 / 加 / 墨 / 英 / 德 / 法 / 意 / 西 / 日 / 澳、eBay、沃尔玛、TikTok、Shopee、Lazada、速卖通、Shopify、美客多、Ozon、Temu），新租户由 `DevTenantInitializer` 复制，可修改 |
+| 佣金费率 | `ecom_commission_rate`：平台 × 站点（空为全部站点）× 类目（空为默认）唯一，佣金率、单件最低佣金、每单固定费（站点币种）、币种、默认 VAT；匹配顺序 站点 + 类目 → 站点 → 全部站点 + 类目 → 全部站点。内置常见平台的默认值（亚马逊美 / 加 / 墨 / 英 / 德 / 法 / 意 / 西 / 日 / 澳、eBay、沃尔玛、TikTok、Shopee、Lazada、速卖通、Shopify、美客多、Ozon、野莓、Temu），新租户由 `DevTenantInitializer` 复制，可修改 |
 | 1688 账号 `/ecom/ali1688-account` | `ecom_1688_account`：AppKey、AppSecret 与令牌由 `CredentialCipher`（AES-256-GCM，与店铺授权同一密钥）加密保存、不返回前端（只返回 `secretSet` / `authorized`），默认收货地址（一键下单使用），默认账号，自定义网关地址（联调用）。**OAuth**：`POST /{id}/authorize-url` 生成 `https://auth.1688.com/oauth/authorize?client_id&site=1688&redirect_uri&state` 授权页，回调 `GET /api/ecom/oauth/callback/alibaba1688`（与店铺回调同一放行前缀，`Ali1688OAuthController`，state 带租户、账号、过期时间并签名，前缀 `A1688` 与店铺 state 区分）用授权码换取令牌（`system.oauth2/getToken`，`need_refresh_token=true`），保存 memberId、登录名、令牌与过期时间；调用接口前访问令牌 10 分钟内过期时用刷新令牌自动刷新，也可手动刷新 / 清除授权；最近一次失败原因显示在账号上。有采购单的账号不能删除 |
 | 1688 货源 `/ecom/ali1688-offer` | `ecom_1688_offer`（一个物料一个货源）：粘贴 1688 链接（`detail.1688.com/offer/{offerId}.html`、`m.1688.com/offer/…`、`offerId=`，链接中带 specId / skuId 时一并识别）或商品 ID，有已授权账号时调用商品详情（`alibaba.cross.productInfo`）选择规格，保存标题、主图、规格属性、单位、价格（规格价，没有规格时取起批价）、阶梯价、起批量、库存、卖家登录名与名称；没有账号时手工填写。对应供应商（采购订单的供应商）、数量换算（1 个 1688 单位 = 多少物料单位）、价格提醒阈值（%）。**同步价格库存**（手动或定时任务 `ecom.ali1688PriceSync`，每天 7 点，最久未同步的优先，最多 500 个）：价格变动写 `ecom_1688_price_log`（原价、新价、幅度），幅度不小于阈值（未设置时任何变动）标记待确认并进首页待办，确认后清除；同步失败（如下架）记在货源上 |
-| 一键下单与 1688 采购单 `/ecom/ali1688-order` | 采购订单详情的「1688 采购」页签（`Ali1688PoPanel`）或 1688 采购单页面「从采购订单下单」：预览（`GET /preview/{poId}`）把已审核 / 部分入库的采购订单中未入库的明细按物料货源换算下单数量（未入库数量 ÷ 换算，向上取整，低于起批量时提示），按卖家拆单；没有货源、已全部入库、已下过单（未取消）的明细列出不下单。下单（`POST /ecom/1688/order`）逐个卖家调用 `alibaba.trade.fastCreateOrder`（flow=general、账号收货地址、cargoParamList、买家留言、outOrderId = 采购订单号-序号，不在事务中），成功的保存为 `ecom_1688_order` / `_item`（实付、运费，状态待付款），失败的卖家列出原因（账号上记录）；采购订单的外部单号回写为 `1688:第一个订单号`（多张时加 `+张数`，已被其他来源占用时不覆盖，取消后重新计算）。**同步**（手动 / 批量 / 定时任务 `ecom.ali1688OrderSync` 每小时同步未结束的订单）：`alibaba.trade.get.buyerView` 取状态（`Ali1688OrderStatus`，字典 `ecom_1688_order_status`：待付款 / 待发货 / 待收货 / 已收货 / 交易成功 / 已取消 / 交易终止，保留原始状态）、实付（含运费）、货款、运费、下单 / 付款 / 发货 / 收货时间、物流公司与单号，有运单时取物流轨迹（`getLogisticsTraceInfo.buyerView`）；待付款的可合并获取支付链接（`alibaba.alipay.url.get`，同一账号）打开 1688 收银台，或取消（`alibaba.trade.cancel`）。采购订单页签中显示本订单的 1688 采购单与实付合计，首页待办「待付款的 1688 采购单」 |
+| 一键下单与 1688 采购单 `/ecom/ali1688-order` | 采购订单详情的「1688 采购」页签（`Ali1688PoPanel`）或 1688 采购单页面「从采购订单下单」：预览（`GET /preview/{poId}`）把已审核 / 部分入库的采购订单中未入库的明细按物料货源换算下单数量（未入库数量 ÷ 换算，向上取整，低于起批量时提示），按卖家拆单；没有货源、已全部入库、已下过单（未取消）的明细列出不下单。下单（`POST /ecom/1688/order`）逐个卖家调用 `alibaba.trade.fastCreateOrder`（flow=general、账号收货地址、cargoParamList、买家留言、同一商品规格的多行合并数量；outOrderId = 采购订单号-商品内容摘要-第几次下单，没有收到响应而重试时不变，1688 据此幂等；不在事务中），成功的保存为 `ecom_1688_order` / `_item`（实付、运费，状态待付款），失败的卖家、部分没有下单成功的商品列出原因（账号上记录），可以再次下单；采购订单的外部单号回写为 `1688:第一个订单号`（多张时加 `+张数`，已被其他来源占用时不覆盖，取消后重新计算）。**同步**（手动 / 批量 / 定时任务 `ecom.ali1688OrderSync` 每小时同步未结束的订单）：`alibaba.trade.get.buyerView` 取状态（`Ali1688OrderStatus`，字典 `ecom_1688_order_status`：待付款 / 待发货 / 待收货 / 已收货 / 交易成功 / 已取消 / 交易终止，保留原始状态）、实付（含运费）、货款、运费、下单 / 付款 / 发货 / 收货时间、物流公司与单号，有运单时取物流轨迹（`getLogisticsTraceInfo.buyerView`，查不到轨迹不影响状态和运单号）；待付款的可合并获取支付链接（`alibaba.alipay.url.get`，同一账号）打开 1688 收银台，或取消（`alibaba.trade.cancel`）。采购订单页签中显示本订单的 1688 采购单与实付合计，首页待办「待付款的 1688 采购单」 |
 | 签名 | `Ali1688Signer`：签名因子 `param2/1/{namespace}/{name}/{appKey}` + 除 `_aop_signature` 外全部参数（含 `access_token`、`_aop_timestamp`）各自拼成 key + value 后按字典序排序拼接，以 AppSecret 做 HMAC-SHA1，转大写十六进制 |
 
 **权限**：`ecom:devProject:list/add/edit/remove/approve/material`、`ecom:profitCalc:list/save/rate`（开发项目详情中的试算按 `ecom:devProject:list` / `edit` 也可使用）、`ecom:ali1688Account:list/edit`、`ecom:ali1688Offer:list/edit/sync`、`ecom:ali1688Order:list/create/sync/cancel`；电商运营全部（审批除外），采购员利润试算与 1688 采购全部，总经理查看全部并可审批开发项目，普通用户只读。字典 350–353：`ecom_dev_status`、`ecom_dev_sample_result`、`ecom_1688_order_status`（系统字典）、`ecom_dev_source`（业务字典）。引用检查 `DevReferenceChecker`：物料被货源 / 1688 采购单引用、供应商被样品 / 货源引用、用户是开发负责人时不能删除；合并供应商时样品与货源改指向保留的供应商（开发项目生成的物料被删除不阻止，可重新生成）。
 
-**需要用真实 1688 账号核对**（见 `Ali1688Client` 类注释）：应用需申请跨境采购与交易相关 API 权限，商品详情接口在不同解决方案中可能是 `alibaba.product.simple.get` 或 `alibaba.cross.productInfo`（返回在 `productInfo` 或 `result.productInfo`）；`fastCreateOrder` 返回的 `totalSuccessAmount`、`postFee` 按文档为「分」，订单详情的金额为「元」；`addressParam` 需要 1688 能识别的省市区文本（或 districtCode），单规格商品不传 specId；令牌有效期与 `refresh_token_timeout` 格式；业务错误的返回形式（HTTP 400 / 401 的 `error_code` 或 200 且 `success=false`）。FBA 内置估算为 2024 年美国站标准费率，以「FBA 费用核查」中维护的费率为准。
+**需要用真实 1688 账号核对**（见 `Ali1688Client` 类注释）：应用需申请采购解决方案与交易、物流相关 API 权限，`alibaba.cross.productInfo` 要求先建立跨境铺货关系；同一个 `outOrderId` 重复下单时返回原订单还是报错；`addressParam` 需要 1688 能识别的省市区文本（或 districtCode），单规格商品不传 specId；令牌有效期；业务错误的返回形式（HTTP 400 / 401 的 `error_code` 或 200 且 `success=false`）。FBA 内置估算为 2024 年美国站标准费率，以「FBA 费用核查」中维护的费率为准。
 
 **演示数据**：`dev/demo/DevDemoContributor`（order 160）：16 个开发项目覆盖全部状态（亚马逊美 / 英 / 德 / 日站、TikTok、沃尔玛、eBay、Temu），每个带 Java2D 示意图，打样中及之后的有两条样品记录（不合格 / 合格或待评估），有售价的保存试算方案并回写试算利润率，已通过的经审批生成了物料，驳回 / 放弃带原因，流转记录分布在最近两个月；同一款充电宝在美 / 德 / 日站、沃尔玛、TikTok 的独立试算方案；一个填好收货地址、未授权的 1688 账号（不会调用真实接口）；约 34 个演示商品关联 1688 货源（价格、起批量、库存、三档阶梯价，三分之一有历史调价，部分待确认）；从演示采购订单生成的 1688 采购单（交易成功含完整物流轨迹、已收货、待收货、待发货、待付款，以及一张取消后重新下单的记录），并回写采购订单外部单号。
 
@@ -858,6 +1009,68 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 - 演示数据：`AutoDemoContributor`（order 190）从模板创建 12 条启用的规则（限定演示店铺）和 2 条自定义规则（且 / 或条件、停用的 Webhook），用演示数据中的真实对象生成近 14 天的执行日志（成功、部分成功、失败、防抖跳过、条件不满足、达到上限）和待办；日志只是历史记录，不实际执行动作。
 - 测试：`EcomAutomationTests`（目录与模板、校验与密钥加密、条件且 / 或与范围、订单写入后异步执行与 Webhook 签名重试、单个动作失败不影响其他与重试、防抖与上限、调价 / 仅建议、采购计划、广告动作、新差评建工单、监控预警、试运行无副作用、扫描类立即执行）。
+
+### 亚马逊消息通知
+
+代码在 `ecom/notify`，接口 `/ecom/amz-notify`，页面 `views/ecom/amz-notify`（菜单「运营管理 → 店铺管理 → 亚马逊通知」，权限 `ecom:amzNotify:*`），语言包 `ecomNotify.js`。亚马逊把变化投递到卖家自己的 SQS 队列，系统每分钟收取一次，订单、报告、报价、库存不必等定时同步。
+
+- **队列**（`ecom_amz_notify_channel`，每个店铺一个）：队列 ARN、区域、访问密钥（`CredentialCipher` 加密，只写不读）。队列必须是标准队列，访问策略允许亚马逊账号 `437568002678` 执行 `sqs:SendMessage`、`sqs:GetQueueAttributes`；访问密钥只需要该队列的 `sqs:ReceiveMessage`、`sqs:DeleteMessage`、`sqs:GetQueueAttributes`。SaaS 模式下不同租户不能共用一个队列（通知只会被先收取的租户处理）。
+- **目的地与订阅**（`AmazonNotificationsClient`，Notifications API v1）：目的地、取消订阅是免授权接口，用 `client_credentials` + `sellingpartnerapi::notifications` 换取令牌（`AmazonSpConnector.grantlessHeaders`），创建订阅用店铺授权。订阅属于卖家账号，同一账号的多个站点店铺配置一个队列即可；该类型已投递到其他目的地时不接管，提示先取消。`LISTINGS_ITEM_STATUS_CHANGE` 亚马逊只支持 EventBridge，订阅后要在 AWS 中关联合作伙伴事件源，并建规则转发到同一个队列（报文外层的 `detail` 会自动去掉）。
+- **SQS**：没有引入 AWS SDK，`SqsClient` 直接用 JSON 协议，`AwsSigV4` 签名（`AwsSigV4Tests` 用 AWS 公开的签名测试向量验证）。长轮询只等 1 秒，队列取空即结束。
+- **处理**（`AmzNotificationService`，定时任务 `ecom.amzNotifyPoll`）：按通知 ID 去重写入 `ecom_amz_notification` → 按店铺 + 类型合并交给 `AmzNotificationHandler` → 处理完成才从队列删除。店铺按通知中的卖家 ID + 站点 ID 查找（`AmzStoreLocator`）；失败的隔 2、4、8、16 分钟重试，5 次后只能在页面重新处理；`latestOnly` 的类型同一对象只处理最新的一条（SQS 不保证顺序）。日志默认保留 30 天（`ecom.amzNotifyClean`）。
+
+| 通知 | 处理 |
+|---|---|
+| ORDER_CHANGE | `EcomSyncService.sync` 增量同步：同一批每个店铺只同步一次，距离上次同步不到 3 分钟时推迟（searchOrders 限速），事件之后已同步过的不再同步 |
+| ANY_OFFER_CHANGED | 写竞品价格快照（`EcomCompetitorPriceService.saveApi`），更新 ASIN 监控的卖家数、售价，卖家数增加时按跟卖预警 |
+| REPORT_PROCESSING_FINISHED | 立即 `AmzReportService.poll`，非本系统创建的报告忽略 |
+| FEED_PROCESSING_FINISHED | 立即查询 VAT 发票上传的结果，非本系统提交的忽略 |
+| FBA_INVENTORY_AVAILABILITY_CHANGES | 按站点更新平台仓库存快照和 FBA 库存健康的数量 |
+| LISTINGS_ITEM_STATUS_CHANGE | 更新在线商品状态 |
+| FULFILLMENT_ORDER_STATUS | 立即同步对应的多渠道配送单 |
+
+新增一种通知：在 `AmzNotificationType` 登记（报文版本、是否 EventBridge、是否只取最新）和字典 `ecom_amz_notification_type`，在 `AmzMessage.parse` 中取对象标识，实现一个 `AmzNotificationHandler`（要能重复执行）。
+
+### 亚马逊多渠道配送
+
+代码在 `ecom/mcf`，接口 `/ecom/mcf`，页面 `views/ecom/mcf`（菜单「物流管理 → FBA → 多渠道配送」，权限 `ecom:mcf:*`），语言包 `ecomMcf.js`。其他平台的自发货订单（以及手工单、补发单）用某个亚马逊店铺的 FBA 库存配送，入口在「包裹打单」（待打单的包裹）和「平台订单」（待打单、缺货的订单）的「FBA 配送」。接入方式与海外仓出库相同：配送单（`ecom_mcf_order`）对应一个包裹，拿到运单号后包裹走现有的发货流程。
+
+- **接口**：`AmazonOutboundClient`，Fulfillment Outbound API v2020-07-01。2026-07-04 版已发布，旧版在官方文档中标为旧版但没有下线日期；以后迁移只改这个类。
+- **SKU**（`McfSourceResolver`）：包裹中的物料按该亚马逊店铺「平台仓配送、单品」的在线商品换算成 SKU 与件数，要能整除多件装数量；有多个时优先选平台可售数量够的，可在页面改选。
+- **提交**：先预览费用与时效（不产生费用），用户二次确认；提交时服务端重新预览，费用高于确认金额时不提交。登记配送单、把包裹发货仓改为该店铺的平台仓、检查系统库存在一个事务中完成，之后才调用亚马逊。超时、5xx 等结果不确定时按订单号查询，仍不确定的保持「提交中」由同步确认，不会重复下单；明确被拒绝的记为失败并恢复发货仓。
+- **库存与费用**：库存只在包裹发货时从平台仓扣减一次，待打单的包裹占用平台仓的空闲库存。亚马逊把配送单也列为一张订单（销售渠道 NON_AMAZON），提交的订单号带前缀 `LMCF-`，`AmazonSpConnector` 拉取订单时按卖家订单号识别并跳过，不会再次导入出库。预估费用折算本位币后作为包裹运费计入订单物流成本；亚马逊结算中的实际配送费记在亚马逊店铺名下，不会自动冲减预估数。
+- **拦截**：`McfPackageGuard` 在打单、填写运单号、取消、合并、拆分、改发货仓前检查，已提交的包裹要先取消配送单。订单被买家或本地取消、包裹随之取消时，下次同步自动请求亚马逊取消。
+- **同步**：定时任务 `ecom.mcfSync` 每 15 分钟，或收到 `FULFILLMENT_ORDER_STATUS` 通知时。亚马逊拆成多个包裹时，包裹用第一个运单号，全部运单号记在配送单上；只配送了一部分（CompletePartialled）的为「需人工处理」，可按整单发货或结束配送单。
+
+### VAT 发票
+
+代码在 `ecom/vat`，接口 `/ecom/vat-invoice`，页面 `views/ecom/vat-invoice`（菜单「财务管理 → 平台结算 → VAT 发票」，权限 `ecom:vatInvoice:*`），语言包 `ecomVat.js`。
+
+- **卖家税号**（`ecom_vat_profile`）：按站点维护税号、开票名称地址和发票号前缀，店铺主体不同时可为店铺单独维护（优先于站点通用的）。发票号 = 前缀 + 6 位流水，在开票事务中对税号行加锁取号，回滚时流水一起回退，保证连续；流水号只能改大，前缀不能与其他税号信息相同。
+- **开票**（`VatInvoiceService`）：订单已发货、税种为 VAT / GST、不是平台代扣代缴（代扣代缴的由平台开票）。税率、税额取订单上的税务字段，口径同 `EcomOrderTax`、不扣退款；明细按各行（商品 + 运费 + 税 − 优惠）的比例分摊，尾差放在最后一行。一张订单只开一张发票，买卖双方、金额、明细存快照，开票后不能修改、删除；退款开贷项发票，合计不超过发票金额。
+- **PDF**（`VatInvoicePdf`）：内容固定为英文，第一次生成后存到附件目录，下载、上传用同一份。服务端生成 PDF 用契约 `framework/print/PdfPrinter`（system 模块的 `JasperPdfPrinter` 实现，走 `PrintService` 的默认版式，平台可为模板标识 `ecom.vatInvoice` 上传 JRXML）；PDF 字体没有多数带变音符号的欧洲字母，会替换为拉丁转写（ä → ae、ł → l）。发票不经过前端组装，因此不在 `PRINT_TYPES` 中登记，「打印模板」的字段、列设置对它不生效。
+- **上传**（`VatUploadService`，定时任务 `ecom.vatUpload` 每 2 分钟）：只有亚马逊欧洲站可用，应用需要「税务发票」受限角色。Feed 类型 `UPLOAD_VAT_INVOICE`，发票信息放在 `feedOptions`（`metadata:OrderId`、`metadata:InvoiceNumber`、`metadata:DocumentType`，贷项发票另需 `metadata:TransactionId`，取自 VAT 发票数据报告的 transaction-id 列，需人工填写）；不传金额，避免与亚马逊的计算差一分被拒绝。每张间隔 3 秒，轮询处理报告后记录结果，收到 `FEED_PROCESSING_FINISHED` 通知时立即查询。
+- **通用 Feeds 客户端**：`ecom/feed/AmazonFeedsClient`（Feeds API 2021-06-30），提交内容、查询状态、下载处理报告，其他 Feed 类型直接使用。
+
+### 亚马逊透明计划
+
+代码在 `ecom/transparency`，接口 `/ecom/transparency`，页面 `views/ecom/transparency`（菜单「商品管理 → 商品资料 → 透明计划」，权限 `ecom:transparency:*`），语言包 `ecomTransparency.js`。
+
+公开的 SP-API 没有申请、下载透明码的接口（订单、购买面单接口中只能查看或提交已贴的码），因此透明码由人工从亚马逊透明计划后台下载后导入，这里负责登记、分配和打印。
+
+- **登记**（`ecom_transparency_sku`）：在线商品加入透明计划，可填写 GTIN 和余量预警数。停用表示已退出，不再分配。
+- **导入**：前端从 csv / txt / xlsx 中识别透明码后提交，格式由 `TransparencyCodes` 校验——亚马逊生成的 `AZ:` / `ZA:` + 26 位，或品牌自有序列号 SGTIN（`(01)` GTIN `(21)` 序列号，GTIN 与登记的不一致时不导入）。码在租户内唯一，已存在的（含其他 SKU 的）跳过。
+- **分配打印**：锁定 SKU 后按导入顺序取可用的码改为已使用，之后不会再分配；补打只能重印原批次的同一批码并累计打印次数；损坏、丢失的标签作废。标签模板 `label.transparency`（`utils/labels.js`），码制为 Data Matrix，由 `utils/dataMatrix.js` 生成（ECC 200 正方形符号，没有引入新的依赖），「打印模板」中其他标签也可选用。
+- **预警**：分配后和每天的定时任务 `ecom.transparencyWarn` 检查，低于预警数时给有分配打印权限的用户发站内消息，每个 SKU 每天一次。
+
+### 亚马逊 A+ 页面
+
+代码在 `ecom/aplus`，接口 `/ecom/aplus`，页面 `views/ecom/aplus`（菜单「商品管理 → 刊登定价 → A+ 页面」，权限 `ecom:aplus:*`），语言包 `ecomAplus.js`。接口为 A+ Content API 2020-11-01 与 Uploads API 2020-11-01（`AmazonAplusClient`），应用需要「商品刊登」角色，店铺需要品牌备案。
+
+- **内容**：`ecom_aplus_content.document_json` 按亚马逊的 `contentDocument` 原样保存。页面能编辑的模块在 `views/ecom/aplus/modules.js` 的 `MODULES` 中定义（图片标题与文字、单侧图片、三图文、四图文、对比表、文字、商品描述、公司徽标），其他类型（高级 A+、品牌故事等）只能移动、删除，内容和不认识的字段原样提交，不会丢失。增加一种模块在 `MODULES` 中登记字段与图片尺寸即可。正文每行一段，没有改动的段落保留加粗等格式，改动过的去掉格式（格式按字符位置记录）。
+- **图片**：`createUploadDestinationForResource` 取得上传标识和地址，地址的查询参数作为表单字段、图片放最后 POST 上传；亚马逊只返回标识，本地留一份（`ecom_aplus_image`）用于预览。前端校验不小于模块要求的尺寸，按比例居中裁剪。
+- **流程**：编辑保存在本地（`dirty` = 1）→ 校验（`validateContentDocumentAsinRelations`，返回 200 不代表通过）→ 保存到亚马逊（草稿，整体替换关联的 ASIN）→ 提交审核。内容标识在创建后立即记录，后面的步骤失败时重试不会重复创建；审核中不能修改；已发布的可从全部 ASIN 撤下。亚马逊没有删除接口，只能删除本地草稿和亚马逊上已不存在的。
+- **同步**：手工按店铺同步，或定时任务 `ecom.aplusSync` 每小时更新有审核中页面的店铺。状态取自列表接口，只有更新时间变化的才重新取内容；本地有未保存的修改时不覆盖。审核有结果时发站内消息；接口不返回未通过的原因，要到卖家后台查看。
 
 ## 财务管理
 
@@ -1260,6 +1473,7 @@ lemon-ecom
 │       └── validation          校验分组 Create / Update
 ├── lemon-framework             框架层：基础设施，不依赖任何业务模块
 │   └── framework
+│       ├── upgrade             数据库升级 SchemaUpgrader（见「数据库升级」）
 │       ├── cache               CacheService（Redis / 内存两种实现，按 lemon.cache.type 切换）
 │       ├── config              MyBatis-Plus、Security、JWT、异步 / 定时 / 重试、上传、静态资源
 │       ├── security            JWT 过滤器、会话 TokenService、@ss 权限判断；datascope 数据权限
@@ -1274,12 +1488,12 @@ lemon-ecom
 │   ├── lemon-wms               仓库管理：仓库、库位、物料、出入库 / 调拨 / 盘点、库存、批次与序列号、实时成本
 │   ├── lemon-scm               供应链：供应商、客户、采购订单、出入库与退货、直接开单、商品速查、价格
 │   ├── lemon-fin               财务：科目、凭证、结账、账簿报表、应收应付、收付款、资产、成本、预算、币种汇率
-│   ├── lemon-ecom              跨境电商：店铺、在线商品、平台订单、退货退款、头程货件、物流渠道、平台结算、广告、平台仓库存、补货、看板与利润分析；进销存报表（jxc）
+│   ├── lemon-ecom              跨境电商：店铺、在线商品、平台订单、退货退款、头程货件、物流渠道、平台结算、广告、平台仓库存、补货、看板与利润分析；进销存报表（jxc）；子包 customs 报关、freight 货代询价、fba/inbound 入库计划、mcf 多渠道配送、notify 亚马逊通知、feed、vat、transparency、aplus、traffic
 │   └── lemon-ai                智能：大模型客户端（OpenAI 兼容）、AI 设置与用量、AI 问数、智能录入、数据整理、智能报告、AI 能力注册表（只依赖 framework）
 │       （每个模块：src/main/java/.../modules/<模块>/{controller,service,mapper,entity,dto,model}
 │                   src/main/resources/mapper/<模块>/*.xml、i18n/<模块>.properties）
 ├── lemon-admin                 启动模块：组装全部业务模块，打包为 lemon-ecom.jar；集成测试
-│   └── src/main                LemonErpApplication、application.yml / -dev / -prod
+│   └── src/main                LemonErpApplication、application.yml / -dev / -prod；db/upgrade 数据库升级脚本
 ├── lemon-mp                    微信小程序（uni-app + Vue 3），见「小程序」与 lemon-mp/README.md
 ├── lemon-web                   前端（Vite + Vue 3 + Ant Design Vue）
 │   └── src
@@ -1291,6 +1505,7 @@ lemon-ecom
 │       ├── locales                     语言包（zh-CN / en-US，按模块拆分）
 │       └── router / store / directives / utils / constants
 ├── docker                      Dockerfile、docker-compose 与镜像构建脚本
+├── docs                        开发文档、平台对接与联调清单、升级说明
 └── sql
     └── init.sql                建表 + 初始数据（MySQL，H2 兼容）
 ```

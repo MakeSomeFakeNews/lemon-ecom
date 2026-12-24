@@ -2,6 +2,7 @@ package com.lemon.erp.modules.ecom.connector;
 
 import com.lemon.erp.framework.config.JwtProperties;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -13,10 +14,14 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * 店铺渠道授权信息的加密存储：AES-256-GCM，库中保存 {@code enc:} + Base64（12 字节 IV + 密文）。
- * 密钥取登录令牌的签名密钥 {@code lemon.jwt.secret} 经 SHA-256 得到；更换密钥后已保存的授权无法解密，需要在店铺中重新填写
+ * 密钥取 {@code lemon.ecom.credential.key}（环境变量 LEMON_CREDENTIAL_KEY），没有配置时取登录令牌的签名密钥 {@code lemon.jwt.secret}，经 SHA-256 得到。
+ * 解密依次尝试当前密钥、登录令牌的签名密钥、{@code lemon.ecom.credential.old-keys}（逗号分隔）：更换密钥时把原来的密钥填在 old-keys 中，
+ * 已保存的授权仍能使用，下次保存（修改店铺、刷新令牌）时改用当前密钥加密
  */
 @Slf4j
 @Component
@@ -28,15 +33,23 @@ public class CredentialCipher {
     private static final int TAG_BITS = 128;
 
     private final SecretKeySpec key;
+    private final List<SecretKeySpec> decryptKeys;
     private final SecureRandom random = new SecureRandom();
 
-    public CredentialCipher(JwtProperties jwt) {
-        if (!StringUtils.hasText(jwt.secret())) {
-            throw new IllegalStateException("lemon.jwt.secret is required to encrypt store credentials");
+    public CredentialCipher(JwtProperties jwt, @Value("${lemon.ecom.credential.key:}") String credentialKey,
+                            @Value("${lemon.ecom.credential.old-keys:}") List<String> oldKeys) {
+        List<String> secrets = Stream.concat(Stream.of(credentialKey, jwt.secret() == null ? "" : jwt.secret()), oldKeys.stream())
+                .filter(StringUtils::hasText).map(String::trim).distinct().toList();
+        if (secrets.isEmpty()) {
+            throw new IllegalStateException("lemon.ecom.credential.key or lemon.jwt.secret is required to encrypt store credentials");
         }
+        this.decryptKeys = secrets.stream().map(CredentialCipher::keyOf).toList();
+        this.key = decryptKeys.get(0);
+    }
+
+    private static SecretKeySpec keyOf(String secret) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(jwt.secret().getBytes(StandardCharsets.UTF_8));
-            this.key = new SecretKeySpec(digest, "AES");
+            return new SecretKeySpec(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8)), "AES");
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
@@ -83,14 +96,24 @@ public class CredentialCipher {
         if (!stored.startsWith(PREFIX)) {
             return stored;
         }
+        byte[] data;
         try {
-            byte[] data = Base64.getDecoder().decode(stored.substring(PREFIX.length()));
-            Cipher cipher = Cipher.getInstance(ALGORITHM);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, data, 0, IV_LENGTH));
-            return new String(cipher.doFinal(data, IV_LENGTH, data.length - IV_LENGTH), StandardCharsets.UTF_8);
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            log.warn("Store credentials cannot be decrypted (the encryption secret may have changed); please enter them again");
+            data = Base64.getDecoder().decode(stored.substring(PREFIX.length()));
+        } catch (IllegalArgumentException e) {
+            log.warn("Store credentials are corrupted; please enter them again");
             return null;
         }
+        for (SecretKeySpec k : decryptKeys) {
+            try {
+                Cipher cipher = Cipher.getInstance(ALGORITHM);
+                cipher.init(Cipher.DECRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, data, 0, IV_LENGTH));
+                return new String(cipher.doFinal(data, IV_LENGTH, data.length - IV_LENGTH), StandardCharsets.UTF_8);
+            } catch (GeneralSecurityException | IllegalArgumentException e) {
+                // 不是用这个密钥加密的，尝试下一个
+            }
+        }
+        log.warn("Store credentials cannot be decrypted (the encryption secret may have changed); add the previous secret to "
+                + "lemon.ecom.credential.old-keys or enter them again");
+        return null;
     }
 }

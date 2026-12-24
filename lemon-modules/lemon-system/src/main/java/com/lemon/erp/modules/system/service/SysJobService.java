@@ -63,6 +63,12 @@ public class SysJobService {
 
     @Value("${lemon.job.enabled:true}")
     private boolean enabled;
+    @Value("${lemon.job.pool-size:6}")
+    private int poolSize;
+    /** 执行锁的有效时间：执行中每分钟续期，实例异常退出后最多等这么久由其他实例接手 */
+    private static final int LOCK_MINUTES = 5;
+    /** 本实例的标识 */
+    private final String instance = java.util.UUID.randomUUID().toString();
 
     @EventListener(ApplicationReadyEvent.class)
     public void init() {
@@ -85,9 +91,11 @@ public class SysJobService {
             return;
         }
         scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        // 另留一个线程给执行锁续期
+        scheduler.setPoolSize(Math.max(1, poolSize) + 1);
         scheduler.setThreadNamePrefix("lemon-job-");
         scheduler.initialize();
+        scheduler.scheduleAtFixedRate(this::renewLocks, java.time.Duration.ofMinutes(1));
         jobMapper.selectList(null).forEach(this::schedule);
     }
 
@@ -124,7 +132,7 @@ public class SysJobService {
 
     /** 立即执行一次（在当前请求线程中），返回执行结果 */
     public SysJobLog runNow(Long id) {
-        return execute(get(id), JobTrigger.MANUAL, SecurityUtils.getUserIdOrNull());
+        return execute(get(id), JobTrigger.MANUAL, SecurityUtils.getUserIdOrNull(), null);
     }
 
     public PageResult<SysJobLog> logs(long current, long size, String jobKey) {
@@ -159,14 +167,41 @@ public class SysJobService {
         }
         String key = job.getJobKey();
         futures.put(key, scheduler.schedule(() -> {
+            LocalDateTime fireTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
             SysJob latest = jobMapper.selectOne(Wrappers.<SysJob>lambdaQuery().eq(SysJob::getJobKey, key));
             if (latest != null) {
-                execute(latest, JobTrigger.SCHEDULE, null);
+                execute(latest, JobTrigger.SCHEDULE, null, fireTime);
             }
         }, new CronTrigger(job.getCron())));
     }
 
-    private SysJobLog execute(SysJob job, JobTrigger trigger, Long userId) {
+    /**
+     * 取得执行锁并记录开始时间：其他实例正在执行时失败；定时触发时，其他实例已经执行过这一次触发的也失败
+     *
+     * @param fireTime 定时触发的时间，手动执行为 null
+     */
+    private boolean lock(SysJob job, LocalDateTime start, LocalDateTime fireTime) {
+        return jobMapper.update(Wrappers.<SysJob>lambdaUpdate().set(SysJob::getLockOwner, instance)
+                .set(SysJob::getLockUntil, start.plusMinutes(LOCK_MINUTES)).set(SysJob::getLastRunTime, start)
+                .eq(SysJob::getId, job.getId())
+                .and(w -> w.isNull(SysJob::getLockUntil).or().lt(SysJob::getLockUntil, start))
+                .and(fireTime != null, w -> w.isNull(SysJob::getLastRunTime).or().lt(SysJob::getLastRunTime, fireTime))) > 0;
+    }
+
+    private void renewLocks() {
+        if (!running.isEmpty()) {
+            jobMapper.update(Wrappers.<SysJob>lambdaUpdate().set(SysJob::getLockUntil, LocalDateTime.now().plusMinutes(LOCK_MINUTES))
+                    .in(SysJob::getJobKey, List.copyOf(running)).eq(SysJob::getLockOwner, instance));
+        }
+    }
+
+    private void unlock(SysJob job) {
+        jobMapper.update(Wrappers.<SysJob>lambdaUpdate().set(SysJob::getLockOwner, null).set(SysJob::getLockUntil, null)
+                .eq(SysJob::getId, job.getId()).eq(SysJob::getLockOwner, instance));
+    }
+
+    /** 执行一次；定时触发的已由其他实例执行时返回 null */
+    private SysJobLog execute(SysJob job, JobTrigger trigger, Long userId, LocalDateTime fireTime) {
         JobHandler handler = handlers().get(job.getJobKey());
         if (handler == null) {
             throw new BizException("system.error.jobNoLongerExists", job.getName());
@@ -174,10 +209,26 @@ public class SysJobService {
         if (!running.add(job.getJobKey())) {
             throw new BizException("system.error.jobRunning", Messages.get(handler.name()));
         }
+        LocalDateTime startTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        boolean locked = false;
+        try {
+            locked = lock(job, startTime, fireTime);
+        } finally {
+            if (!locked) {
+                running.remove(job.getJobKey());
+            }
+        }
+        if (!locked) {
+            if (trigger == JobTrigger.MANUAL) {
+                throw new BizException("system.error.jobRunning", Messages.get(handler.name()));
+            }
+            log.debug("定时任务 {} 已由其他实例执行", job.getJobKey());
+            return null;
+        }
         SysJobLog entry = new SysJobLog();
         entry.setJobKey(job.getJobKey());
         entry.setTriggerType(trigger);
-        entry.setStartTime(LocalDateTime.now());
+        entry.setStartTime(startTime);
         entry.setCreateBy(userId);
         long start = System.currentTimeMillis();
         try {
@@ -190,6 +241,7 @@ public class SysJobService {
             entry.setMessage(truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         } finally {
             running.remove(job.getJobKey());
+            unlock(job);
         }
         entry.setCostMs(System.currentTimeMillis() - start);
         logMapper.insert(entry);

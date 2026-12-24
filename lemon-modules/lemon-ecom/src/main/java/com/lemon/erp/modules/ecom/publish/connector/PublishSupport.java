@@ -159,6 +159,9 @@ public final class PublishSupport {
         if (n.endsWith(".webp")) {
             return "image/webp";
         }
+        if (n.endsWith(".json")) {
+            return "application/json";
+        }
         return "image/jpeg";
     }
 }

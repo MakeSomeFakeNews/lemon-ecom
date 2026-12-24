@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.notify.mapper.EcomAmzNotifyChannelMapper">
+
+    <select id="selectViews" resultType="com.lemon.erp.modules.ecom.notify.entity.EcomAmzNotifyChannel">
+        SELECT c.id, c.store_id, c.queue_arn, c.region, c.endpoint_url, c.destination_id, c.bridge_destination_id, c.status,
+               c.last_poll_time, c.last_received, c.last_error, c.remark, c.create_time, c.update_time, s.name AS store_name,
+               (SELECT COUNT(*) FROM ecom_amz_subscription b WHERE b.store_id = c.store_id) AS subscription_count,
+               CASE WHEN c.credentials IS NULL THEN 0 ELSE 1 END AS has_credentials
+        FROM ecom_amz_notify_channel c
+        LEFT JOIN ecom_store s ON s.id = c.store_id
+        ORDER BY c.id
+    </select>
+
+</mapper>

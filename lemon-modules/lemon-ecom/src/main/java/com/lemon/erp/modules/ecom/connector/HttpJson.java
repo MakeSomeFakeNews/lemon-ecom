@@ -25,7 +25,8 @@ import java.util.regex.Pattern;
  *   <li>超时：连接 15 秒、请求 60 秒</li>
  *   <li>非 2xx 抛出 {@link ConnectorHttpException}（消息键 ecom.error.connectorHttpError，带状态码、响应头、响应体前 300 个字符，
  *       其中的令牌、密钥已遮盖）</li>
- *   <li>429（限流）/ 503（暂不可用）自动重试：按 Retry-After（秒数或 HTTP 日期），没有时指数退避（1、2、4 秒），
+ *   <li>429（限流）/ 503（暂不可用）自动重试：按 Retry-After（秒数或 HTTP 日期），没有时按平台给出的额度恢复时间
+ *       （沃尔玛 X-Next-Replenishment-Time / x-next-replenish-time，时间戳），都没有时指数退避（1、2、4 秒），
  *       默认最多重试 3 次、总等待不超过 30 秒，超过时直接抛出；策略见 {@link RetryPolicy}，可用配置 lemon.ecom.connector.http-retry.* 关闭</li>
  *   <li>{@link #requestRaw} 按原样发送字符串请求体（签名包含请求体的平台，如 TikTok Shop，需要签名与发送的报文逐字一致）</li>
  * </ul>
@@ -40,6 +41,8 @@ public final class HttpJson {
     private static final String JSON = "application/json";
     private static final String FORM = "application/x-www-form-urlencoded;charset=utf-8";
     private static final int SUMMARY_MAX = 300;
+    /** 限流额度恢复时间的响应头（小写）。沃尔玛文档中两种写法都有，单位按毫秒时间戳处理，需要真实账号核对 */
+    private static final List<String> REPLENISH_HEADERS = List.of("x-next-replenishment-time", "x-next-replenish-time");
     /** 遮盖响应 / 错误信息中的令牌与密钥（JSON 键值、查询串） */
     private static final Pattern SECRETS = Pattern.compile(
             "(?i)((?<![A-Za-z0-9_])\"?(?:access_token|refresh_token|accessToken|refreshToken|client_secret|clientSecret|app_secret|appSecret|partner_key|partnerKey"
@@ -182,7 +185,25 @@ public final class HttpJson {
                 // 无法解析时按指数退避
             }
         }
-        return policy.baseDelay().toMillis() << Math.min(attempt, 20);
+        long backoff = policy.baseDelay().toMillis() << Math.min(attempt, 20);
+        for (String name : REPLENISH_HEADERS) {
+            Long at = epochMillis(headers.get(name));
+            if (at != null) {
+                long wait = at - System.currentTimeMillis();
+                // 已过去的时间（时钟偏差）按指数退避，避免立即重试再次限流
+                return wait > 0 ? wait : backoff;
+            }
+        }
+        return backoff;
+    }
+
+    /** 时间戳（13 位毫秒；10 位按秒），格式不对时为 null */
+    private static Long epochMillis(List<String> values) {
+        String v = values == null || values.isEmpty() || values.get(0) == null ? "" : values.get(0).trim();
+        if (!v.matches("\\d{10}|\\d{13}")) {
+            return null;
+        }
+        return v.length() == 10 ? Long.parseLong(v) * 1000 : Long.parseLong(v);
     }
 
     private static Map<String, List<String>> lowerCase(Map<String, List<String>> headers) {

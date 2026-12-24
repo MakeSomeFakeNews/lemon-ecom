@@ -20,10 +20,24 @@ public enum AmzReportType {
     /** 移除订单详情 */
     REMOVAL_ORDERS("GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA", true),
     /** 预估 FBA 费用（商品尺寸重量、尺寸分段、预估配送费），不带日期范围 */
-    ESTIMATED_FEES("GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA", false);
+    ESTIMATED_FEES("GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA", false),
+    /** 结算报告（V2 平面文件）：由亚马逊按结算周期自动生成，不能创建，只能列出后下载 */
+    SETTLEMENT("GET_V2_SETTLEMENT_REPORT_DATA_FLAT_FILE_V2", false),
+    /** 销售与流量（JSON）：ASIN 数据按请求的整个日期范围汇总，因此每天单独一份 */
+    SALES_TRAFFIC("GET_SALES_AND_TRAFFIC_REPORT", true);
 
     /** 亚马逊的报告类型 */
     private final String amazonType;
     /** 是否按日期范围（dataStartTime / dataEndTime）生成 */
     private final boolean dated;
+
+    /** 由亚马逊自动生成、不能调用 createReport 的报告 */
+    public boolean listedOnly() {
+        return this == SETTLEMENT;
+    }
+
+    /** 每个任务只能取一天的报告，日期为站点当地日期 */
+    public boolean daily() {
+        return this == SALES_TRAFFIC;
+    }
 }

@@ -5,6 +5,8 @@ import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.framework.dict.DictLookup;
 import com.lemon.erp.framework.security.LoginUser;
 import com.lemon.erp.framework.security.LoginUserLoader;
+import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
+import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScopeAspect;
 import com.lemon.erp.modules.ecom.automation.action.AutoActionHandler;
 import com.lemon.erp.modules.ecom.automation.action.AutoOutcome;
 import com.lemon.erp.modules.ecom.automation.dto.AutoRuleParts;
@@ -57,6 +59,7 @@ public class AutoEngine {
     private final EcomAutoRuleMapper ruleMapper;
     private final LoginUserLoader loginUserLoader;
     private final DictLookup dictLookup;
+    private final EcomStoreScopeAspect storeScope;
 
     /** 处理一条事件（全部启用规则），返回执行了动作的规则数；单条规则出错只记日志 */
     public int handle(AutoEvent event) {
@@ -88,6 +91,9 @@ public class AutoEngine {
         AutoConditions.Match m = AutoConditions.evaluate(rule.getCondition(), event, catalog.fields(event.trigger()), Messages.DEFAULT_LOCALE, this::dictLabel);
         if (!m.ok()) {
             return scan ? null : save(rule, event, AutoResult.NOT_MATCHED, m.detail(), List.of(), start, null);
+        }
+        if (!accessible(rule, event)) {
+            return null;
         }
         synchronized (LOCKS[Math.floorMod((rule.getId() + ":" + event.objectKey()).hashCode(), LOCKS.length)]) {
             if (debounced(rule, event)) {
@@ -135,8 +141,7 @@ public class AutoEngine {
      * @param only 只执行这些位置的动作（重试失败的动作），为空执行全部
      */
     List<AutoViews.ActionResult> runActions(EcomAutoRule rule, AutoEvent event, List<Integer> only) {
-        LoginUser user = rule.getCreateBy() == null ? null : loginUserLoader.loadLoginUser(rule.getCreateBy());
-        return AutoRunAs.call(user, () -> {
+        return AutoRunAs.call(creator(rule), () -> storeScope.call(() -> {
             List<AutoViews.ActionResult> out = new ArrayList<>();
             List<AutoRuleParts.Action> actions = rule.getActions();
             for (int i = 0; i < actions.size(); i++) {
@@ -166,7 +171,16 @@ public class AutoEngine {
                 out.add(new AutoViews.ActionResult(i, a.type(), status, AutoText.cut(message, MESSAGE_MAX), (System.nanoTime() - t0) / 1_000_000));
             }
             return out;
-        });
+        }));
+    }
+
+    private LoginUser creator(EcomAutoRule rule) {
+        return rule.getCreateBy() == null ? null : loginUserLoader.loadLoginUser(rule.getCreateBy());
+    }
+
+    /** 规则创建人能否访问事件的店铺：规则范围没有限定店铺时，也只对创建人可见的店铺生效 */
+    private boolean accessible(EcomAutoRule rule, AutoEvent event) {
+        return event.storeId() == null || AutoRunAs.call(creator(rule), () -> storeScope.call(() -> EcomStoreScope.canAccess(event.storeId())));
     }
 
     /** 动作结果汇总：全部失败为失败，部分失败为部分成功，其余为成功（跳过、仅建议视为成功） */

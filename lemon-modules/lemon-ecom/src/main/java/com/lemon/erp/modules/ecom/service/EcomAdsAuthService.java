@@ -12,7 +12,6 @@ import com.lemon.erp.modules.ecom.ads.AdsProfile;
 import com.lemon.erp.modules.ecom.ads.AdsRegistry;
 import com.lemon.erp.modules.ecom.connector.CredentialCipher;
 import com.lemon.erp.modules.ecom.connector.CredentialField;
-import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.connector.StoreCredentials;
 import com.lemon.erp.modules.ecom.dto.AdsAuthRequest;
 import com.lemon.erp.modules.ecom.dto.AdsViews;
@@ -40,6 +39,7 @@ public class EcomAdsAuthService {
     private final EcomStoreMapper storeMapper;
     private final EcomStoreService storeService;
     private final CredentialCipher cipher;
+    private final EcomCredentialStores credentialStores;
     private final AdsRegistry registry;
 
     /** 已实现的广告接口（授权表单） */
@@ -103,10 +103,8 @@ public class EcomAdsAuthService {
                 throw new BizException("ecom.error.ads.credentialKeyUnknown", k);
             }
         }
-        Map<String, String> merged = StoreCredentials.merge(credentials(s).values(), submitted, connector.info().cachedKeys());
-        String json = merged.isEmpty() ? null : HttpJson.MAPPER.writeValueAsString(merged);
+        credentialStores.changeAds(storeId, now -> StoreCredentials.merge(now, submitted, connector.info().cachedKeys()));
         storeMapper.update(Wrappers.<EcomStore>lambdaUpdate()
-                .set(EcomStore::getAdsCredentials, cipher.encrypt(json))
                 .set(EcomStore::getAdsSandbox, Integer.valueOf(1).equals(req.getSandbox()) ? 1 : 0)
                 .set(EcomStore::getAdsBaseUrl, StringUtils.hasText(req.getBaseUrl()) ? req.getBaseUrl().trim() : null)
                 .set(EcomStore::getAdsProfileId, StringUtils.hasText(req.getProfileId()) ? req.getProfileId().trim() : null)
@@ -116,12 +114,8 @@ public class EcomAdsAuthService {
 
     /** 合并写入授权字段（OAuth 回调换到的令牌），已有的其他字段保留 */
     public void mergeCredentials(Long storeId, Map<String, String> changes) {
-        EcomStore s = storeService.get(storeId);
-        Map<String, String> merged = new java.util.HashMap<>(credentials(s).values());
-        merged.putAll(changes);
-        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate()
-                .set(EcomStore::getAdsCredentials, cipher.encrypt(HttpJson.MAPPER.writeValueAsString(merged)))
-                .eq(EcomStore::getId, storeId));
+        storeService.get(storeId);
+        credentialStores.changeAds(storeId, now -> EcomCredentialStores.merge(now, changes));
     }
 
     /** 选择广告配置文件（亚马逊 profileId），为空清除 */
@@ -183,10 +177,7 @@ public class EcomAdsAuthService {
     /** 调用广告接口的上下文：刷新令牌后加密写回 ads_credentials */
     public AdsContext context(EcomStore s) {
         EcomStoreService.requireReal(s);
-        return new AdsContext(s, credentials(s), Integer.valueOf(1).equals(s.getAdsSandbox()), s.getAdsBaseUrl(), s.getAdsProfileId(),
-                c -> storeMapper.update(Wrappers.<EcomStore>lambdaUpdate()
-                        .set(EcomStore::getAdsCredentials, cipher.encrypt(HttpJson.MAPPER.writeValueAsString(c.values())))
-                        .eq(EcomStore::getId, s.getId())));
+        return new AdsContext(s, Integer.valueOf(1).equals(s.getAdsSandbox()), s.getAdsBaseUrl(), s.getAdsProfileId(), credentialStores.ads(s.getId()));
     }
 
     /** 记录同步结果（成功时 message 为空） */

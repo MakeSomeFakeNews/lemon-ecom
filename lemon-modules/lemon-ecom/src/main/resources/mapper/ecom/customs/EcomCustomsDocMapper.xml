@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.customs.mapper.EcomCustomsDocMapper">
+
+    <!-- 报关单据可以包含多个店铺的货件：全部货件的店铺都可见时才能看到（stores 为空表示不限制） -->
+    <sql id="visible">
+        <if test="stores != null">
+            AND NOT EXISTS (SELECT 1 FROM ecom_customs_doc_inbound v WHERE v.doc_id = d.id
+            <if test="stores.size() > 0">
+                AND v.owner_store_id NOT IN <foreach collection="stores" item="s" open="(" separator="," close=")">#{s}</foreach>
+            </if>)
+        </if>
+    </sql>
+
+    <sql id="pageFilters">
+        <if test="status != null">d.status = #{status}</if>
+        <if test="destCountry != null and destCountry != ''">AND d.dest_country = #{destCountry}</if>
+        <if test="keyword != null and keyword != ''">
+            AND (d.doc_no LIKE CONCAT('%', #{keyword}, '%') OR d.declaration_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR EXISTS (SELECT 1 FROM ecom_customs_doc_inbound ci WHERE ci.doc_id = d.id AND ci.inbound_no LIKE CONCAT('%', #{keyword}, '%')))
+        </if>
+        <include refid="visible"/>
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.customs.entity.EcomCustomsDoc">
+        SELECT d.*, u.nickname AS create_by_name
+        FROM ecom_customs_doc d
+        LEFT JOIN sys_user u ON u.id = d.create_by
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        ORDER BY d.id DESC
+    </select>
+
+    <select id="countByStatus" resultType="java.util.Map">
+        SELECT d.status AS "status", COUNT(*) AS "cnt"
+        FROM ecom_customs_doc d
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        GROUP BY d.status
+    </select>
+
+    <select id="lockInbounds" resultType="long">
+        SELECT id FROM ecom_inbound WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id FOR UPDATE
+    </select>
+
+    <select id="selectActiveByInbounds" resultType="com.lemon.erp.modules.ecom.customs.entity.EcomCustomsDocInbound">
+        SELECT ci.inbound_id, ci.inbound_no, ci.doc_id
+        FROM ecom_customs_doc_inbound ci
+        JOIN ecom_customs_doc d ON d.id = ci.doc_id
+        WHERE d.status &lt;&gt; 'CANCELLED' AND ci.inbound_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY ci.id
+    </select>
+
+    <select id="selectRefundDocs" resultType="com.lemon.erp.modules.ecom.customs.entity.EcomCustomsDoc">
+        SELECT d.*
+        FROM ecom_customs_doc d
+        WHERE d.status IN ('DECLARED', 'RELEASED') AND d.declare_date BETWEEN #{begin} AND #{end}
+        <include refid="visible"/>
+        ORDER BY d.declare_date, d.id
+        LIMIT #{limit}
+    </select>
+
+    <!-- 已收到增值税专用发票的采购入库（不晚于申报日期）：数量与不含税金额，用于计算不含税均价 -->
+    <select id="selectRefundLines" resultType="com.lemon.erp.modules.ecom.customs.dto.CustomsViews$RefundLine">
+        SELECT l.doc_id, l.material_id, l.material_code, l.material_name, l.hs_code, l.qty, l.refund_rate, m.ref_cost,
+               (SELECT SUM(ti.qty)
+                FROM scm_trade_doc_item ti
+                JOIN scm_trade_doc td ON td.id = ti.doc_id
+                WHERE ti.material_id = l.material_id AND td.kind = 'PURCHASE_IN' AND td.biz_date BETWEEN #{purchaseSince} AND l.declare_date
+                  AND <include refid="invoiced"/>) AS invoiced_qty,
+               (SELECT SUM(ti.amount - ti.tax_amount)
+                FROM scm_trade_doc_item ti
+                JOIN scm_trade_doc td ON td.id = ti.doc_id
+                WHERE ti.material_id = l.material_id AND td.kind = 'PURCHASE_IN' AND td.biz_date BETWEEN #{purchaseSince} AND l.declare_date
+                  AND <include refid="invoiced"/>) AS invoiced_amount
+        FROM (SELECT dt.doc_id, dt.material_id, MAX(dt.material_code) AS material_code, MAX(dt.material_name) AS material_name, MAX(it.hs_code) AS hs_code,
+                     SUM(dt.qty) AS qty, MAX(dt.refund_rate) AS refund_rate, MAX(d.declare_date) AS declare_date
+              FROM ecom_customs_doc_detail dt
+              JOIN ecom_customs_doc d ON d.id = dt.doc_id
+              JOIN ecom_customs_doc_item it ON it.doc_id = dt.doc_id AND it.line_no = dt.line_no
+              WHERE dt.doc_id IN <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+              GROUP BY dt.doc_id, dt.material_id) l
+        LEFT JOIN wms_material m ON m.id = l.material_id
+        ORDER BY l.doc_id, l.material_id
+    </select>
+
+    <sql id="invoiced">
+        EXISTS (SELECT 1 FROM fin_bill b
+                JOIN fin_invoice_item ii ON ii.bill_id = b.id
+                JOIN fin_invoice iv ON iv.id = ii.invoice_id
+                WHERE b.kind = 'AP' AND b.source_type = 'PURCHASE_IN' AND b.source_id = td.id
+                  AND iv.kind = 'INPUT' AND iv.status = 'VALID' AND iv.invoice_type IN ('SPECIAL', 'E_SPECIAL'))
+    </sql>
+
+</mapper>

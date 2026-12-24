@@ -61,6 +61,8 @@ public class ReplenishRow {
     private BigDecimal dailySales;
     /** 平台仓库存（件数，系统库存 ÷ 多件装） */
     private BigDecimal platformQty;
+    /** 平台仓库存、在途由多个在线商品共用（同一物料、同一平台仓）时为共用的总数，已按日均销量分给各行；不共用时为空 */
+    private BigDecimal sharedQty;
     /** 头程在途（已发运未签收的货件） */
     private BigDecimal inTransitQty;
     /** 最早到达的在途货件的预计到达日期 */

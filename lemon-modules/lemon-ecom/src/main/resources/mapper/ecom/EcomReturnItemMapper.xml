@@ -20,11 +20,20 @@
         </foreach>
     </insert>
 
+    <select id="sumRefunded" resultType="java.math.BigDecimal">
+        SELECT SUM(refund_amount) FROM ecom_return WHERE order_id = #{orderId} AND status = 'REFUNDED'
+    </select>
+
+    <select id="sumOpenRefund" resultType="java.math.BigDecimal">
+        SELECT SUM(refund_amount) FROM ecom_return WHERE order_id = #{orderId} AND status &lt;&gt; 'CLOSED'
+    </select>
+
+    <!-- 退货占用的可退件数（仅退款不占用，同一行可多次部分退款） -->
     <select id="selectReturnedQty" resultType="map">
         SELECT ri.order_item_id AS "orderItemId", SUM(ri.qty) AS qty
         FROM ecom_return_item ri
         JOIN ecom_return r ON r.id = ri.return_id
-        WHERE r.order_id = #{orderId} AND r.status &lt;&gt; 'CLOSED'
+        WHERE r.order_id = #{orderId} AND r.status &lt;&gt; 'CLOSED' AND r.return_type = 'RETURN_REFUND'
         GROUP BY ri.order_item_id
     </select>
 

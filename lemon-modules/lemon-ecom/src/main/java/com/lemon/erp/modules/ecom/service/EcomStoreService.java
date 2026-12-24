@@ -49,6 +49,7 @@ public class EcomStoreService {
     private static final BigDecimal DEFAULT_COMMISSION = BigDecimal.valueOf(15);
 
     private final EcomStoreMapper storeMapper;
+    private final EcomCredentialStores credentialStores;
     private final EcomListingMapper listingMapper;
     private final EcomOrderMapper orderMapper;
     private final ScmCustomerService customerService;
@@ -131,6 +132,8 @@ public class EcomStoreService {
     /** 修改：授权信息留空表示不修改；店铺改名时同步客户名称 */
     @Transactional
     public void update(Long id, EcomStore s) {
+        // 锁定后再读取：避免用旧的令牌覆盖同时刷新的新令牌
+        storeMapper.selectCredentialsForUpdate(id);
         EcomStore old = get(id);
         normalize(s);
         if (EcomStoreScope.unrestricted(() -> storeMapper.exists(Wrappers.<EcomStore>lambdaQuery().eq(EcomStore::getCode, s.getCode()).ne(EcomStore::getId, id)))) {
@@ -147,6 +150,9 @@ public class EcomStoreService {
         }
         if (s.getPlatformWarehouseId() == null && old.getPlatformWarehouseId() != null) {
             storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getPlatformWarehouseId, null).eq(EcomStore::getId, id));
+        }
+        if (!StoreTimes.zone(old).equals(StoreTimes.zone(s))) {
+            shiftStoreTime(id, StoreTimes.zone(s));
         }
         if (!Objects.equals(old.getName(), s.getName()) && old.getCustomerId() != null) {
             ScmCustomer c = customerService.get(old.getCustomerId());
@@ -193,11 +199,10 @@ public class EcomStoreService {
         return merged.isEmpty() ? null : HttpJsonHolder.write(merged);
     }
 
-    /** 调用渠道接口的上下文：解密授权信息，刷新令牌后由框架加密写回 */
+    /** 调用渠道接口的上下文：授权取数据库最新值（s 可能是批量任务开始时查出的），刷新令牌后由框架合并、加密写回 */
     public ConnectorContext context(EcomStore s) {
         requireReal(s);
-        return new ConnectorContext(s, credentials(s), Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(),
-                c -> saveCredentials(s.getId(), c.values()));
+        return context(s, null);
     }
 
     /**
@@ -205,10 +210,7 @@ public class EcomStoreService {
      */
     public ConnectorContext context(EcomStore s, Runnable onSaved) {
         requireReal(s);
-        return new ConnectorContext(s, credentials(s), Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(), c -> {
-            saveCredentials(s.getId(), c.values());
-            onSaved.run();
-        });
+        return new ConnectorContext(s, Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(), credentialStores.channel(s.getId(), onSaved));
     }
 
     /** 演示店铺不调用平台接口 */
@@ -228,17 +230,18 @@ public class EcomStoreService {
         return ids.isEmpty() ? List.of() : storeMapper.selectByIds(ids);
     }
 
-    /** 保存授权信息（加密），连接器刷新令牌、OAuth 回调时调用 */
-    public void saveCredentials(Long id, Map<String, String> values) {
-        String json = values == null || values.isEmpty() ? null : HttpJsonHolder.write(values);
-        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getCredentials, cipher.encrypt(json)).eq(EcomStore::getId, id));
-    }
-
-    /** OAuth 授权成功：保存令牌、卖家 ID 和授权时间 */
+    /** OAuth 授权成功：令牌合并到已保存的授权，记录卖家 ID 和授权时间 */
     public void markAuthorized(Long id, Map<String, String> values, String sellerId) {
-        saveCredentials(id, values);
+        credentialStores.changeChannel(id, now -> EcomCredentialStores.merge(now, values));
         storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getAuthorizedTime, LocalDateTime.now())
                 .set(sellerId != null, EcomStore::getSellerId, sellerId).eq(EcomStore::getId, id));
+    }
+
+    /** 同一平台中授权了同一个卖家账号的其他启用店铺（名称） */
+    public List<String> sameSeller(EcomStore store, String sellerId) {
+        return !StringUtils.hasText(sellerId) ? List.of() : EcomStoreScope.unrestricted(() -> storeMapper.selectList(Wrappers.<EcomStore>lambdaQuery()
+                .select(EcomStore::getName).eq(EcomStore::getPlatform, store.getPlatform()).eq(EcomStore::getSellerId, sellerId)
+                .eq(EcomStore::getStatus, EnableStatus.ENABLED).ne(EcomStore::getId, store.getId()))).stream().map(EcomStore::getName).toList();
     }
 
     /** 记录最近一次同步失败的原因（成功时清空） */
@@ -252,6 +255,23 @@ public class EcomStoreService {
         return syncable().stream().filter(s -> Integer.valueOf(1).equals(s.getInventorySync())).toList();
     }
 
+    /** 店铺修改时区后，按新时区重算已有订单的店铺时间（利润、销量统计的归日） */
+    private void shiftStoreTime(Long storeId, java.time.ZoneId zone) {
+        LocalDateTime begin = orderMapper.selectFirstOrderTime(storeId);
+        if (begin == null) {
+            return;
+        }
+        for (StoreTimes.Segment g : StoreTimes.segments(java.time.ZoneId.systemDefault(), zone, begin, LocalDateTime.now().plusDays(1))) {
+            orderMapper.shiftStoreTime(storeId, g);
+        }
+    }
+
+    /** 开启了平台配送订单自动出库的启用店铺（定时任务） */
+    public List<EcomStore> autoOutbound() {
+        return storeMapper.selectList(Wrappers.<EcomStore>lambdaQuery().eq(EcomStore::getStatus, EnableStatus.ENABLED)
+                .eq(EcomStore::getAutoOutbound, 1).isNotNull(EcomStore::getPlatformWarehouseId).orderByAsc(EcomStore::getId));
+    }
+
     /** JSON 序列化（避免本类直接依赖 Jackson 的版本差异） */
     private static final class HttpJsonHolder {
         static String write(Map<String, String> values) {
@@ -260,7 +280,14 @@ public class EcomStoreService {
     }
 
     public void markSynced(Long id, LocalDateTime time) {
-        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getLastSyncTime, time).eq(EcomStore::getId, id));
+        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getLastSyncTime, time).set(EcomStore::getOrderCursor, null)
+                .set(EcomStore::getOrderCursorSince, null).set(EcomStore::getOrderCursorStart, null).eq(EcomStore::getId, id));
+    }
+
+    /** 订单没有拉完：保存续拉位置，不推进同步时间 */
+    public void saveOrderCursor(Long id, String cursor, LocalDateTime since, LocalDateTime start) {
+        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getOrderCursor, cursor).set(EcomStore::getOrderCursorSince, since)
+                .set(EcomStore::getOrderCursorStart, start).eq(EcomStore::getId, id));
     }
 
     private void normalize(EcomStore s) {

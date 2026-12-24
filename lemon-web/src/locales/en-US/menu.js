@@ -683,4 +683,65 @@ export default {
   5902: 'Delete Rule', // 删除规则
   5903: 'Test Run', // 试运行
   5910: 'Retry', // 重试
+
+  // 亚马逊报告：流量转化、平台仓库存同步
+  600: 'Traffic & Conversion', // 流量转化
+  6000: 'Sync Traffic Data', // 同步流量数据
+  6001: 'Sync Platform Inventory', // 同步平台库存
+
+  // FBA 入库计划（头程物流 983）
+  610: 'FBA Inbound Plans', // FBA 入库计划
+  6100: 'Add Inbound Plan', // 入库计划新增
+  6101: 'Edit Inbound Plan', // 入库计划修改
+  6102: 'Delete Inbound Plan', // 入库计划删除
+  6103: 'Submit & Generate Options', // 提交与生成方案
+  6104: 'Confirm Placement & Transport (Fees Apply)', // 确认分仓与运输（产生费用）
+  6105: 'Cancel Plan', // 取消计划
+  6106: 'Create First-leg Shipments', // 生成头程货件
+  6107: 'Manage Ship-from Addresses', // 维护发货地址
+  6108: 'Box Labels, Tracking & Receipts', // 箱标、运单号与接收数量
+  // 报关资料与货代询价（物流管理 → 头程物流）
+  620: 'Customs Info', // 物料报关信息
+  621: 'Customs Documents', // 报关单据
+  622: 'Export Tax Refund', // 出口退税测算
+  623: 'Freight RFQ', // 货代询价
+  6200: 'Add Customs Info', // 新增报关信息
+  6201: 'Edit Customs Info', // 修改报关信息
+  6202: 'Delete Customs Info', // 删除报关信息
+  6203: 'Import Customs Info', // 导入报关信息
+  6210: 'Create Customs Documents', // 生成报关单据
+  6211: 'Edit Customs Documents', // 修改报关单据
+  6212: 'Delete Customs Documents', // 删除报关单据
+  6213: 'Declare / Release / Cancel', // 申报 / 放行 / 取消
+  6230: 'Add RFQ', // 新增询价
+  6231: 'Edit RFQ', // 修改询价
+  6232: 'Delete RFQ', // 删除询价
+  6233: 'Send RFQ / Quote Links', // 发出询价 / 报价链接
+  6234: 'Enter Quotes', // 代录报价
+  6235: 'Award Quote', // 选定报价
+  6236: 'Apply to Shipment', // 写回头程货件
+  // 亚马逊消息通知
+  630: 'Amazon Notifications', // 亚马逊通知
+  6300: 'Manage Queues & Subscriptions', // 维护队列与订阅
+  6301: 'Receive / Reprocess Notifications', // 收取 / 重新处理通知
+  // 亚马逊多渠道配送（MCF）
+  631: 'Multi-Channel Fulfillment', // 多渠道配送
+  6310: 'Submit / Sync Fulfillment', // 提交 / 同步配送
+  6311: 'Cancel / Handle Exceptions', // 取消 / 处理异常
+  // VAT 发票
+  632: 'VAT Invoices', // VAT 发票
+  6320: 'Issue Invoices / Credit Notes', // 开票 / 贷项发票
+  6321: 'Upload to Amazon', // 上传到亚马逊
+  6322: 'Manage Seller VAT Numbers', // 维护卖家税号
+  // 亚马逊透明计划
+  633: 'Transparency', // 透明计划
+  6330: 'Enroll SKUs', // 登记 SKU
+  6331: 'Import / Void Codes', // 导入 / 作废透明码
+  6332: 'Allocate & Print', // 分配打印
+  // 亚马逊 A+ 页面
+  634: 'A+ Content', // A+ 页面
+  6340: 'Edit / Sync', // 编辑 / 同步
+  6341: 'Save to Amazon / Submit', // 保存到亚马逊 / 提交审核
+  6510: 'Wildberries Supplies', // 野莓供货单
+  6511: 'Deliver Supply', // 交付供货单
 }

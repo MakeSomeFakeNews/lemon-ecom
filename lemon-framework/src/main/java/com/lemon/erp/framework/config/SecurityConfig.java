@@ -42,6 +42,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, WebMvcConfig.FILE_URL_PREFIX + "**").permitAll()
                         // 电商平台 OAuth 授权回调：平台浏览器跳转过来，按签名的 state 参数校验
                         .requestMatchers(HttpMethod.GET, "/ecom/oauth/callback/**").permitAll()
+                        // 物流商填写头程报价：免登录，按请求头中的随机令牌确定询价单，见 ecom/freight/EcomFreightPublicController
+                        .requestMatchers(HttpMethod.GET, "/ecom/public/freight-quote").permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/ecom/public/freight-quote").permitAll()
                         // 钉钉、企业微信、飞书授权登录：授权页地址和回调
                         .requestMatchers("/auth/im/**").permitAll()
                         // 微信小程序登录（解除绑定需要登录）

@@ -20,8 +20,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
@@ -66,7 +66,7 @@ public class EcomOrderOpsService {
     private final EcomPackageService packageService;
     private final EcomOrderCheckService checkService;
     private final EcomOrderTagService tagService;
-    private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
     private final EcomOrderLogService logService;
     private final WmsWarehouseService warehouseService;
 
@@ -80,6 +80,20 @@ public class EcomOrderOpsService {
     public void onOrderSaved(EcomOrderService.OrderSavedEvent e) {
         try {
             applyRulesInternal(orderMapper.selectById(e.orderId()));
+        } catch (BizException ex) {
+            log.warn("Order rules failed for order {}: {}", e.orderId(), ex.getMessage());
+        }
+    }
+
+    /** 平台补充了金额、收件信息后重新执行审单规则（人工挂起的不处理） */
+    @EventListener
+    public void onOrderRefreshed(EcomOrderService.OrderRefreshedEvent e) {
+        EcomOrder o = orderMapper.selectById(e.orderId());
+        if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD && o.getHoldRuleId() == null) {
+            return;
+        }
+        try {
+            applyRulesInternal(o);
         } catch (BizException ex) {
             log.warn("Order rules failed for order {}: {}", e.orderId(), ex.getMessage());
         }
@@ -262,10 +276,10 @@ public class EcomOrderOpsService {
     // ---------------------------------------------------------------- 挂起
 
     /** 挂起（人工拦截）：打单、发货时会拦截挂起的订单 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void hold(HoldRequest req) {
-        for (Long id : req.ids()) {
-            EcomOrder o = orderService.require(id);
+        for (Long id : req.ids().stream().distinct().sorted().toList()) {
+            EcomOrder o = orderService.lock(id);
             if (!HOLD_ALLOWED.contains(o.getLocalStatus())) {
                 throw new BizException("ecom.error.orderStatusNotAllow", o.getPlatformOrderNo());
             }
@@ -277,10 +291,10 @@ public class EcomOrderOpsService {
     }
 
     /** 取消挂起：回到挂起前的状态（期间包裹有变化时按包裹重新汇总；平台已取消且没有包裹的关闭） */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void unhold(List<Long> ids) {
-        for (Long id : ids) {
-            EcomOrder o = orderService.require(id);
+        for (Long id : ids.stream().distinct().sorted().toList()) {
+            EcomOrder o = orderService.lock(id);
             if (o.getLocalStatus() != EcomLocalStatus.ON_HOLD) {
                 throw new BizException("ecom.error.orderStatusNotAllow", o.getPlatformOrderNo());
             }
@@ -308,7 +322,7 @@ public class EcomOrderOpsService {
      *
      * @return 新包裹 ID
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long merge(List<Long> ids) {
         List<Long> distinct = ids.stream().distinct().toList();
         distinct.forEach(orderService::require);
@@ -322,10 +336,9 @@ public class EcomOrderOpsService {
      *
      * @return 新包裹 ID
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Long> split(Long id, SplitRequest req) {
-        orderService.require(id);
-        EcomOrder o = orderMapper.selectByIdsForUpdate(List.of(id)).get(0);
+        EcomOrder o = orderService.lock(id);
         if (!SPLIT_ALLOWED.contains(o.getLocalStatus())) {
             throw new BizException("ecom.error.orderStatusNotAllow", o.getPlatformOrderNo());
         }
@@ -346,12 +359,15 @@ public class EcomOrderOpsService {
         Map<String, String> out = new LinkedHashMap<>();
         for (Long id : ids.stream().distinct().toList()) {
             try {
-                String msg = transactionTemplate.execute(s -> action.apply(orderService.require(id)));
+                String msg = tx.call(() -> action.apply(orderService.lock(id)));
                 if (msg != null) {
                     out.put(orderNo(id), msg);
                 }
             } catch (BizException e) {
                 out.put(orderNo(id), e.getMessage());
+            } catch (RuntimeException e) {
+                log.warn("Processing order {} failed", id, e);
+                out.put(orderNo(id), String.valueOf(e.getMessage()));
             }
         }
         return out;

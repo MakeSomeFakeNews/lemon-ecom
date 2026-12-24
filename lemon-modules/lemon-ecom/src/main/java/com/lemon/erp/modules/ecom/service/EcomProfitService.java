@@ -63,16 +63,17 @@ public class EcomProfitService {
             throw new BizException("ecom.error.profit.rangeRequired");
         }
         Map<String, Cell> cells = basis == ProfitBasis.SETTLEMENT ? settlementCells(begin, end, storeId) : orderCells(begin, end, storeId);
+        CellIndex index = new CellIndex(cells);
         for (TypedCell t : profitMapper.selectAllocations(begin, end, storeId)) {
             SettlementItemType.ProfitColumn col = t.getItemType() == null ? null : t.getItemType().profitColumn();
             if (col != null) {
-                distribute(cells, t, Decimals.nz(t.getAmount()).negate(), setterOf(col));
+                distribute(index, t, Decimals.nz(t.getAmount()).negate(), setterOf(col));
             }
         }
         Map<String, BigDecimal> rates = new HashMap<>();
         for (TypedCell t : profitMapper.selectAdSpend(begin, end, storeId)) {
             BigDecimal rate = rates.computeIfAbsent(t.getCurrency() + "|" + t.getPeriod(), k -> rateOf(t.getCurrency(), t.getPeriod()));
-            distribute(cells, t, Decimals.money(Decimals.nz(t.getAmount()).multiply(rate)), (c, v) -> c.setAdSpend(add(c.getAdSpend(), v)));
+            distribute(index, t, Decimals.money(Decimals.nz(t.getAmount()).multiply(rate)), (c, v) -> c.setAdSpend(add(c.getAdSpend(), v)));
         }
         Map<Long, StoreAttr> stores = profitMapper.selectStores().stream().collect(Collectors.toMap(StoreAttr::getStoreId, Function.identity()));
         Map<String, SkuAttr> skus = new HashMap<>();
@@ -188,15 +189,14 @@ public class EcomProfitService {
      * 把 店铺 × SKU × 月份 的金额分到收件国家：按同一 店铺 × SKU × 月份 单元的含税销售额占比（销售额为 0 时平均）；
      * SKU 为空（留在店铺的费用）时在店铺当月的全部单元中分；没有单元时新建一个（收件国家为空）
      */
-    private static void distribute(Map<String, Cell> cells, TypedCell t, BigDecimal amount, BiConsumer<Cell, BigDecimal> setter) {
+    private static void distribute(CellIndex index, TypedCell t, BigDecimal amount, BiConsumer<Cell, BigDecimal> setter) {
         if (amount.signum() == 0) {
             return;
         }
         String sku = t.getSellerSku() == null ? "" : t.getSellerSku();
-        List<Cell> targets = cells.values().stream().filter(c -> Objects.equals(c.getStoreId(), t.getStoreId()) && Objects.equals(c.getPeriod(), t.getPeriod())
-                && (sku.isEmpty() || sku.equals(c.getSellerSku()))).toList();
+        List<Cell> targets = index.find(t.getStoreId(), t.getPeriod(), sku);
         if (targets.isEmpty()) {
-            setter.accept(cell(cells, t.getStoreId(), sku, "", t.getPeriod()), amount);
+            setter.accept(index.create(t.getStoreId(), t.getPeriod(), sku), amount);
             return;
         }
         BigDecimal total = targets.stream().map(c -> Decimals.nz(c.getSalesGross()).max(BigDecimal.ZERO)).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -213,6 +213,37 @@ public class EcomProfitService {
             }
             rest = rest.subtract(part);
             setter.accept(c, part);
+        }
+    }
+
+    /** 按 店铺 × 月份、店铺 × 月份 × SKU 查找单元，避免每笔费用遍历全部单元 */
+    private static final class CellIndex {
+        private final Map<String, Cell> cells;
+        private final Map<String, List<Cell>> byStore = new HashMap<>();
+        private final Map<String, List<Cell>> bySku = new HashMap<>();
+
+        CellIndex(Map<String, Cell> cells) {
+            this.cells = cells;
+            cells.values().forEach(this::add);
+        }
+
+        private void add(Cell c) {
+            String key = c.getStoreId() + "|" + c.getPeriod();
+            byStore.computeIfAbsent(key, k -> new ArrayList<>()).add(c);
+            bySku.computeIfAbsent(key + "|" + c.getSellerSku(), k -> new ArrayList<>()).add(c);
+        }
+
+        /** SKU 为空时返回店铺当月的全部单元 */
+        List<Cell> find(Long storeId, Integer period, String sku) {
+            String key = storeId + "|" + period;
+            return sku.isEmpty() ? byStore.getOrDefault(key, List.of()) : bySku.getOrDefault(key + "|" + sku, List.of());
+        }
+
+        /** 新建收件国家为空的单元（没有匹配的单元时） */
+        Cell create(Long storeId, Integer period, String sku) {
+            Cell c = cell(cells, storeId, sku, "", period);
+            add(c);
+            return c;
         }
     }
 

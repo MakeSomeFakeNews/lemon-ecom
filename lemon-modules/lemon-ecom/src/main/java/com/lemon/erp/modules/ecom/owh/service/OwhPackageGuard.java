@@ -35,10 +35,15 @@ public class OwhPackageGuard {
         }
     }
 
+    /** 包裹是否已推送海外仓（处理中 / 截单中 / 已出库） */
+    public boolean pushed(Long packageId) {
+        return outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, packageId)
+                .in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND));
+    }
+
     /** 取消包裹前：有处理中的海外仓出库单时提示先取消出库单 */
     public void checkCancel(EcomPackage p) {
-        if (p != null && outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, p.getId())
-                .in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND))) {
+        if (p != null && pushed(p.getId())) {
             throw new BizException("ecom.error.owh.packagePushed", p.getPackageNo());
         }
     }

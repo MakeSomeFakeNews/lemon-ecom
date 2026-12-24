@@ -12,6 +12,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -26,8 +27,9 @@ import java.util.TreeMap;
  *       （is_mandatory 为必填，attribute_type = sku 的为 SKU 级属性（如 color_family、size），options 为可选值）</li>
  *   <li>图片：POST /image/migrate（把外部图片地址迁移到 Lazada 图片空间，payload 为 XML），取 data.image.url</li>
  *   <li>发布：POST /product/create（payload 为 JSON：PrimaryCategory、Images、Attributes（name、description、short_description、brand 等）、
- *       Skus.Sku[SellerSku、quantity、price、package_weight / length / width / height 与 SKU 级属性]），返回 item_id 与 sku_list</li>
- *   <li>改价：POST /product/price_quantity/update（XML，ItemId + SkuId + SellerSku + Price，每批 50 个）；下架：POST /product/deactivate</li>
+ *       Skus.Sku[SellerSku、saleProp（销售属性，如 color_family、size）、quantity、price、package_weight / length / width / height 与其他 SKU 级属性]），
+ *       返回 item_id 与 sku_list</li>
+ *   <li>改价：POST /product/price_quantity/update（XML，ItemId + SkuId + SellerSku + Price，每批 20 个，一批失败时逐个更新）；下架：POST /product/deactivate</li>
  * </ul>
  * 授权复用店铺的渠道授权（appKey、appSecret、region、accessToken），签名与订单接口相同；令牌由调用方先用 {@code LazadaConnector.ensureToken} 刷新。
  * 包裹重量与尺寸取属性 / 其他参数 package_weight（kg，默认 0.5）、package_length / width / height（cm，默认 10）。
@@ -42,7 +44,7 @@ import java.util.TreeMap;
 public class LazadaPublishConnector implements PublishConnector {
 
     static final String PLATFORM = "Lazada";
-    static final int PRICE_BATCH = 50;
+    static final int PRICE_BATCH = 20;
     private static final Map<String, String> ENDPOINTS = Map.of(
             "SG", "https://api.lazada.sg/rest",
             "MY", "https://api.lazada.com.my/rest",
@@ -129,9 +131,20 @@ public class LazadaPublishConnector implements PublishConnector {
             images.add(migrate(ctx, url));
         }
         Map<String, Object> attrs = new LinkedHashMap<>();
+        // 类目的 SKU 级属性要写在 SKU 上，其中销售属性写在 saleProp 中
+        Map<String, String> skuProps = new LinkedHashMap<>();
+        Map<String, String> saleProps = new LinkedHashMap<>();
+        Map<String, JsonNode> definitions = p.attributes().isEmpty() ? Map.of() : definitions(ctx, p.categoryId());
         p.attributes().forEach((k, v) -> {
             if (v != null && !v.isBlank() && !k.startsWith("package_")) {
-                attrs.put(k, v.trim());
+                JsonNode def = definitions.get(k);
+                if (def != null && "1".equals(HttpJson.text(def, "is_sale_prop"))) {
+                    saleProps.put(k, v.trim());
+                } else if (def != null && "sku".equals(HttpJson.text(def, "attribute_type"))) {
+                    skuProps.put(k, v.trim());
+                } else {
+                    attrs.put(k, v.trim());
+                }
             }
         });
         attrs.put("name", p.title());
@@ -153,7 +166,12 @@ public class LazadaPublishConnector implements PublishConnector {
             sku.put("package_length", ConnectorJson.firstNonBlank(p.attribute("package_length"), "10"));
             sku.put("package_width", ConnectorJson.firstNonBlank(p.attribute("package_width"), "10"));
             sku.put("package_height", ConnectorJson.firstNonBlank(p.attribute("package_height"), "10"));
-            s.variantAttrs().forEach(sku::put);
+            sku.putAll(skuProps);
+            Map<String, String> props = new LinkedHashMap<>(saleProps);
+            props.putAll(s.variantAttrs());
+            if (!props.isEmpty()) {
+                sku.put("saleProp", props);
+            }
             if (!images.isEmpty()) {
                 sku.put("Images", Map.of("Image", images));
             }
@@ -177,6 +195,14 @@ public class LazadaPublishConnector implements PublishConnector {
             skuIds.put(HttpJson.text(s, "seller_sku"), HttpJson.text(s, "sku_id"));
         }
         return PublishResult.success(itemId, null, skuIds, Map.of(), null);
+    }
+
+    private static Map<String, JsonNode> definitions(ConnectorContext ctx, String categoryId) {
+        Map<String, JsonNode> map = new HashMap<>();
+        for (JsonNode a : get(ctx, "/category/attributes/get", Map.of("primary_category_id", categoryId, "language_code", "en_US")).path("data")) {
+            map.put(HttpJson.text(a, "name"), a);
+        }
+        return map;
     }
 
     private String migrate(ConnectorContext ctx, String url) {
@@ -204,28 +230,44 @@ public class LazadaPublishConnector implements PublishConnector {
         List<PriceResult> out = new ArrayList<>();
         for (int i = 0; i < updates.size(); i += PRICE_BATCH) {
             List<PriceUpdate> batch = updates.subList(i, Math.min(updates.size(), i + PRICE_BATCH));
-            StringBuilder sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Request><Product><Skus>");
-            for (PriceUpdate u : batch) {
-                sb.append("<Sku>");
-                if (u.ref().productId() != null) {
-                    sb.append("<ItemId>").append(xml(u.ref().productId())).append("</ItemId>");
-                }
-                if (u.ref().variantId() != null) {
-                    sb.append("<SkuId>").append(xml(u.ref().variantId())).append("</SkuId>");
-                }
-                sb.append("<SellerSku>").append(xml(u.sellerSku())).append("</SellerSku>");
-                sb.append("<Price>").append(PublishSupport.money(u.price())).append("</Price>");
-                sb.append("</Sku>");
-            }
-            sb.append("</Skus></Product></Request>");
             try {
-                post(ctx, "/product/price_quantity/update", Map.of("payload", sb.toString()));
+                updatePriceBatch(ctx, batch);
                 batch.forEach(u -> out.add(PriceResult.ok(u.sellerSku())));
             } catch (BizException e) {
-                batch.forEach(u -> out.add(PriceResult.fail(u.sellerSku(), e.getMessage())));
+                if (batch.size() == 1) {
+                    out.add(PriceResult.fail(batch.get(0).sellerSku(), e.getMessage()));
+                    continue;
+                }
+                // 平台整批拒绝，逐个更新找出有问题的 SKU
+                for (PriceUpdate u : batch) {
+                    try {
+                        updatePriceBatch(ctx, List.of(u));
+                        out.add(PriceResult.ok(u.sellerSku()));
+                    } catch (BizException ex) {
+                        out.add(PriceResult.fail(u.sellerSku(), ex.getMessage()));
+                    }
+                }
             }
         }
         return out;
+    }
+
+    private static void updatePriceBatch(ConnectorContext ctx, List<PriceUpdate> batch) {
+        StringBuilder sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Request><Product><Skus>");
+        for (PriceUpdate u : batch) {
+            sb.append("<Sku>");
+            if (u.ref().productId() != null) {
+                sb.append("<ItemId>").append(xml(u.ref().productId())).append("</ItemId>");
+            }
+            if (u.ref().variantId() != null) {
+                sb.append("<SkuId>").append(xml(u.ref().variantId())).append("</SkuId>");
+            }
+            sb.append("<SellerSku>").append(xml(u.sellerSku())).append("</SellerSku>");
+            sb.append("<Price>").append(PublishSupport.money(u.price())).append("</Price>");
+            sb.append("</Sku>");
+        }
+        sb.append("</Skus></Product></Request>");
+        post(ctx, "/product/price_quantity/update", Map.of("payload", sb.toString()));
     }
 
     // ---------------------------------------------------------------- HTTP

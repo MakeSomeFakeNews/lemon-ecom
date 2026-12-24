@@ -91,4 +91,22 @@
         <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
     </select>
 
+    <select id="selectUnpaidByLineIds" resultType="java.lang.Long">
+        SELECT o.id FROM ecom_order o
+        WHERE o.store_id = #{storeId} AND o.status = 'PENDING' AND o.order_type = 'PLATFORM' AND o.id &lt;&gt; #{excludeId}
+          AND o.local_status IN ('PENDING', 'ON_HOLD', 'EXCEPTION', 'OUT_OF_STOCK')
+          AND EXISTS (SELECT 1 FROM ecom_order_item oi WHERE oi.order_id = o.id AND oi.platform_line_id IN
+              <foreach collection="lineIds" item="l" open="(" separator="," close=")">#{l}</foreach>)
+        ORDER BY o.id
+    </select>
+
+    <select id="selectFirstOrderTime" resultType="java.time.LocalDateTime">
+        SELECT MIN(order_time) FROM ecom_order WHERE store_id = #{storeId}
+    </select>
+
+    <update id="shiftStoreTime">
+        UPDATE ecom_order SET store_time = TIMESTAMPADD(SECOND, #{g.seconds}, order_time)
+        WHERE store_id = #{storeId} AND order_time &gt;= #{g.begin} AND order_time &lt; #{g.end}
+    </update>
+
 </mapper>

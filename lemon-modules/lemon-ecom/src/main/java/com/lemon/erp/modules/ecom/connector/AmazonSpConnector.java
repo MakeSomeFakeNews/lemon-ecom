@@ -24,8 +24,8 @@ import java.util.Map;
 /**
  * 亚马逊 Selling Partner API：LWA 刷新令牌换取访问令牌后调用
  * <ul>
- *   <li>订单（Orders API v0）：getOrders 按 LastUpdatedAfter + NextToken 分页、getOrderItems；FulfillmentChannel = AFN（FBA）映射为平台仓配送</li>
- *   <li>回传发货：confirmShipment</li>
+ *   <li>订单（Orders API v2026-01-01）：searchOrders 按 lastUpdatedAfter + paginationToken 分页，明细随订单返回；fulfilledBy = AMAZON（FBA）映射为平台仓配送</li>
+ *   <li>回传发货：confirmShipment（仍为 Orders API v0，亚马逊的下线计划不含该接口）</li>
  *   <li>回传库存（Listings Items API 2021-08-01）：patchListingsItem 替换 fulfillment_availability（渠道 DEFAULT，即自发货库存），
  *       productType 用通用值 PRODUCT（只改报价属性时亚马逊接受）；FBA 库存由亚马逊维护，不回传</li>
  *   <li>在线商品：searchListingsItems（includedData = summaries,offers,fulfillmentAvailability，pageToken 分页，每页 20）</li>
@@ -41,15 +41,14 @@ import java.util.Map;
  * fulfillment 按 fulfillmentAvailability 的渠道（DEFAULT 自发货，AMAZON_* 平台仓），status：summaries.status 含 BUYABLE 为在售，
  * 其他为下架，没有 summaries 为信息不完整。
  * <p>
- * 时间：LastUpdatedAfter、shipDate 按服务器时区换算为 UTC。FBA（AFN）订单回传发货时跳过。
+ * 时间：lastUpdatedAfter、shipDate 按服务器时区换算为 UTC。FBA（AFN）订单回传发货时跳过。
  * 限流返回的 429 由 {@link HttpJson} 自动退避重试（亚马逊不带 Retry-After，按 1、2、4 秒）。
  * <p>
- * 说明：接口按亚马逊公开文档实现，尚未用真实卖家账号联调；getOrders 限速约每分钟 1 次（突发 20），定时同步间隔不要过短；
+ * 说明：接口按亚马逊公开文档实现，尚未用真实卖家账号联调；searchOrders 限速约每 3 分钟 1 次（突发 20 次，每次 100 单），没有拉完的下次同步继续；
  * patchListingsItem 限速每秒 5 次，库存回传逐个 SKU 调用，部分失败时其余 SKU 照常提交，最后汇总报错。需要真实账号联调确认：
  * <ul>
- *   <li>不使用 RDT（受限数据令牌）时 ShippingAddress / BuyerInfo 是否返回（多数情况下需要 RDT 才有收件人信息）</li>
+ *   <li>应用没有买家 / 收件人受限角色时，RECIPIENT、BUYER 是报错还是不返回</li>
  *   <li>patchListingsItem 用通用 productType = PRODUCT 是否被接受</li>
- *   <li>getOrders 每次最多 {@value #MAX_ORDER_PAGES} 页（约 2000 单），大卖家需要缩短同步间隔；getOrderItems 每单一次调用的限速</li>
  *   <li>confirmShipment 的 carrierCode 取值（亚马逊承运商代码表），以及 packageReferenceId 多包裹的处理</li>
  * </ul>
  */
@@ -84,7 +83,13 @@ public class AmazonSpConnector implements ChannelConnector {
     private static final String LISTINGS_PATH = "/listings/2021-08-01/items/";
     private static final int LISTING_PAGE_SIZE = 20;
     private static final int MAX_LISTING_PAGES = 250;
+    private static final String ORDERS_PATH = "/orders/2026-01-01/orders";
+    /** 随订单返回的数据：买家、收件人（应用需要有对应的受限角色）、金额、配送、取消申请 */
+    private static final String ORDER_DATA = "BUYER,RECIPIENT,PROCEEDS,FULFILLMENT,CANCELLATION";
+    private static final int ORDER_PAGE_SIZE = 100;
     private static final int MAX_ORDER_PAGES = 20;
+    /** 本系统提交的多渠道配送单号前缀（sellerFulfillmentOrderId） */
+    public static final String MCF_ORDER_PREFIX = "LMCF-";
     /** 提前刷新访问令牌的秒数 */
     private static final long TOKEN_SKEW_SECONDS = 60;
     /** 商品详情页域名（按 marketplaceId，未列出的不生成链接） */
@@ -105,96 +110,126 @@ public class AmazonSpConnector implements ChannelConnector {
         return INFO;
     }
 
+    /** 测试授权：只取 1 单，不占用订单接口很低的限额 */
+    @Override
+    public void test(ConnectorContext ctx) {
+        HttpJson.get(endpoint(ctx) + ORDERS_PATH + "?marketplaceIds=" + enc(ctx.credentials().require("marketplaceId"))
+                + "&lastUpdatedAfter=" + enc(ConnectorJson.toUtcIso(LocalDateTime.now().minusDays(1))) + "&maxResultsPerPage=1", headers(ctx), PLATFORM);
+    }
+
+    /**
+     * 拉取订单：每页最多 100 单、明细随订单返回。达到 {@value #MAX_ORDER_PAGES} 页或已取到一部分后被限流时，
+     * 记下分页令牌，下次同步从这里继续（令牌 24 小时内有效）
+     */
     @Override
     public List<OrderDraft> fetchOrders(ConnectorContext ctx, LocalDateTime since) {
         EcomStore store = ctx.store();
-        StoreCredentials c = ctx.credentials();
         String endpoint = endpoint(ctx);
         Map<String, String> headers = headers(ctx);
-        String marketplace = c.require("marketplaceId");
-        String after = ConnectorJson.toUtcIso(since);
+        // 续拉时除分页令牌外的参数必须与第一次相同（since 由框架保持不变）
+        String base = endpoint + ORDERS_PATH + "?marketplaceIds=" + enc(ctx.credentials().require("marketplaceId"))
+                + "&lastUpdatedAfter=" + enc(ConnectorJson.toUtcIso(since)) + "&maxResultsPerPage=" + ORDER_PAGE_SIZE
+                + "&includedData=" + enc(ORDER_DATA);
         List<OrderDraft> drafts = new ArrayList<>();
-        String nextToken = null;
+        String token = ctx.orderCursor();
         int pages = 0;
         do {
-            StringBuilder url = new StringBuilder(endpoint).append("/orders/v0/orders?MarketplaceIds=").append(enc(marketplace));
-            if (nextToken != null) {
-                url.append("&NextToken=").append(enc(nextToken));
-            } else {
-                url.append("&LastUpdatedAfter=").append(enc(after));
-            }
-            JsonNode payload = HttpJson.get(url.toString(), headers, PLATFORM).path("payload");
-            for (JsonNode o : payload.path("Orders")) {
-                OrderDraft d = toDraft(store, o);
-                for (JsonNode item : orderItems(endpoint, headers, d.getPlatformOrderNo())) {
-                    d.getLines().add(toLine(item));
+            JsonNode resp;
+            try {
+                resp = HttpJson.get(token == null ? base : base + "&paginationToken=" + enc(token), headers, PLATFORM);
+            } catch (ConnectorHttpException e) {
+                if (pages > 0 && e.statusCode() == 429) {
+                    break;
                 }
-                drafts.add(d);
+                throw e;
             }
-            nextToken = HttpJson.text(payload, "NextToken");
+            for (JsonNode o : resp.path("orders")) {
+                if (!ownMcf(o)) {
+                    drafts.add(toDraft(store, o));
+                }
+            }
+            token = HttpJson.text(resp.path("pagination"), "nextToken");
             pages++;
-        } while (nextToken != null && pages < MAX_ORDER_PAGES);
-        if (nextToken != null) {
-            ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_ORDER_PAGES);
+        } while (token != null && pages < MAX_ORDER_PAGES);
+        if (token != null) {
+            ConnectorJson.warnPageLimit(PLATFORM, "orders", pages);
+            ctx.continueOrdersAt(token);
         }
         return drafts;
     }
 
-    private List<JsonNode> orderItems(String endpoint, Map<String, String> headers, String orderId) {
-        List<JsonNode> items = new ArrayList<>();
-        String nextToken = null;
-        int pages = 0;
-        do {
-            String url = endpoint + "/orders/v0/orders/" + path(orderId) + "/orderItems" + (nextToken == null ? "" : "?NextToken=" + enc(nextToken));
-            JsonNode payload = HttpJson.get(url, headers, PLATFORM).path("payload");
-            payload.path("OrderItems").forEach(items::add);
-            nextToken = HttpJson.text(payload, "NextToken");
-            pages++;
-        } while (nextToken != null && pages < MAX_ORDER_PAGES);
-        return items;
+    /** 本系统提交的多渠道配送单在亚马逊也是一张订单：原平台订单已从平台仓出库，不再作为亚马逊订单导入，避免重复扣减库存 */
+    static boolean ownMcf(JsonNode o) {
+        for (JsonNode a : o.path("orderAliases")) {
+            String id = HttpJson.text(a, "aliasId");
+            if ("SELLER_ORDER_ID".equals(HttpJson.text(a, "aliasType")) && id != null && id.startsWith(MCF_ORDER_PREFIX)) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static OrderDraft toDraft(EcomStore store, JsonNode o) {
+    static OrderDraft toDraft(EcomStore store, JsonNode o) {
         OrderDraft d = new OrderDraft();
         d.setStoreId(store.getId());
-        d.setPlatformOrderNo(HttpJson.text(o, "AmazonOrderId"));
-        d.setOrderTime(time(HttpJson.text(o, "PurchaseDate")));
-        d.setStatus(status(HttpJson.text(o, "OrderStatus")));
-        d.setFulfillment("AFN".equals(HttpJson.text(o, "FulfillmentChannel")) ? FulfillmentType.PLATFORM : FulfillmentType.SELLER);
-        d.setCurrency(HttpJson.text(o.path("OrderTotal"), "CurrencyCode"));
-        d.setShipBy(time(HttpJson.text(o, "LatestShipDate")));
-        d.setDeliverBy(time(HttpJson.text(o, "LatestDeliveryDate")));
-        JsonNode addr = o.path("ShippingAddress");
-        d.setShipName(HttpJson.text(addr, "Name"));
-        d.setShipPhone(HttpJson.text(addr, "Phone"));
-        d.setShipCountry(HttpJson.text(addr, "CountryCode"));
-        d.setShipState(HttpJson.text(addr, "StateOrRegion"));
-        d.setShipCity(HttpJson.text(addr, "City"));
-        d.setShipPostcode(HttpJson.text(addr, "PostalCode"));
-        d.setShipAddress(ConnectorJson.join(HttpJson.text(addr, "AddressLine1"), HttpJson.text(addr, "AddressLine2"), HttpJson.text(addr, "AddressLine3")));
-        d.setBuyerName(HttpJson.text(o.path("BuyerInfo"), "BuyerName"));
-        d.setBuyerEmail(HttpJson.text(o.path("BuyerInfo"), "BuyerEmail"));
+        d.setPlatformOrderNo(HttpJson.text(o, "orderId"));
+        d.setOrderTime(time(HttpJson.text(o, "createdTime")));
+        JsonNode f = o.path("fulfillment");
+        d.setStatus(status(HttpJson.text(f, "fulfillmentStatus")));
+        d.setFulfillment("AMAZON".equals(HttpJson.text(f, "fulfilledBy")) ? FulfillmentType.PLATFORM : FulfillmentType.SELLER);
+        d.setShipBy(time(HttpJson.text(f.path("shipByWindow"), "latestDateTime")));
+        d.setDeliverBy(time(HttpJson.text(f.path("deliverByWindow"), "latestDateTime")));
+        d.setCurrency(HttpJson.text(o.path("proceeds").path("grandTotal"), "currencyCode"));
+        JsonNode addr = o.path("recipient").path("deliveryAddress");
+        d.setShipName(HttpJson.text(addr, "name"));
+        d.setShipPhone(HttpJson.text(addr, "phone"));
+        d.setShipCountry(HttpJson.text(addr, "countryCode"));
+        d.setShipState(HttpJson.text(addr, "stateOrRegion"));
+        d.setShipCity(HttpJson.text(addr, "city"));
+        d.setShipPostcode(HttpJson.text(addr, "postalCode"));
+        d.setShipAddress(ConnectorJson.join(HttpJson.text(addr, "addressLine1"), HttpJson.text(addr, "addressLine2"), HttpJson.text(addr, "addressLine3")));
+        d.setBuyerName(HttpJson.text(o.path("buyer"), "buyerName"));
+        d.setBuyerEmail(HttpJson.text(o.path("buyer"), "buyerEmail"));
+        for (JsonNode item : o.path("orderItems")) {
+            d.getLines().add(toLine(item));
+            JsonNode request = item.path("cancellation").path("cancellationRequest");
+            if ("BUYER".equalsIgnoreCase(HttpJson.text(request, "requester"))) {
+                d.setCancelRequested(true);
+                d.setCancelRequestReason(ConnectorJson.firstNonBlank(d.getCancelRequestReason(), HttpJson.text(request, "cancelReason")));
+            }
+        }
         return d;
     }
 
+    /** 订单行：商品、运费、税、优惠取 proceeds.breakdowns 中对应类型的小计（税、优惠的小计已含运费部分），优惠记为正数 */
     private static OrderDraft.Line toLine(JsonNode item) {
         OrderDraft.Line l = new OrderDraft.Line();
-        l.setPlatformLineId(HttpJson.text(item, "OrderItemId"));
-        l.setSellerSku(HttpJson.text(item, "SellerSKU"));
-        l.setPlatformItemId(HttpJson.text(item, "ASIN"));
-        l.setTitle(HttpJson.text(item, "Title"));
-        java.math.BigDecimal qty = HttpJson.decimal(item, "QuantityOrdered");
+        JsonNode product = item.path("product");
+        l.setPlatformLineId(HttpJson.text(item, "orderItemId"));
+        l.setSellerSku(HttpJson.text(product, "sellerSku"));
+        l.setPlatformItemId(HttpJson.text(product, "asin"));
+        l.setTitle(HttpJson.text(product, "title"));
+        java.math.BigDecimal qty = HttpJson.decimal(item, "quantityOrdered");
         l.setQty(qty == null || qty.signum() <= 0 ? java.math.BigDecimal.ONE : qty);
-        java.math.BigDecimal amount = HttpJson.decimal(item, "ItemPrice", "Amount");
+        java.math.BigDecimal amount = null;
+        for (JsonNode b : item.path("proceeds").path("breakdowns")) {
+            java.math.BigDecimal v = HttpJson.decimal(b, "subtotal", "amount");
+            String type = HttpJson.text(b, "type");
+            if (v == null || type == null) {
+                continue;
+            }
+            switch (type) {
+                case "ITEM" -> amount = ConnectorJson.add(amount, v);
+                // 礼品包装、货到付款手续费等向买家收取的费用并入运费
+                case "SHIPPING", "GIFT_WRAP", "COD_FEE", "OTHER" -> l.setShipping(ConnectorJson.add(l.getShipping(), v));
+                case "TAX" -> l.setTax(ConnectorJson.add(l.getTax(), v));
+                case "DISCOUNT" -> l.setDiscount(ConnectorJson.add(l.getDiscount(), v.abs()));
+                default -> {
+                }
+            }
+        }
         l.setAmount(amount);
-        l.setPrice(amount == null || l.getQty().signum() == 0 ? java.math.BigDecimal.ZERO : amount.divide(l.getQty(), 4, java.math.RoundingMode.HALF_UP));
-        l.setShipping(HttpJson.decimal(item, "ShippingPrice", "Amount"));
-        java.math.BigDecimal tax = HttpJson.decimal(item, "ItemTax", "Amount");
-        java.math.BigDecimal shipTax = HttpJson.decimal(item, "ShippingTax", "Amount");
-        l.setTax(ConnectorJson.add(tax, shipTax));
-        java.math.BigDecimal promo = HttpJson.decimal(item, "PromotionDiscount", "Amount");
-        java.math.BigDecimal shipPromo = HttpJson.decimal(item, "ShippingDiscount", "Amount");
-        l.setDiscount(ConnectorJson.add(promo, shipPromo));
+        l.setPrice(amount == null ? java.math.BigDecimal.ZERO : amount.divide(l.getQty(), 4, java.math.RoundingMode.HALF_UP));
         return l;
     }
 
@@ -368,6 +403,28 @@ public class AmazonSpConnector implements ChannelConnector {
 
     // ---------------------------------------------------------------- 令牌与地址
 
+    /** SP-API 接口地址（自定义地址 &gt; 区域与沙箱开关），供 FBA 入库等其他亚马逊接口使用 */
+    public String apiEndpoint(ConnectorContext ctx) {
+        return endpoint(ctx);
+    }
+
+    /** SP-API 请求头（含有效的访问令牌，快过期时先刷新） */
+    public Map<String, String> apiHeaders(ConnectorContext ctx) {
+        return headers(ctx);
+    }
+
+    /** 免授权（grantless）接口的请求头：client_credentials 按 scope 换取令牌，只用于少量管理操作，不缓存 */
+    public Map<String, String> grantlessHeaders(ConnectorContext ctx, String scope) {
+        StoreCredentials c = ctx.credentials();
+        JsonNode resp = HttpJson.postForm(tokenUrl(ctx), Map.of(), "grant_type=client_credentials&scope=" + enc(scope) + "&client_id="
+                + enc(c.require("clientId")) + "&client_secret=" + enc(c.require("clientSecret")), PLATFORM);
+        String token = HttpJson.text(resp, "access_token");
+        if (token == null) {
+            throw new BizException("ecom.error.connectorAuthFailed", PLATFORM, HttpJson.abbreviate(resp.toString()));
+        }
+        return Map.of("x-amz-access-token", token, "Accept", "application/json");
+    }
+
     private Map<String, String> headers(ConnectorContext ctx) {
         ensureToken(ctx);
         return Map.of("x-amz-access-token", ctx.credentials().require("accessToken"), "Accept", "application/json");
@@ -429,9 +486,9 @@ public class AmazonSpConnector implements ChannelConnector {
             return EcomOrderStatus.UNSHIPPED;
         }
         return switch (s) {
-            case "Pending", "PendingAvailability" -> EcomOrderStatus.PENDING;
-            case "Shipped", "InvoiceUnconfirmed" -> EcomOrderStatus.SHIPPED;
-            case "Canceled", "Unfulfillable" -> EcomOrderStatus.CANCELLED;
+            case "PENDING", "PENDING_AVAILABILITY" -> EcomOrderStatus.PENDING;
+            case "SHIPPED", "INVOICE_UNCONFIRMED" -> EcomOrderStatus.SHIPPED;
+            case "CANCELLED", "UNFULFILLABLE" -> EcomOrderStatus.CANCELLED;
             default -> EcomOrderStatus.UNSHIPPED;
         };
     }

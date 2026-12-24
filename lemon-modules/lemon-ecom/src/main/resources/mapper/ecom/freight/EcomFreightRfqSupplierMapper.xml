@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.freight.mapper.EcomFreightRfqSupplierMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_freight_rfq_supplier (rfq_id, supplier_id, supplier_name, status, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.rfqId}, #{i.supplierId}, #{i.supplierName}, #{i.status}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+    <!-- 免登录访问时还不知道租户，按令牌哈希（全局唯一）确定；租户停用、过期时同样视为无效 -->
+    <select id="selectByToken" resultType="com.lemon.erp.modules.ecom.freight.dto.FreightViews$TokenRef">
+        SELECT rs.tenant_id, rs.rfq_id, rs.id AS rfq_supplier_id
+        FROM ecom_freight_rfq_supplier rs
+        LEFT JOIN sys_tenant t ON t.id = rs.tenant_id
+        WHERE rs.token_hash = #{tokenHash} AND rs.token_expire_time &gt; #{now}
+          AND (rs.tenant_id = 1 OR (t.status = 1 AND (t.expire_time IS NULL OR t.expire_time &gt; #{now})))
+    </select>
+
+</mapper>

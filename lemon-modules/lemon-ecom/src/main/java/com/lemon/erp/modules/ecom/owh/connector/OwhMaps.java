@@ -52,17 +52,20 @@ public final class OwhMaps {
         return i > 0 ? n.substring(i + 1) : "";
     }
 
-    /** 大写后是否等于其中之一 */
-    public static boolean in(String raw, String... values) {
-        if (raw == null) {
-            return false;
+    /** 地址按长度拆成两行：第一行不超过 max（尽量在空格处断开），其余全部放第二行，没有时为 null */
+    public static String[] split(String address, int max) {
+        String a = address == null ? "" : address.trim();
+        if (a.length() <= max) {
+            return new String[]{a.isEmpty() ? null : a, null};
         }
-        String s = raw.trim().toUpperCase(Locale.ROOT);
-        for (String v : values) {
-            if (s.equals(v)) {
-                return true;
-            }
-        }
-        return false;
+        int i = a.lastIndexOf(' ', max);
+        int cut = i > max / 2 ? i : max;
+        return new String[]{a.substring(0, cut).trim(), a.substring(cut).trim()};
+    }
+
+    /** 原始状态 + 原因，不超过表字段长度 */
+    public static String raw(String status, String reason) {
+        String s = reason == null ? status : status + " " + reason;
+        return s.length() <= 64 ? s : s.substring(0, 64);
     }
 }

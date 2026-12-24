@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.mapper.EcomTokenLockMapper">
+
+    <update id="acquire">
+        UPDATE ecom_token_lock SET lock_owner = #{owner}, lock_until = TIMESTAMPADD(SECOND, #{seconds}, CURRENT_TIMESTAMP)
+        WHERE lock_key = #{key} AND (lock_until IS NULL OR lock_until &lt; CURRENT_TIMESTAMP)
+    </update>
+
+    <insert id="insert">
+        INSERT INTO ecom_token_lock (lock_key, lock_owner, lock_until)
+        VALUES (#{key}, #{owner}, TIMESTAMPADD(SECOND, #{seconds}, CURRENT_TIMESTAMP))
+    </insert>
+
+    <update id="release">
+        UPDATE ecom_token_lock SET lock_owner = NULL, lock_until = NULL WHERE lock_key = #{key} AND lock_owner = #{owner}
+    </update>
+
+</mapper>

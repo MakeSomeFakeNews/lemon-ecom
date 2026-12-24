@@ -13,10 +13,10 @@ import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
 import com.lemon.erp.modules.ecom.model.FulfillmentType;
+import com.lemon.erp.modules.ecom.owh.service.OwhPackageGuard;
 import com.lemon.erp.modules.wms.service.WmsWarehouseService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -49,11 +49,13 @@ public class EcomOrderBatchService {
     private final EcomPackageMapper packageMapper;
     private final EcomPackageItemMapper packageItemMapper;
     private final EcomPackageService packageService;
+    private final com.lemon.erp.modules.ecom.mcf.service.McfPackageGuard mcfGuard;
     private final EcomLogisticsService logisticsService;
     private final WmsWarehouseService warehouseService;
     private final EcomOutboundSupport outboundSupport;
     private final EcomOrderCheckService checkService;
-    private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
+    private final OwhPackageGuard owhGuard;
     private final EcomOrderLogService logService;
 
     public Map<String, String> assign(List<Long> ids, Long warehouseId, Long channelId) {
@@ -71,7 +73,7 @@ public class EcomOrderBatchService {
         Map<String, String> out = new LinkedHashMap<>();
         for (Long id : ids.stream().distinct().toList()) {
             try {
-                String msg = transactionTemplate.execute(s -> {
+                String msg = tx.call(() -> {
                     String shortage = assignOne(id, warehouseId, channelId);
                     logService.log(id, EcomOrderLogAction.ASSIGN, logText);
                     if (shortage != null) {
@@ -91,7 +93,7 @@ public class EcomOrderBatchService {
 
     /** @return 改仓后缺货的说明，否则 null */
     private String assignOne(Long id, Long warehouseId, Long channelId) {
-        EcomOrder o = orderService.require(id);
+        EcomOrder o = orderService.lock(id);
         if (o.getFulfillment() != FulfillmentType.SELLER || !ALLOWED.contains(o.getLocalStatus())
                 || o.getLocalStatus() == EcomLocalStatus.ON_HOLD && !HOLD_ALLOWED.contains(o.getHoldPrevStatus())) {
             throw new BizException("ecom.error.orderStatusNotAllow", o.getPlatformOrderNo());
@@ -100,6 +102,7 @@ public class EcomOrderBatchService {
         if (active.stream().anyMatch(p -> p.getStatus() != EcomPackageStatus.WAIT_LABEL)) {
             throw new BizException("ecom.error.ops.orderHasLabeledPackage", o.getPlatformOrderNo());
         }
+        active.forEach(owhGuard::checkCancel);
         var u = Wrappers.<EcomOrder>lambdaUpdate().eq(EcomOrder::getId, id);
         if (warehouseId != null) {
             u.set(EcomOrder::getWarehouseId, warehouseId);
@@ -119,6 +122,7 @@ public class EcomOrderBatchService {
                 if (merged) {
                     throw new BizException("ecom.error.ops.splitMergedPackage", p.getPackageNo());
                 }
+                mcfGuard.check(p);
             }
             packageService.releaseOrder(id);
             EcomOrder fresh = orderMapper.selectById(id);

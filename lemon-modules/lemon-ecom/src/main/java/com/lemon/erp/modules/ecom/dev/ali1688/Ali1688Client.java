@@ -2,11 +2,13 @@ package com.lemon.erp.modules.ecom.dev.ali1688;
 
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.modules.ecom.connector.ConnectorHttpException;
+import com.lemon.erp.modules.ecom.connector.ConnectorJson;
 import com.lemon.erp.modules.ecom.connector.ConnectorSigns;
 import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.Address;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.Cargo;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.CreatedOrder;
+import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.FailedCargo;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.Logistics;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.OrderView;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models.PriceRange;
@@ -19,9 +21,11 @@ import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DateTimeException;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,13 +49,16 @@ import java.util.regex.Pattern;
  *       {@code com.alibaba.logistics:alibaba.trade.getLogisticsTraceInfo.buyerView}；支付链接：{@code com.alibaba.trade:alibaba.alipay.url.get}；
  *       取消订单：{@code com.alibaba.trade:alibaba.trade.cancel}。</li>
  * </ul>
+ * 金额：下单接口的 totalSuccessAmount、postFee 为「分」，订单详情的 totalAmount、shippingFee 为「元」。
+ * 时间：yyyyMMddHHmmss[SSS]±HHmm，按时区偏移换算（官方示例中有 -0700 的）。
+ * <p>
  * 需要用真实账号核对的点：
  * <ol>
- *   <li>应用需要申请「跨境采购（cross）」与「交易（trade）」相关 API 权限，商品详情接口在不同解决方案中可能是
- *       alibaba.product.simple.get 或 alibaba.cross.productInfo，返回结构（productInfo / result.productInfo）需按实际调整；</li>
- *   <li>fastCreateOrder 返回的 totalSuccessAmount、postFee 单位按文档为「分」，这里除以 100；订单详情的 totalAmount、shippingFee 为「元」；</li>
+ *   <li>应用需要申请「采购解决方案」与交易、物流相关 API 权限；alibaba.cross.productInfo 要求先与商品建立跨境铺货关系，
+ *       否则返回「没有该商品的查询权限」；</li>
  *   <li>addressParam 需要 1688 能识别的省市区文本（或 districtCode），cargoParamList 的 offerId 为数字、单规格商品不传 specId；</li>
- *   <li>令牌有效期：access_token 约 10 小时，refresh_token 约半年，refresh_token_timeout 格式为 yyyyMMddHHmmssSSS+0800；</li>
+ *   <li>同一个 outOrderId 重复下单时的返回（官方说明「可用于幂等」，没有说明返回原订单还是报错）；</li>
+ *   <li>令牌有效期：access_token 约 10 小时，refresh_token 约半年；</li>
  *   <li>业务错误时 HTTP 状态可能为 400 / 401（error_code、error_message）或 200 且 success=false（errorCode、errorMessage / message）。</li>
  * </ol>
  */
@@ -65,7 +72,11 @@ public class Ali1688Client {
     /** 图片地址前缀（商品详情返回相对路径时） */
     static final String IMAGE_HOST = "https://cbu01.alicdn.com/";
     static final String PLATFORM = "1688";
-    private static final DateTimeFormatter ALI_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmssSSS");
+    private static final DateTimeFormatter ALI_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final Pattern ALI_TIME_TEXT = Pattern.compile("^(\\d{14})(?:\\d{3})?([+-]\\d{4})?$");
+    private static final ZoneId ALI_ZONE = ZoneId.of("Asia/Shanghai");
+    /** 一次获取支付链接的订单数上限 */
+    static final int PAY_BATCH = 100;
     private static final Pattern OFFER_IN_URL = Pattern.compile("(?:offer|offerId=|offerid=)/?(\\d{6,20})");
     private static final Pattern SPEC_IN_URL = Pattern.compile("[?&](?:specId|specid|skuId|skuid)=([0-9A-Za-z_-]{1,64})");
     private static final Pattern DIGITS = Pattern.compile("^\\d{6,20}$");
@@ -223,11 +234,28 @@ public class Ali1688Client {
         }
         JsonNode resp = call(ctx, "com.alibaba.trade", "alibaba.trade.fastCreateOrder", params);
         JsonNode r = resp.path("result");
-        String orderId = HttpJson.text(r, "orderId");
-        if (orderId == null || orderId.isBlank()) {
+        // 一次下单可能生成多笔订单（multiOrders）
+        List<String> orderIds = new ArrayList<>();
+        for (JsonNode o : r.path("multiOrders")) {
+            String id = HttpJson.text(o, "orderId");
+            if (id != null && !id.isBlank() && !orderIds.contains(id)) {
+                orderIds.add(id);
+            }
+        }
+        String orderId = firstText(r, "orderId");
+        if (orderId == null && !orderIds.isEmpty()) {
+            orderId = orderIds.get(0);
+        }
+        orderIds.remove(orderId);
+        if (orderId == null) {
             throw new BizException("ecom.error.dev.ali1688Failed", errorMessage(resp));
         }
-        return new CreatedOrder(orderId, fen(HttpJson.decimal(r, "totalSuccessAmount")), fen(HttpJson.decimal(r, "postFee")));
+        List<FailedCargo> failed = new ArrayList<>();
+        for (JsonNode f : r.path("failedOfferList")) {
+            failed.add(new FailedCargo(HttpJson.text(f, "offerId"), HttpJson.text(f, "specId"),
+                    ConnectorJson.join(HttpJson.text(f, "errorCode"), HttpJson.text(f, "errorMessage"))));
+        }
+        return new CreatedOrder(orderId, fen(HttpJson.decimal(r, "totalSuccessAmount")), fen(HttpJson.decimal(r, "postFee")), failed, orderIds);
     }
 
     /** 订单详情（买家视角）：状态、金额、时间、物流单 */
@@ -273,7 +301,15 @@ public class Ali1688Client {
 
     /** 批量支付链接（在 1688 收银台付款） */
     public String payUrl(Ali1688Context ctx, List<String> orderIds) {
+        if (orderIds.size() > PAY_BATCH) {
+            throw new BizException("ecom.error.dev.payTooMany", PAY_BATCH);
+        }
         JsonNode resp = call(ctx, "com.alibaba.trade", "alibaba.alipay.url.get", Map.of("orderIdList", "[" + String.join(",", orderIds) + "]"));
+        JsonNode failed = resp.path("payFailureOrderList");
+        if (failed.isArray() && !failed.isEmpty()) {
+            // 部分成功时支付链接不含失败的订单，不能当作全部可以支付
+            throw new BizException("ecom.error.dev.ali1688Failed", ConnectorJson.join("payFailureOrderList", failed.toString(), HttpJson.text(resp, "erroMsg")));
+        }
         String url = HttpJson.text(resp, "payUrl");
         if (url == null || url.isBlank()) {
             throw new BizException("ecom.error.dev.ali1688Failed", errorMessage(resp));
@@ -326,15 +362,16 @@ public class Ali1688Client {
         if (success == null) {
             success = resp.path("result").get("success");
         }
-        if (success != null && !success.isNull() && "false".equalsIgnoreCase(success.asString())) {
-            return true;
+        if (success != null && !success.isNull() && !success.asString().isBlank()) {
+            // 有明确的成功标志时以它为准（成功的响应也可能带 errorCode）
+            return !"true".equalsIgnoreCase(success.asString().trim());
         }
         String code = firstText(resp, "error_code", "errorCode");
         return code != null && !code.isBlank() && !"0".equals(code) && !"200".equals(code);
     }
 
     static String errorMessage(JsonNode resp) {
-        String msg = firstText(resp, "error_message", "errorMessage", "errorMsg", "message");
+        String msg = firstText(resp, "error_message", "errorMessage", "errorMsg", "erroMsg", "errMsg", "message");
         if (msg == null) {
             msg = firstText(resp.path("result"), "errorMessage", "message", "errorMsg");
         }
@@ -377,15 +414,16 @@ public class Ali1688Client {
         return v == null ? null : v.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
     }
 
-    /** 1688 时间：yyyyMMddHHmmssSSS+0800（取前 17 位，按北京时间），解析失败为 null */
+    /** 1688 时间 yyyyMMddHHmmss[SSS]±HHmm → 服务器时区，没有时区时按北京时间；解析失败为 null */
     static LocalDateTime parseTime(String s) {
-        if (s == null || s.length() < 14) {
+        Matcher m = s == null ? null : ALI_TIME_TEXT.matcher(s.trim());
+        if (m == null || !m.matches()) {
             return null;
         }
-        String digits = s.length() >= 17 ? s.substring(0, 17) : (s.substring(0, 14) + "000");
         try {
-            return LocalDateTime.parse(digits, ALI_TIME);
-        } catch (DateTimeParseException e) {
+            ZoneId zone = m.group(2) == null ? ALI_ZONE : ZoneOffset.of(m.group(2));
+            return LocalDateTime.parse(m.group(1), ALI_TIME).atZone(zone).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
+        } catch (DateTimeException e) {
             return null;
         }
     }

@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.fba.service;
 
+import com.lemon.erp.common.enums.EnableStatus;
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.framework.finance.ExchangeRateProvider;
 import com.lemon.erp.modules.ecom.entity.EcomStore;
@@ -50,6 +51,12 @@ public class FbaSupport {
     /** 全部亚马逊店铺（含停用） */
     public List<EcomStore> amazonStores() {
         return storeService.all().stream().filter(s -> s.getPlatform() == EcomPlatform.AMAZON).toList();
+    }
+
+    /** 可以调用平台接口的亚马逊店铺：启用、有渠道授权、不是演示店铺（定时任务只处理这些店铺） */
+    public List<EcomStore> syncableStores() {
+        return amazonStores().stream().filter(s -> !s.demoStore() && s.getStatus() == EnableStatus.ENABLED
+                && s.getCredentials() != null && !s.getCredentials().isBlank()).toList();
     }
 
     /**

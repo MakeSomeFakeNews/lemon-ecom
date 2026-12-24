@@ -20,6 +20,13 @@ public interface CarrierConnector {
     /** 向物流商下单，返回物流商订单号与运单号（部分物流商同时返回面单地址） */
     CarrierWaybill createOrder(CarrierContext ctx, CarrierShipment shipment);
 
+    /**
+     * 按客户单号查找物流商已有的有效订单（不含已取消的）：下单超时、结果未知后重新申请前调用，避免重复下单。没有时为 null
+     */
+    default CarrierWaybill findOrder(CarrierContext ctx, String refNo) {
+        return null;
+    }
+
     /** 面单 PDF */
     byte[] label(CarrierContext ctx, CarrierWaybill waybill);
 

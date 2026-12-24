@@ -26,6 +26,7 @@ import com.lemon.erp.framework.finance.ExchangeRateProvider;
 import com.lemon.erp.framework.security.SecurityUtils;
 import com.lemon.erp.modules.ecom.entity.EcomTaxRate;
 import com.lemon.erp.modules.ecom.service.EcomOrderTax;
+import com.lemon.erp.modules.ecom.service.StoreTimes;
 import com.lemon.erp.modules.ecom.service.EcomTaxService;
 import com.lemon.erp.modules.scm.dto.TradeDocItemRequest;
 import com.lemon.erp.modules.scm.dto.TradeDocRequest;
@@ -253,6 +254,7 @@ public class DemoOrderContributor implements DemoContributor {
                     : exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION);
             o.setProfit(EcomOrderService.computeProfit(o));
             o.setDeptId(deptId);
+            o.setStoreTime(StoreTimes.of(store, o.getOrderTime()));
             orderMapper.insert(o);
             for (EcomOrderItem it : items) {
                 it.setOrderId(o.getId());

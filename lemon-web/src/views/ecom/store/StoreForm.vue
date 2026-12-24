@@ -105,6 +105,13 @@
                 autocomplete="new-password"
                 :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined"
               />
+              <a-select
+                v-else-if="f.options?.length"
+                v-model:value="form.fields[f.key]"
+                :options="f.options"
+                allow-clear
+                :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined"
+              />
               <a-input v-else v-model:value="form.fields[f.key]" :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined">
                 <template v-if="credentialKeys.includes(f.key)" #suffix>
                   <span class="sub-text">{{ $t('ecom.hub.form.fieldSet') }}</span>
@@ -188,6 +195,11 @@
             <a-switch v-model:checked="form.inventorySync" :checked-value="1" :un-checked-value="0" :disabled="!canPush && form.inventorySync !== 1" />
           </a-form-item>
         </a-col>
+        <a-col :xs="24" :sm="12" :lg="8">
+          <a-form-item :label="$t('ecom.store.autoOutbound')" name="autoOutbound" :extra="$t('ecom.store.autoOutboundExtra')">
+            <a-switch v-model:checked="form.autoOutbound" :checked-value="1" :un-checked-value="0" :disabled="!form.platformWarehouseId && form.autoOutbound !== 1" />
+          </a-form-item>
+        </a-col>
         <a-col v-if="form.inventorySync === 1" :xs="24" :sm="12" :lg="8">
           <a-form-item :label="$t('ecom.hub.form.inventoryBuffer')" name="inventoryBuffer" :extra="$t('ecom.hub.form.inventoryBufferExtra')">
             <a-input-number v-model:value="form.inventoryBuffer" :min="0" :precision="0" class="full" />
@@ -266,7 +278,7 @@ const rules = {
 }
 
 const FIELDS = ['code', 'name', 'platform', 'marketplace', 'currency', 'timezone', 'warehouseId', 'platformWarehouseId', 'commissionRate',
-  'leadDays', 'safetyDays', 'ownerId', 'sellerId', 'sandbox', 'apiBaseUrl', 'orderSync', 'inventorySync', 'inventoryBuffer', 'remark']
+  'leadDays', 'safetyDays', 'ownerId', 'sellerId', 'sandbox', 'apiBaseUrl', 'orderSync', 'autoOutbound', 'inventorySync', 'inventoryBuffer', 'remark']
 /** 已保存的授权字段名（编辑时加载，不含值） */
 const credentialKeys = ref([])
 
@@ -277,6 +289,7 @@ const drawer = useFormDrawer({
     platform: EcomPlatform.AMAZON,
     sandbox: 0,
     orderSync: 1,
+    autoOutbound: 1,
     inventorySync: 0,
     inventoryBuffer: 0,
     fields: {},
@@ -361,7 +374,8 @@ const MARKET_DEFAULTS = {
   TH: ['THB', 'Asia/Bangkok'],
   PH: ['PHP', 'Asia/Manila'],
   VN: ['VND', 'Asia/Ho_Chi_Minh'],
-  ID: ['IDR', 'Asia/Jakarta']
+  ID: ['IDR', 'Asia/Jakarta'],
+  RU: ['RUB', 'Europe/Moscow']
 }
 function onMarketplace(v) {
   const [currency, timezone] = MARKET_DEFAULTS[v] || []

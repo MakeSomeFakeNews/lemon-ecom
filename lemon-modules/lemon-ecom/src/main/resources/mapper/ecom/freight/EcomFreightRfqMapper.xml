@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.freight.mapper.EcomFreightRfqMapper">
+
+    <sql id="columns">
+        r.*, s.name AS store_name, i.doc_no AS inbound_no, p.plan_no, a.doc_no AS applied_inbound_no, u.nickname AS create_by_name,
+        (SELECT COUNT(*) FROM ecom_freight_rfq_supplier rs WHERE rs.rfq_id = r.id) AS supplier_count,
+        (SELECT COUNT(*) FROM ecom_freight_rfq_supplier rs WHERE rs.rfq_id = r.id AND rs.status = 'QUOTED') AS quoted_count
+    </sql>
+
+    <sql id="joins">
+        FROM ecom_freight_rfq r
+        LEFT JOIN ecom_store s ON s.id = r.store_id
+        LEFT JOIN ecom_inbound i ON i.id = r.inbound_id
+        LEFT JOIN ecom_shipment_plan p ON p.id = r.plan_id
+        LEFT JOIN ecom_inbound a ON a.id = r.applied_inbound_id
+        LEFT JOIN sys_user u ON u.id = r.create_by
+    </sql>
+
+    <sql id="pageFilters">
+        <if test="status != null">r.status = #{status}</if>
+        <if test="destCountry != null and destCountry != ''">AND r.dest_country = #{destCountry}</if>
+        <if test="keyword != null and keyword != ''">
+            AND (r.rfq_no LIKE CONCAT('%', #{keyword}, '%') OR r.dest_warehouse LIKE CONCAT('%', #{keyword}, '%')
+                 OR EXISTS (SELECT 1 FROM ecom_freight_rfq_supplier rs WHERE rs.rfq_id = r.id AND rs.supplier_name LIKE CONCAT('%', #{keyword}, '%')))
+        </if>
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.freight.entity.EcomFreightRfq">
+        SELECT <include refid="columns"/>
+        <include refid="joins"/>
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        ORDER BY r.id DESC
+    </select>
+
+    <select id="selectDetail" resultType="com.lemon.erp.modules.ecom.freight.entity.EcomFreightRfq">
+        SELECT <include refid="columns"/>
+        <include refid="joins"/>
+        WHERE r.id = #{id}
+    </select>
+
+    <select id="countByStatus" resultType="java.util.Map">
+        SELECT r.status AS "status", COUNT(*) AS "cnt"
+        FROM ecom_freight_rfq r
+        <where>
+            <include refid="pageFilters"/>
+        </where>
+        GROUP BY r.status
+    </select>
+
+    <select id="lockById" resultType="com.lemon.erp.modules.ecom.freight.entity.EcomFreightRfq">
+        SELECT * FROM ecom_freight_rfq WHERE id = #{id} FOR UPDATE
+    </select>
+
+</mapper>

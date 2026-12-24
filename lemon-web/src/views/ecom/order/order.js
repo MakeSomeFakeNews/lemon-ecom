@@ -2,7 +2,7 @@ import { h } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import dayjs from 'dayjs'
 import { t } from '@/locales'
-import { EcomLocalStatus, FulfillmentType } from '@/constants/enums'
+import { EcomLocalStatus, EcomOrderType, EcomPlatform, FulfillmentType } from '@/constants/enums'
 import { money, symMoney } from '@/utils/number'
 
 /** 平台订单按处理状态可做的操作（与后端 EcomOrderService / EcomOrderOpsService 的校验一致） */
@@ -25,6 +25,11 @@ export const canHold = (o) =>
 export const canUnhold = (o) => is(o, EcomLocalStatus.ON_HOLD)
 /** 拆分：待打单、缺货、部分发货 */
 export const canSplit = (o) => is(o, EcomLocalStatus.AUDITED, EcomLocalStatus.OUT_OF_STOCK, EcomLocalStatus.PARTIAL)
+/** 用 FBA 库存配送（多渠道配送）：待打单或缺货的其他平台自发货订单，以及手工单、补发单 */
+export const canMcf = (o) =>
+  is(o, EcomLocalStatus.AUDITED, EcomLocalStatus.OUT_OF_STOCK) &&
+  o.fulfillment === FulfillmentType.SELLER &&
+  (o.platform !== EcomPlatform.AMAZON || [EcomOrderType.MANUAL, EcomOrderType.RESEND].includes(o.orderType))
 /** 取消：尚未出库、没有已打单的包裹（后端校验）；已出库的走退货退款 */
 export const canCancel = (o) =>
   is(o, EcomLocalStatus.PENDING, EcomLocalStatus.EXCEPTION, EcomLocalStatus.OUT_OF_STOCK, EcomLocalStatus.AUDITED, EcomLocalStatus.ON_HOLD)

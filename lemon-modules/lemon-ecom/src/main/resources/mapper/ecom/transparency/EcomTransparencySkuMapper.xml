@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.transparency.mapper.EcomTransparencySkuMapper">
+
+    <sql id="select">
+        SELECT k.*, s.name AS store_name, l.title, COALESCE(c.available_qty, 0) AS available_qty, COALESCE(c.used_qty, 0) AS used_qty,
+               COALESCE(c.void_qty, 0) AS void_qty
+        FROM ecom_transparency_sku k
+        LEFT JOIN ecom_store s ON s.id = k.store_id
+        LEFT JOIN ecom_listing l ON l.id = k.listing_id
+        LEFT JOIN (SELECT sku_id, SUM(CASE WHEN status = 'AVAILABLE' THEN 1 ELSE 0 END) AS available_qty,
+                          SUM(CASE WHEN status = 'USED' THEN 1 ELSE 0 END) AS used_qty,
+                          SUM(CASE WHEN status = 'VOID' THEN 1 ELSE 0 END) AS void_qty
+                   FROM ecom_transparency_code GROUP BY sku_id) c ON c.sku_id = k.id
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.transparency.entity.EcomTransparencySku">
+        <include refid="select"/>
+        <where>
+            <if test="storeId != null">k.store_id = #{storeId}</if>
+            <if test="keyword != null">
+                AND (k.seller_sku LIKE CONCAT('%', #{keyword}, '%') OR k.asin LIKE CONCAT('%', #{keyword}, '%') OR k.gtin LIKE CONCAT('%', #{keyword}, '%')
+                     OR l.title LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="lowOnly">AND k.status = 1 AND k.warn_qty &gt; 0 AND COALESCE(c.available_qty, 0) &lt; k.warn_qty</if>
+        </where>
+        ORDER BY k.id DESC
+    </select>
+
+    <select id="selectLow" resultType="com.lemon.erp.modules.ecom.transparency.entity.EcomTransparencySku">
+        <include refid="select"/>
+        WHERE k.status = 1 AND k.warn_qty &gt; 0 AND COALESCE(c.available_qty, 0) &lt; k.warn_qty
+        ORDER BY k.id
+    </select>
+
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.ecom.transparency.entity.EcomTransparencySku">
+        SELECT * FROM ecom_transparency_sku WHERE id = #{id} FOR UPDATE
+    </select>
+
+</mapper>

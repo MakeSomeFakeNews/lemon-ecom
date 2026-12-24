@@ -46,8 +46,10 @@ import java.util.zip.GZIPInputStream;
  *       （没有时先按 UTF-8 严格解码，失败按 ISO-8859-1，亚马逊部分站点的平面文件为 Windows-1252 / Shift_JIS）</li>
  *   <li>FBA Inbound API v0：GET /fba/inbound/v0/shipments/{shipmentId}/items?MarketplaceId=…（getShipmentItemsByShipmentId，
  *       NextToken 分页），取每个 SKU 的 QuantityShipped / QuantityReceived 做货件对账</li>
+ *   <li>自动生成的报告（结算报告）：GET /reports/2021-06-30/reports?reportTypes=…&amp;processingStatuses=DONE&amp;marketplaceIds=…&amp;createdSince=…
+ *       （getReports，每页最多 100 条，翻页时只带 nextToken），报告保留 90 天</li>
  * </ol>
- * 限速：createReport 每分钟约 1 次（突发 15），getReport 每秒 2 次，getReportDocument 每分钟 1 次（突发 15），
+ * 限速：createReport 每分钟约 1 次（突发 15），getReport 每秒 2 次，getReports 每 45 秒 1 次（突发 10），getReportDocument 每分钟 1 次（突发 15），
  * 429 由 {@link HttpJson} 自动退避重试；报告生成通常需要几分钟到几十分钟，由定时任务轮询，不在请求中等待。
  * <p>
  * 说明：按亚马逊公开文档实现，尚未用真实卖家账号联调。需要用真实账号核对：
@@ -56,6 +58,7 @@ import java.util.zip.GZIPInputStream;
  *   <li>GET_LEDGER_DETAIL_VIEW_DATA 的日期范围上限（文档为 18 个月），以及按天汇总的报告选项 reportOptions（这里不传，取默认的明细）</li>
  *   <li>GET_FBA_REIMBURSEMENTS_DATA、GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA 在没有数据时是返回 DONE 的空文件还是 CANCELLED（两种都按完成处理）</li>
  *   <li>各报告的实际表头（解析按规范化后的列名取值，并给出了新旧两种列名）和日期格式（M/d/yyyy、ISO 8601 都支持）</li>
+ *   <li>销售与流量报告需要的角色，以及次日数据完整的时间；欧洲统一账号的结算报告按 marketplaceIds 过滤是否只返回该站点的结算</li>
  *   <li>getShipmentItemsByShipmentId 在新版入库接口（Fulfillment Inbound v2024-03-20）创建的货件上是否仍返回 QuantityReceived</li>
  * </ul>
  */
@@ -77,6 +80,7 @@ public class AmazonReportsClient {
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private static final Duration DOWNLOAD_TIMEOUT = Duration.ofMinutes(5);
     private static final int MAX_ITEM_PAGES = 50;
+    private static final int MAX_LIST_PAGES = 10;
 
     private final AmazonSpConnector spConnector;
 
@@ -96,19 +100,30 @@ public class AmazonReportsClient {
         }
     }
 
+    /** getReports 列出的一份报告；数据起止时间为 UTC 日期 */
+    public record ListedReport(String reportId, String documentId, LocalDate dataStart, LocalDate dataEnd) {
+    }
+
     /** 货件明细的发货 / 实收数量 */
     public record ShipmentItem(String sellerSku, String fnsku, BigDecimal shippedQty, BigDecimal receivedQty) {
     }
 
-    /** createReport，返回 reportId；按日期的报告传 [start, end] 自然日（按服务器时区换算为 UTC） */
+    /**
+     * createReport，返回 reportId；按日期的报告传 [start, end] 自然日（按服务器时区换算为 UTC）。
+     * 销售与流量报告的日期是站点当地日期、忽略时间部分，直接传该日期，不换算时区
+     */
     public String createReport(ConnectorContext ctx, AmzReportType type, LocalDate start, LocalDate end) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("reportType", type.getAmazonType());
         body.put("marketplaceIds", List.of(ctx.credentials().require("marketplaceId")));
-        if (type.isDated() && start != null) {
+        if (type.daily()) {
+            body.put("reportOptions", Map.of("dateGranularity", "DAY", "asinGranularity", "CHILD"));
+            body.put("dataStartTime", start + "T00:00:00Z");
+            body.put("dataEndTime", end + "T00:00:00Z");
+        } else if (type.isDated() && start != null) {
             body.put("dataStartTime", ConnectorJson.toUtcIso(start.atStartOfDay()));
         }
-        if (type.isDated() && end != null) {
+        if (type.isDated() && !type.daily() && end != null) {
             LocalDateTime endTime = end.plusDays(1).atStartOfDay().minusSeconds(1);
             body.put("dataEndTime", ConnectorJson.toUtcIso(endTime.isAfter(LocalDateTime.now()) ? LocalDateTime.now().minusMinutes(2) : endTime));
         }
@@ -118,6 +133,29 @@ public class AmazonReportsClient {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(resp.toString()));
         }
         return id;
+    }
+
+    /** getReports：列出 since 之后生成完成的某类报告（店铺站点），按返回顺序（新的在前） */
+    public List<ListedReport> listReports(ConnectorContext ctx, AmzReportType type, LocalDateTime since) {
+        String base = endpoint(ctx) + REPORTS + "/reports?";
+        String query = "reportTypes=" + type.getAmazonType() + "&processingStatuses=DONE&pageSize=100&marketplaceIds="
+                + ConnectorSigns.enc(ctx.credentials().require("marketplaceId")) + "&createdSince=" + ConnectorSigns.enc(ConnectorJson.toUtcIso(since));
+        List<ListedReport> list = new ArrayList<>();
+        int pages = 0;
+        do {
+            JsonNode resp = HttpJson.get(base + query, headers(ctx), PLATFORM);
+            for (JsonNode r : resp.path("reports")) {
+                String documentId = HttpJson.text(r, "reportDocumentId");
+                if (documentId != null) {
+                    list.add(new ListedReport(HttpJson.text(r, "reportId"), documentId, TsvReport.date(HttpJson.text(r, "dataStartTime")),
+                            TsvReport.date(HttpJson.text(r, "dataEndTime"))));
+                }
+            }
+            String next = HttpJson.text(resp, "nextToken");
+            query = next == null ? null : "nextToken=" + ConnectorSigns.enc(next);
+            pages++;
+        } while (query != null && pages < MAX_LIST_PAGES);
+        return list;
     }
 
     public ReportState getReport(ConnectorContext ctx, String reportId) {

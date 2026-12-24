@@ -57,7 +57,7 @@
     </select>
 
     <sql id="skuRange">
-        o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         <if test="skus != null and !skus.isEmpty()">
             AND oi.seller_sku IN
             <foreach collection="skus" item="s" open="(" separator="," close=")">#{s}</foreach>
@@ -66,14 +66,14 @@
 
     <!-- 行利润 = 订单利润 × 行金额 ÷ 商品金额 -->
     <select id="selectSkuDaily" resultType="java.util.Map">
-        SELECT CAST(o.order_time AS DATE) AS "day", COUNT(DISTINCT o.id) AS "orders", COALESCE(SUM(oi.qty), 0) AS "qty",
+        SELECT CAST(o.store_time AS DATE) AS "day", COUNT(DISTINCT o.id) AS "orders", COALESCE(SUM(oi.qty), 0) AS "qty",
                COALESCE(SUM(oi.amount * o.exchange_rate), 0) AS "sales",
                COALESCE(SUM(CASE WHEN o.item_amount &gt; 0 THEN <include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderProfit"/> * oi.amount / o.item_amount ELSE 0 END), 0) AS "profit"
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         WHERE <include refid="skuRange"/>
-        GROUP BY CAST(o.order_time AS DATE)
-        ORDER BY CAST(o.order_time AS DATE)
+        GROUP BY CAST(o.store_time AS DATE)
+        ORDER BY CAST(o.store_time AS DATE)
     </select>
 
     <select id="selectSkuTotals" resultType="java.util.Map">

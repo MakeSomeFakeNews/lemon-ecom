@@ -9,6 +9,9 @@ import com.lemon.erp.framework.log.OperLog;
 import com.lemon.erp.framework.log.OperType;
 import com.lemon.erp.modules.ecom.dto.PlatformStockImportRow;
 import com.lemon.erp.modules.ecom.entity.EcomPlatformStock;
+import com.lemon.erp.modules.ecom.fba.dto.FbaRequests;
+import com.lemon.erp.modules.ecom.fba.model.AmzReportType;
+import com.lemon.erp.modules.ecom.fba.service.AmzReportService;
 import com.lemon.erp.modules.ecom.service.EcomPlatformStockService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +37,7 @@ public class EcomPlatformStockController {
 
     private final EcomPlatformStockService stockService;
     private final ImportExecutor importExecutor;
+    private final AmzReportService reportService;
 
     @GetMapping
     @PreAuthorize("@ss.hasPerm('ecom:platformStock:list')")
@@ -48,6 +52,14 @@ public class EcomPlatformStockController {
     @OperLog(title = "平台仓库存", type = OperType.IMPORT) // i18n-ignore 操作日志标题存库
     public R<ImportResult> importRows(@Valid @RequestBody ImportRequest<PlatformStockImportRow> req) {
         return R.ok(importExecutor.run(req, stockService::importRow));
+    }
+
+    /** 从平台同步：创建亚马逊 FBA 库存报告任务，生成后自动下载并更新快照，返回任务 ID */
+    @PostMapping("/sync/{storeId}")
+    @PreAuthorize("@ss.hasPerm('ecom:platformStock:sync')")
+    @OperLog(title = "同步平台仓库存", type = OperType.OTHER) // i18n-ignore 操作日志标题存库
+    public R<Long> sync(@PathVariable Long storeId) {
+        return R.ok(reportService.create(new FbaRequests.ReportCreate(storeId, AmzReportType.FBA_MYI_INVENTORY, null, null)));
     }
 
     @DeleteMapping("/{ids}")

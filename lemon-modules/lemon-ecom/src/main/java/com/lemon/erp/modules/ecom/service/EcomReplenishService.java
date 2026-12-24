@@ -17,6 +17,7 @@ import com.lemon.erp.modules.scm.entity.ScmSupplierPrice;
 import com.lemon.erp.modules.scm.service.ScmQueryService;
 import com.lemon.erp.modules.wms.entity.WmsMaterial;
 import com.lemon.erp.modules.wms.service.WmsMaterialService;
+import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -28,7 +29,9 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -98,6 +101,15 @@ public class EcomReplenishService {
         LocalDateTime start = today.atStartOfDay();
         List<ReplenishRow> raw = replenishMapper.selectRows(storeId, keyword, start.minusDays(7), start.minusDays(14),
                 start.minusDays(30), start.minusDays(60));
+        Set<Long> wanted = null;
+        if ((storeId != null || keyword != null && !keyword.isBlank() || EcomStoreScope.restricted()) && !raw.isEmpty()) {
+            // 带条件查询、只能看部分店铺时，补上与结果共用库存的其他在线商品，才能正确分摊；计算后再去掉
+            wanted = raw.stream().map(ReplenishRow::getListingId).collect(Collectors.toSet());
+            Set<String> pools = raw.stream().map(EcomReplenishService::poolKey).filter(Objects::nonNull).collect(Collectors.toSet());
+            Set<Long> listed = wanted;
+            raw = Stream.concat(raw.stream(), EcomStoreScope.unrestricted(() -> replenishMapper.selectRows(null, null, start.minusDays(7),
+                    start.minusDays(14), start.minusDays(30), start.minusDays(60))).stream().filter(r -> !listed.contains(r.getListingId()) && pools.contains(poolKey(r)))).toList();
+        }
         // 组成物料：单品为 物料 × 多件装，组合为各组件 × 用量；没有映射（组合没有组成）的不参与补货
         Map<Long, List<BundleComponent>> components = bundleService.componentsOf(raw.stream().map(ReplenishRow::getListingId).toList());
         List<ReplenishRow> rows = raw.stream().filter(r -> components.containsKey(r.getListingId())).toList();
@@ -120,7 +132,51 @@ public class EcomReplenishService {
         for (ReplenishRow r : rows) {
             compute(r, today, weights, listingSettings.get(r.getListingId()), r.getMaterialId() == null ? null : materialSettings.get(r.getMaterialId()));
         }
-        return rows;
+        for (ReplenishRow r : sharePools(rows)) {
+            compute(r, today, weights, listingSettings.get(r.getListingId()), materialSettings.get(r.getMaterialId()));
+        }
+        Set<Long> ids = wanted;
+        return ids == null ? rows : rows.stream().filter(r -> ids.contains(r.getListingId())).toList();
+    }
+
+    /** 共用库存的分组：同一物料、同一平台仓；组合商品按组件折算，不参与 */
+    private static String poolKey(ReplenishRow r) {
+        return r.getMaterialId() == null || r.getPlatformWarehouseId() == null ? null : r.getMaterialId() + "@" + r.getPlatformWarehouseId();
+    }
+
+    /**
+     * 多个在线商品共用平台仓库存（如欧洲多个站点共用一个仓、同一物料有多个平台 SKU）：库存与头程在途是共用的，
+     * 不能每行都按全部计算，否则会少补货。按日均销量（折算为物料）的比例分给各行，都没有销量时平均分
+     *
+     * @return 重新分配了库存、需要重新计算的行
+     */
+    static List<ReplenishRow> sharePools(List<ReplenishRow> rows) {
+        List<ReplenishRow> changed = new ArrayList<>();
+        rows.stream().filter(r -> !r.isBundle() && poolKey(r) != null).collect(Collectors.groupingBy(EcomReplenishService::poolKey)).values().forEach(group -> {
+            if (group.size() < 2) {
+                return;
+            }
+            BigDecimal stock = group.stream().map(r -> Decimals.nz(r.getPlatformQty()).multiply(packOf(r))).max(Comparator.naturalOrder()).orElse(BigDecimal.ZERO);
+            // 在途按店铺汇总：同一店铺的多行看到的是同一批货件
+            BigDecimal transit = group.stream().collect(Collectors.toMap(ReplenishRow::getStoreId, r -> Decimals.nz(r.getInTransitQty()).multiply(packOf(r)),
+                    BigDecimal::max)).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            LocalDate eta = group.stream().map(ReplenishRow::getInTransitEta).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
+            BigDecimal demand = group.stream().map(r -> Decimals.nz(r.getDailySales()).multiply(packOf(r))).reduce(BigDecimal.ZERO, BigDecimal::add);
+            for (ReplenishRow r : group) {
+                BigDecimal weight = demand.signum() > 0 ? Decimals.nz(r.getDailySales()).multiply(packOf(r)) : BigDecimal.ONE;
+                BigDecimal divisor = (demand.signum() > 0 ? demand : BigDecimal.valueOf(group.size())).multiply(packOf(r));
+                r.setSharedQty(stock.divide(packOf(r), 4, RoundingMode.DOWN));
+                r.setPlatformQty(stock.multiply(weight).divide(divisor, 4, RoundingMode.DOWN));
+                r.setInTransitQty(transit.multiply(weight).divide(divisor, 4, RoundingMode.DOWN));
+                r.setInTransitEta(r.getInTransitQty().signum() > 0 ? eta : null);
+                changed.add(r);
+            }
+        });
+        return changed;
+    }
+
+    private static BigDecimal packOf(ReplenishRow r) {
+        return r.getPackQty() == null || r.getPackQty().signum() <= 0 ? BigDecimal.ONE : r.getPackQty();
     }
 
     /**

@@ -95,9 +95,8 @@ public class ShopeeDiscountConnector implements PromotionConnector {
             Map<String, Object> entry = byItem.computeIfAbsent(ids[0], k -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("item_id", k);
-                if (it.getLimitPerBuyer() != null && it.getLimitPerBuyer() > 0) {
-                    m.put("purchase_limit", it.getLimitPerBuyer());
-                }
+                // 必填，0 为不限购
+                m.put("purchase_limit", it.getLimitPerBuyer() == null ? 0 : Math.max(0, it.getLimitPerBuyer()));
                 return m;
             });
             if (ids[1] == 0) {

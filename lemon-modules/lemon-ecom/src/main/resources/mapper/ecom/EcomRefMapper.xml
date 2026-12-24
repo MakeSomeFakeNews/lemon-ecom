@@ -9,6 +9,7 @@
             UNION ALL SELECT 'ecom.label.platformOrder', 3 FROM ecom_order_item WHERE material_id = #{id}
             UNION ALL SELECT 'ecom.label.catalog.bundle', 4 FROM ecom_bundle_item WHERE material_id = #{id}
             UNION ALL SELECT 'ecom.label.platformOrder', 5 FROM ecom_order_item_part WHERE material_id = #{id}
+            UNION ALL SELECT 'ecom.label.customs.info', 6 FROM ecom_material_customs WHERE material_id = #{id}
         ) t ORDER BY t.ord LIMIT 1
     </select>
 
@@ -36,7 +37,10 @@
     </select>
 
     <select id="findSupplier" resultType="string">
-        SELECT 'ecom.label.logisticsChannel' FROM ecom_logistics_channel WHERE supplier_id = #{id} LIMIT 1
+        SELECT t.label FROM (
+            SELECT 'ecom.label.logisticsChannel' AS label, 1 AS ord FROM ecom_logistics_channel WHERE supplier_id = #{id}
+            UNION ALL SELECT 'ecom.label.freight.rfq', 2 FROM ecom_freight_rfq_supplier WHERE supplier_id = #{id}
+        ) t ORDER BY t.ord LIMIT 1
     </select>
 
     <select id="findUser" resultType="string">

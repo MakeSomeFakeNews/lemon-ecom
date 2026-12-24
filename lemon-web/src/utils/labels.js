@@ -1,5 +1,6 @@
 import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
+import { dataMatrixSvg } from './dataMatrix'
 import { loadTemplates } from './printTemplates'
 import { printHtml } from './print'
 import { t as $t } from '@/locales'
@@ -7,7 +8,7 @@ import { t as $t } from '@/locales'
 /**
  * 条码标签：物料、库位。标签模板（尺寸、条码类型、显示的字段）在「打印模板」中维护，按模板标识保存（label.*）。
  *
- * 模板配置：{ width, height（mm）, codeType: 'CODE128' | 'QR', showText, fontSize, fields: [{ key, alias, hidden }] }
+ * 模板配置：{ width, height（mm）, codeType: 'CODE128' | 'QR' | 'DATAMATRIX', showText, fontSize, fields: [{ key, alias, hidden }] }
  * 条码内容：物料为条码（没有时为编码），库位为库位编码；移动作业页面扫码时按这些内容识别
  */
 export const LABEL_TYPES = [
@@ -49,6 +50,19 @@ export const LABEL_TYPES = [
     ],
     value: (d) => d.fnsku,
     sample: { fnsku: 'X00ABCDE12', title: 'Wireless Earbuds Pro, Black', condition: 'New', sku: 'EB-PRO-BK' }
+  },
+  {
+    // 亚马逊透明计划标签：Data Matrix 二维码，每个码只贴一件商品
+    key: 'label.transparency',
+    name: $t('ecomTransparency.label.name'),
+    codeType: 'DATAMATRIX',
+    fields: [
+      { key: 'sku', label: $t('ecomTransparency.common.sku') },
+      { key: 'title', label: $t('ecomTransparency.common.title') },
+      { key: 'asin', label: 'ASIN' }
+    ],
+    value: (d) => d.code,
+    sample: { code: 'AZ:ABCDEFGHJKLMNPQRSTUVWXYZ23', sku: 'EB-PRO-BK', title: 'Wireless Earbuds Pro, Black', asin: 'B0ABCDE123' }
   }
 ]
 export const LABEL_TYPE_MAP = Object.fromEntries(LABEL_TYPES.map((t) => [t.key, t]))
@@ -70,12 +84,23 @@ export function labelConfig(type, saved = {}) {
   }
 }
 
+/** 二维码布局：码在左、文字在右 */
+const is2d = (cfg) => cfg.codeType === 'QR' || cfg.codeType === 'DATAMATRIX'
+
 const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
 async function codeSvg(value, cfg) {
   if (!value) return ''
   if (cfg.codeType === 'QR') {
     return QRCode.toString(String(value), { type: 'svg', margin: 0, errorCorrectionLevel: 'M' })
+  }
+  if (cfg.codeType === 'DATAMATRIX') {
+    try {
+      // 以 01 + 14 位 GTIN 开头的为 GS1 编码
+      return dataMatrixSvg(value, { gs1: /^01\d{14}21/.test(value) })
+    } catch {
+      return `<div class="code-error">${esc($t('wms.label.codeError', { value }))}</div>`
+    }
   }
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   try {
@@ -95,7 +120,7 @@ async function renderLabel(type, data, cfg) {
     .map((f, i) => `<div class="${i === 0 ? 'line first' : 'line'}">${f.alias ? `<span class="k">${esc(f.alias)}</span>` : ''}${esc(data[f.key])}</div>`)
     .join('')
   const code = await codeSvg(value, cfg)
-  if (cfg.codeType === 'QR') {
+  if (is2d(cfg)) {
     const text = cfg.showText ? `<div class="qr-text">${esc(value)}</div>` : ''
     return `<div class="label qr"><div class="qr-code">${code}${text}</div><div class="texts">${lines}</div></div>`
   }

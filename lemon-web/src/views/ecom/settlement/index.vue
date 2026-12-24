@@ -26,6 +26,20 @@
         <a-button v-perm="'ecom:settlement:import'" type="primary" @click="importOpen = true">
           <template #icon><ImportOutlined /></template>{{ $t('ecomReport.settlement.import') }}
         </a-button>
+        <a-dropdown v-if="can('ecom:settlement:import')">
+          <a-button :loading="pulling"><template #icon><CloudSyncOutlined /></template>{{ $t('ecomWb.settlement.platformPull') }} <DownOutlined /></a-button>
+          <template #overlay>
+            <a-menu @click="onPullMenu">
+              <a-menu-item key="pull" :disabled="!amazonStore" :title="$t(amazonStore ? 'ecomTraffic.settlement.pullTip' : 'ecomFba.common.pickStoreFirst')">
+                <CloudSyncOutlined /> {{ $t('ecomTraffic.settlement.pull') }}
+              </a-menu-item>
+              <a-menu-item key="wb" :disabled="!wbStore" :title="$t(wbStore ? 'ecomWb.settlement.pullTip' : 'ecomWb.supply.pickStore')">
+                <CloudSyncOutlined /> {{ $t('ecomWb.settlement.pull') }}
+              </a-menu-item>
+              <a-menu-item key="upload"><UploadOutlined /> {{ $t('ecomTraffic.settlement.upload') }}</a-menu-item>
+            </a-menu>
+          </template>
+        </a-dropdown>
         <a-tooltip :title="`${$t('ecomReport.settlement.importTip')} ${$t('ecomProfit.settlement.rawTypeTip')}`"><InfoCircleOutlined class="tip-icon" /></a-tooltip>
       </TableToolbar>
       <a-table
@@ -66,32 +80,43 @@
       :importer="importSettlements"
       @success="load"
     />
+    <AmzReportUploadModal
+      ref="uploadRef"
+      :types="[AmzReportType.SETTLEMENT]"
+      :uploader="uploadAmzSettlement"
+      :file-tip="$t('ecomTraffic.settlement.uploadTip')"
+      @success="onUploaded"
+    />
     <SettlementDetail ref="detailRef" @confirm="(s) => confirmRef.open(s)" @receipt="(s) => confirmRef.open(s, 'receipt')" />
     <SettlementConfirmModal ref="confirmRef" @success="onConfirmed" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { AccountBookOutlined, ImportOutlined, InfoCircleOutlined } from '@ant-design/icons-vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { message } from 'ant-design-vue'
+import { AccountBookOutlined, CloudSyncOutlined, DownOutlined, ImportOutlined, InfoCircleOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import DictTag from '@/components/DictTag.vue'
 import ImportModal from '@/components/ImportModal.vue'
 import SearchForm from '@/components/SearchForm.vue'
 import TableToolbar from '@/components/TableToolbar.vue'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
-import StoreSelect from '@/components/ecom/StoreSelect.vue'
+import AmzReportUploadModal from '@/components/ecom/AmzReportUploadModal.vue'
+import StoreSelect, { useStores } from '@/components/ecom/StoreSelect.vue'
 import SettlementDetail from './SettlementDetail.vue'
 import SettlementConfirmModal from './SettlementConfirmModal.vue'
-import { deleteSettlement, importSettlements, pageSettlement } from '@/api/ecom/settlement'
+import { deleteSettlement, importSettlements, pageSettlement, pullAmzSettlements, uploadAmzSettlement } from '@/api/ecom/settlement'
+import { pullWbSettlements } from '@/api/ecom/wb'
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import { toOptions } from '@/utils/dict'
 import { money, nz, qty, symMoney } from '@/utils/number'
-import { SettlementStatus } from '@/constants/enums'
+import { AmzReportType, EcomPlatform, SettlementStatus } from '@/constants/enums'
 import { t } from '@/locales'
+import { useCan } from '../fba-health/fba'
 
 /**
  * 平台结算：导入结算报告（同一店铺 + 结算编号的行合并为一张结算单）→ 查看明细 → 确认（回写订单费用，可选生成收款单）。
@@ -173,6 +198,53 @@ const rowActions = (record) => {
 function onConfirmed() {
   load()
   detailRef.value?.reload()
+}
+
+// ---------------------------------------------------------------- 亚马逊结算报告、野莓销售报告：从接口拉取，亚马逊可上传文件
+const can = useCan()
+const stores = useStores()
+const isStoreOf = (platform) => stores.value.some((s) => s.id === query.storeId && s.platform === platform)
+const amazonStore = computed(() => isStoreOf(EcomPlatform.AMAZON))
+const wbStore = computed(() => isStoreOf(EcomPlatform.WILDBERRIES))
+const uploadRef = ref()
+const pulling = ref(false)
+const onPullMenu = ({ key }) => {
+  if (key === 'wb') pullWb()
+  else if (key === 'pull') pull()
+  else uploadRef.value.open(amazonStore.value ? query.storeId : undefined)
+}
+
+async function pull() {
+  pulling.value = true
+  try {
+    const r = await pullAmzSettlements(query.storeId)
+    if (r.failed) message.warning(t('ecomTraffic.settlement.pulledPartly', { processed: r.processed, failed: r.failed, error: r.firstError }), 8)
+    else message.success(t('ecomTraffic.settlement.pulled', r))
+    load()
+  } finally {
+    pulling.value = false
+  }
+}
+
+/** 野莓每周销售报告：一次最多 2 份，有需要核对的问题时提示 */
+async function pullWb() {
+  pulling.value = true
+  try {
+    const r = await pullWbSettlements(query.storeId)
+    if (r.failed) message.warning(t('ecomWb.settlement.failed', { processed: r.processed, failed: r.failed, error: r.firstError }), 8)
+    else if (r.remaining) message.info(t('ecomWb.settlement.remaining', r), 8)
+    else message.success(t(r.processed ? 'ecomWb.settlement.pulled' : 'ecomWb.settlement.none', r))
+    if (r.notes?.length) message.warning(r.notes.join('；'), 10)
+    load()
+  } finally {
+    pulling.value = false
+  }
+}
+
+/** 上传后有需要注意的问题（合计不一致、费用类型没有识别、已导入过）时提示 */
+function onUploaded(task) {
+  if (task.message) message.warning(task.message, 8)
+  load()
 }
 
 // ---------------------------------------------------------------- 导入（列与后端 SettlementImportRow 一致）

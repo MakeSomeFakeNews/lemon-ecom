@@ -106,6 +106,7 @@
     <ManualOrderDrawer ref="manualDrawer" @success="(id) => { reload(); id && detail.open(id) }" />
     <TagModal ref="tagModal" @done="afterChange" />
     <AssignModal ref="assignModal" @done="afterChange" />
+    <McfModal ref="mcfModal" @done="afterChange" />
   </div>
 </template>
 
@@ -114,6 +115,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
+  AmazonOutlined,
   AuditOutlined,
   CarOutlined,
   ExportOutlined,
@@ -141,6 +143,7 @@ import SplitModal from './SplitModal.vue'
 import ManualOrderDrawer from './ManualOrderDrawer.vue'
 import TagModal from './TagModal.vue'
 import AssignModal from './AssignModal.vue'
+import McfModal from '../mcf/McfModal.vue'
 import OrderListCell from './OrderListCell.vue'
 import BatchActionBar from '@/components/ecom/BatchActionBar.vue'
 import { useOrderBatch } from './useOrderBatch'
@@ -160,6 +163,7 @@ import {
   canCancel,
   canEdit,
   canHold,
+  canMcf,
   canOutbound,
   canRecheck,
   canRematch,
@@ -261,6 +265,7 @@ const splitModal = ref()
 const manualDrawer = ref()
 const tagModal = ref()
 const assignModal = ref()
+const mcfModal = ref()
 
 const openDetail = (record) => detail.value.open(record.id)
 /** 处理后：刷新列表、数量和打开中的详情，清掉勾选 */
@@ -299,6 +304,7 @@ const rowActions = (record) => [
   { key: 'recheck', label: t('ecomOrder.ops.recheck'), icon: SyncOutlined, perm: 'ecom:order:audit', show: canRecheck(record), onClick: () => recheckOne(record.id) },
   { key: 'ship', label: t('ecomOrder.order.ship'), icon: CarOutlined, perm: 'ecom:order:ship', show: canShip(record), onClick: () => shipModal.value.open(record) },
   { key: 'outbound', label: t('ecomOrder.order.outbound'), icon: ExportOutlined, perm: 'ecom:order:outbound', show: canOutbound(record), more: true, onClick: () => outboundModal.value.open([record.id]) },
+  { key: 'mcf', label: t('ecomMcf.action'), icon: AmazonOutlined, perm: 'ecom:mcf:add', show: canMcf(record), more: true, onClick: () => mcfModal.value.open({ orderId: record.id }) },
   { key: 'split', label: t('ecomOrder.ops.split'), icon: ScissorOutlined, perm: 'ecom:order:merge', show: canSplit(record), more: true, onClick: () => splitModal.value.open(record) },
   { key: 'hold', label: t('ecomOrder.ops.hold'), icon: PauseCircleOutlined, perm: 'ecom:order:audit', show: canHold(record), more: true, onClick: () => holdModal.value.open([record.id]) },
   { key: 'unhold', label: t('ecomOrder.ops.unhold'), icon: PlayCircleOutlined, perm: 'ecom:order:audit', show: canUnhold(record), more: true, onClick: () => unholdOne(record.id) },

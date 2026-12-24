@@ -90,7 +90,12 @@
             <a-input-number v-model:value="form.importVat" :min="0" :precision="2" prefix="¥" class="full" />
           </a-form-item>
         </a-col>
-        <a-col :xs="24">
+        <a-col :xs="24" :sm="12" :lg="8">
+          <a-form-item :label="$t('ecomOrder.inbound.costAlloc')" name="costAlloc" :extra="$t(`ecomOrder.inbound.costAllocExtra.${form.costAlloc || 'QTY'}`)">
+            <a-select v-model:value="form.costAlloc" :options="toOptions(dict.ecom_inbound_cost_alloc)" />
+          </a-form-item>
+        </a-col>
+        <a-col :xs="24" :lg="16">
           <a-form-item :label="$t('common.field.remark')" name="remark">
             <a-input v-model:value="form.remark" :maxlength="255" />
           </a-form-item>
@@ -148,7 +153,10 @@ import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import ChannelSelect from '@/components/ecom/ChannelSelect.vue'
 import { addEcomInbound, getEcomInbound, updateEcomInbound, updateEcomInboundCosts } from '@/api/ecom/inbound'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useDict } from '@/composables/useDict'
 import { useLineItems } from '@/composables/useLineItems'
+import { InboundCostAlloc } from '@/constants/enums'
+import { toOptions } from '@/utils/dict'
 import { price, qty, round4, sumBy } from '@/utils/number'
 import { baseMoney } from '../order/order'
 import { totalCost, unitLandedOf } from './inbound'
@@ -192,9 +200,11 @@ const emptyForm = () => ({
   duty: undefined,
   importVat: undefined,
   otherCost: undefined,
+  costAlloc: InboundCostAlloc.QTY,
   remark: '',
   items: []
 })
+const dict = useDict('ecom_inbound_cost_alloc')
 const newRow = () => ({ materialId: undefined, materialLabel: '', unit: '', sellerSku: '', qty: undefined, remark: '' })
 const lines = useLineItems(() => form.value.items, { newRow })
 
@@ -238,6 +248,7 @@ const drawer = useFormDrawer({
     duty: f.duty ?? null,
     importVat: f.importVat ?? null,
     otherCost: f.otherCost ?? null,
+    costAlloc: f.costAlloc || null,
     remark: f.remark || null,
     // 由发货计划生成的明细带着在线商品与计划明细，原样提交（改了平台 SKU 的行清空在线商品，后端按新 SKU 识别）
     items: f.items.map((i) => ({ materialId: i.materialId, sellerSku: i.sellerSku || null, qty: i.qty, remark: i.remark || null,

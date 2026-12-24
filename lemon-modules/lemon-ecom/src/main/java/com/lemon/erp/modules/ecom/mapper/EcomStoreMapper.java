@@ -13,4 +13,7 @@ public interface EcomStoreMapper extends BaseMapper<EcomStore> {
                                     @Param("status") EnableStatus status);
 
     EcomStore selectDetail(@Param("id") Long id);
+
+    /** 锁定店铺并读取最新的渠道、广告授权（事务中调用） */
+    EcomStore selectCredentialsForUpdate(@Param("id") Long id);
 }

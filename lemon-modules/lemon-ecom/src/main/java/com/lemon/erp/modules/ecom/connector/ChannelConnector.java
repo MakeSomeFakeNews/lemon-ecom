@@ -83,9 +83,43 @@ public interface ChannelConnector {
         return false;
     }
 
+    /** 多张订单合并为一个包裹时，是否要在一次调用中提交该包裹的全部订单（{@link #confirmShipments}）。默认逐单回传 */
+    default boolean combinedShipment() {
+        return false;
+    }
+
+    /**
+     * 同一订单行的件数拆到多个包裹时，是否要等这张订单全部发完，再在一次调用中提交全部包裹（{@link #confirmShipments}）。
+     * 默认每个包裹发货后分别回传；没有拆行的订单不受影响。只在 {@link #partialShipment()} 为 true 时有效
+     */
+    default boolean wholeLineShipment() {
+        return false;
+    }
+
+    /**
+     * 一次提交多个发货：同一包裹的多张订单（{@link #combinedShipment()}）、同一订单的多个包裹（{@link #wholeLineShipment()}），
+     * 或两者都有，每个元素为一张订单在一个包裹中的部分，都属于同一店铺。声明了上面任一项的连接器应覆盖它；抛出异常表示全部失败
+     */
+    default ShipmentResult confirmShipments(ConnectorContext ctx, List<ChannelShipment> shipments) {
+        ShipmentResult last = ShipmentResult.confirmed();
+        for (ChannelShipment s : shipments) {
+            last = confirmShipment(ctx, s.order(), s.items());
+        }
+        return last;
+    }
+
     /** 回传可售库存，能力 INVENTORY_PUSH */
     default void pushInventory(ConnectorContext ctx, List<InventoryUpdate> updates) {
         throw new BizException("ecom.error.connectorNoCapability", platform().name(), ConnectorCapability.INVENTORY_PUSH.name());
+    }
+
+    /**
+     * 回传可售库存并返回平台拒绝的 SKU（框架调用这个方法）。平台逐个返回结果的连接器应覆盖它：把失败的 SKU 放在结果中，
+     * 不抛异常；授权失效、限流、网络错误仍然抛出。默认调用 {@link #pushInventory}，抛出异常表示整批失败（框架会拆分重试找出失败的 SKU）
+     */
+    default InventoryPushResult pushInventoryBatch(ConnectorContext ctx, List<InventoryUpdate> updates) {
+        pushInventory(ctx, updates);
+        return InventoryPushResult.ok();
     }
 
     /** 拉取在线商品，能力 LISTINGS */

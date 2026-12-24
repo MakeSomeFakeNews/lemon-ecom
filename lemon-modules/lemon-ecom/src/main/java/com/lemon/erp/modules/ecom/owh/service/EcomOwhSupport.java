@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -54,6 +55,36 @@ public class EcomOwhSupport {
         }
         return new OwhContext(a.getName(), decrypt(a.getCredentials()), a.getSandbox() != null && a.getSandbox() == 1, a.getApiBaseUrl(),
                 a.getCurrency());
+    }
+
+    /**
+     * 向服务商创建单据，防止重复：以前推送失败过的先按参考号查找，已存在时直接使用；
+     * 创建失败（可能是超时、实际已经创建）后再查一次，仍没有时抛出原来的错误
+     *
+     * @param retry 以前推送失败过
+     * @param find  按参考号查找服务商已有的单据（单号），没有时返回 null
+     */
+    public static <K, T> T createOnce(boolean retry, Supplier<K> find, Supplier<T> create, Function<K, T> existing) {
+        if (retry) {
+            K no = find.get();
+            if (no != null) {
+                return existing.apply(no);
+            }
+        }
+        try {
+            return create.get();
+        } catch (BizException e) {
+            K no = null;
+            try {
+                no = find.get();
+            } catch (BizException ignored) {
+                // 查不了时按创建失败处理，下次推送前会再查
+            }
+            if (no != null) {
+                return existing.apply(no);
+            }
+            throw e;
+        }
     }
 
     /** 保存时提交的授权与已保存的合并（空值不修改），加密后返回；服务商变了不保留旧的 */

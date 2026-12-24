@@ -36,6 +36,24 @@ public interface OwhConnector {
     /** 创建入库单（ASN），返回服务商入库单号 */
     String createInbound(OwhContext ctx, OwhData.InboundDraft draft);
 
+    /**
+     * 按参考号查找服务商已有的有效入库单（不含已取消的）：推送超时、结果未知后重推前调用，避免重复创建。
+     * 没有时为 null；服务商没有查询接口时也为 null
+     */
+    default String findInbound(OwhContext ctx, String refNo) {
+        return null;
+    }
+
+    /** 按参考号查找服务商已有的有效出库单 / 调拨出库单，规则同 {@link #findInbound} */
+    default String findOutbound(OwhContext ctx, String refNo) {
+        return null;
+    }
+
+    /** 按参考号查找服务商已有的有效退件单，规则同 {@link #findInbound} */
+    default String findReturn(OwhContext ctx, String refNo) {
+        return null;
+    }
+
     /** 查询入库单状态与各 SKU 的收货数量 */
     OwhData.InboundState queryInbound(OwhContext ctx, String owhOrderNo);
 

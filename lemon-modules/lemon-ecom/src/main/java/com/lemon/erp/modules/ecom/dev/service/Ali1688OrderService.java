@@ -6,6 +6,7 @@ import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.common.util.Decimals;
+import com.lemon.erp.modules.ecom.connector.ConnectorSigns;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Client;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Context;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models;
@@ -179,25 +180,57 @@ public class Ali1688OrderService {
         Ali1688Models.Address address = address(acc);
         List<Ecom1688Order> created = new ArrayList<>();
         List<String> failures = new ArrayList<>();
-        int seq = 0;
         for (PreviewGroup g : preview.groups()) {
-            seq++;
-            List<Ali1688Models.Cargo> cargos = g.lines().stream().map(l -> new Ali1688Models.Cargo(l.offerId(), l.specId(), l.aliQty())).toList();
+            List<Ali1688Models.Cargo> cargos = cargos(g.lines());
             String seller = g.sellerName() != null ? g.sellerName() : g.sellerLoginId() != null ? g.sellerLoginId() : "-";
+            Ali1688Models.CreatedOrder r;
             try {
-                Ali1688Models.CreatedOrder r = client.createOrder(ctx, address, cargos, message, preview.scmOrderNo() + "-" + seq);
-                Ecom1688Order saved = transactionTemplate.execute(s -> saveCreated(account, preview, g, r, message));
-                created.add(saved);
+                r = client.createOrder(ctx, address, cargos, message, outOrderId(preview.scmOrderNo(), g.lines(), cargos));
             } catch (BizException e) {
                 log.warn("1688 order failed for PO {} seller {}: {}", preview.scmOrderNo(), seller, e.getMessage());
                 accountService.recordError(account, e.getMessage());
                 failures.add(seller + ": " + e.getMessage());
+                continue;
+            }
+            r.failed().forEach(f -> failures.add(seller + ": " + Messages.get("ecom.text.dev.cargoFailed", f.offerId(), f.message())));
+            if (!r.otherOrderIds().isEmpty()) {
+                failures.add(seller + ": " + Messages.get("ecom.text.dev.orderSplit", String.join(", ", r.otherOrderIds())));
+            }
+            try {
+                created.add(transactionTemplate.execute(s -> saveCreated(account, preview, g, r, message)));
+            } catch (RuntimeException e) {
+                // 1688 上已经下单：不能影响其他卖家的订单，也要让操作人知道
+                log.warn("Saving 1688 order {} of PO {} failed", r.orderId(), preview.scmOrderNo(), e);
+                failures.add(seller + ": " + Messages.get("ecom.error.dev.orderSaveFailed", r.orderId(), e.getMessage()));
             }
         }
         if (!created.isEmpty()) {
             writeBack(scmOrderId);
         }
         return new CreateResult(created, failures);
+    }
+
+    /** 下单的商品：同一商品同一规格的多行合并数量（1688 不接受重复的商品行） */
+    private static List<Ali1688Models.Cargo> cargos(List<PreviewLine> lines) {
+        Map<String, Ali1688Models.Cargo> merged = new LinkedHashMap<>();
+        for (PreviewLine l : lines) {
+            merged.merge(l.offerId() + "/" + Objects.toString(l.specId(), ""), new Ali1688Models.Cargo(l.offerId(), l.specId(), l.aliQty()),
+                    (a, b) -> new Ali1688Models.Cargo(a.offerId(), a.specId(), a.quantity() + b.quantity()));
+        }
+        return List.copyOf(merged.values());
+    }
+
+    /**
+     * 外部订单号（1688 用它做幂等）：采购订单号 + 商品内容摘要 + 第几次下单。没有收到响应而重试时不变，不会重复下单；
+     * 其他卖家的订单、取消后重新下单时不同
+     */
+    private String outOrderId(String scmOrderNo, List<PreviewLine> lines, List<Ali1688Models.Cargo> cargos) {
+        long times = itemMapper.selectList(Wrappers.<Ecom1688OrderItem>lambdaQuery()
+                        .in(Ecom1688OrderItem::getScmOrderItemId, lines.stream().map(PreviewLine::scmOrderItemId).toList()))
+                .stream().map(Ecom1688OrderItem::getOrderId).distinct().count();
+        String content = cargos.stream().map(c -> c.offerId() + "/" + Objects.toString(c.specId(), "") + "x" + c.quantity()).sorted()
+                .collect(Collectors.joining(","));
+        return scmOrderNo + "-" + ConnectorSigns.sha256Hex(content).substring(0, 8) + "-" + (times + 1);
     }
 
     private static Ali1688Models.Address address(Ecom1688Account a) {
@@ -210,6 +243,10 @@ public class Ali1688OrderService {
     }
 
     private Ecom1688Order saveCreated(Long accountId, OrderPreview preview, PreviewGroup g, Ali1688Models.CreatedOrder r, String message) {
+        // 只保存下单成功的商品，失败的明细可以再次下单
+        List<PreviewLine> lines = g.lines().stream().filter(l -> r.failed().stream().noneMatch(f -> l.offerId().equals(f.offerId())
+                && (!StringUtils.hasText(f.specId()) || f.specId().equals(l.specId())))).toList();
+        BigDecimal amount = Decimals.money(Decimals.sum(lines, PreviewLine::amount));
         Ecom1688Order o = new Ecom1688Order();
         o.setAccountId(accountId);
         o.setScmOrderId(preview.scmOrderId());
@@ -219,15 +256,15 @@ public class Ali1688OrderService {
         o.setStatus(Ali1688OrderStatus.WAIT_BUYER_PAY);
         o.setAliStatus("waitbuyerpay");
         o.setShippingFee(r.postFee());
-        o.setTotalAmount(r.totalAmount() != null ? r.totalAmount() : g.amount());
-        o.setProductAmount(o.getTotalAmount() == null ? g.amount() : o.getTotalAmount().subtract(Decimals.nz(r.postFee())));
-        o.setTotalQty(BigDecimal.valueOf(g.lines().stream().mapToLong(PreviewLine::aliQty).sum()));
+        o.setTotalAmount(r.totalAmount() != null ? r.totalAmount() : amount);
+        o.setProductAmount(o.getTotalAmount().subtract(Decimals.nz(r.postFee())));
+        o.setTotalQty(BigDecimal.valueOf(lines.stream().mapToLong(PreviewLine::aliQty).sum()));
         o.setMessage(message);
         o.setAliCreateTime(LocalDateTime.now());
         o.setSyncTime(LocalDateTime.now());
         orderMapper.insert(o);
         List<Ecom1688OrderItem> items = new ArrayList<>();
-        for (PreviewLine l : g.lines()) {
+        for (PreviewLine l : lines) {
             Ecom1688OrderItem it = new Ecom1688OrderItem();
             it.setOrderId(o.getId());
             it.setScmOrderItemId(l.scmOrderItemId());
@@ -240,7 +277,9 @@ public class Ali1688OrderService {
             it.setAmount(l.amount());
             items.add(it);
         }
-        itemMapper.insertBatch(items);
+        if (!items.isEmpty()) {
+            itemMapper.insertBatch(items);
+        }
         return o;
     }
 
@@ -297,11 +336,17 @@ public class Ali1688OrderService {
     /** @return 状态是否变化 */
     private boolean doSync(Ecom1688Order o) {
         Ali1688Models.OrderView v;
-        List<Ali1688Models.TraceStep> trace;
+        List<Ali1688Models.TraceStep> trace = List.of();
+        String traceError = null;
         try {
             Ali1688Context ctx = accountService.context(o.getAccountId());
             v = client.order(ctx, o.getAliOrderId());
-            trace = v.logistics().isEmpty() ? List.of() : client.trace(ctx, o.getAliOrderId());
+            try {
+                trace = v.logistics().isEmpty() ? List.of() : client.trace(ctx, o.getAliOrderId());
+            } catch (BizException e) {
+                // 刚录入的运单、超过一年的订单查不到轨迹：不影响状态、金额与运单号
+                traceError = e.getMessage();
+            }
         } catch (BizException e) {
             String msg = e.getMessage();
             orderMapper.update(Wrappers.<Ecom1688Order>lambdaUpdate()
@@ -319,7 +364,8 @@ public class Ali1688OrderService {
         }
         String companies = v.logistics().stream().map(Ali1688Models.Logistics::companyName).filter(StringUtils::hasText).distinct()
                 .collect(Collectors.joining(","));
-        String bills = v.logistics().stream().map(Ali1688Models.Logistics::billNo).distinct().collect(Collectors.joining(","));
+        String bills = joinWithin(v.logistics().stream().map(Ali1688Models.Logistics::billNo).distinct().toList(), 64);
+        String syncMessage = cut(traceError, MESSAGE_MAX);
         String trace0 = traceJson;
         boolean cancelled = newStatus != o.getStatus() && (newStatus == Ali1688OrderStatus.CANCEL || newStatus == Ali1688OrderStatus.TERMINATED);
         transactionTemplate.executeWithoutResult(s -> orderMapper.update(Wrappers.<Ecom1688Order>lambdaUpdate()
@@ -334,10 +380,10 @@ public class Ali1688OrderService {
                 .set(v.receiveTime() != null, Ecom1688Order::getReceiveTime, v.receiveTime())
                 .set(StringUtils.hasText(v.sellerName()), Ecom1688Order::getSellerName, v.sellerName())
                 .set(!companies.isEmpty(), Ecom1688Order::getLogisticsCompany, cut(companies, 64))
-                .set(!bills.isEmpty(), Ecom1688Order::getLogisticsNo, cut(bills, 64))
+                .set(!bills.isEmpty(), Ecom1688Order::getLogisticsNo, bills)
                 .set(Ecom1688Order::getTrace, trace0)
                 .set(Ecom1688Order::getSyncTime, LocalDateTime.now())
-                .set(Ecom1688Order::getSyncMessage, null)
+                .set(Ecom1688Order::getSyncMessage, syncMessage)
                 .eq(Ecom1688Order::getId, o.getId())));
         if (cancelled && o.getScmOrderId() != null) {
             writeBack(o.getScmOrderId());
@@ -381,6 +427,17 @@ public class Ali1688OrderService {
     /** 待付款的 1688 采购单数（首页待办） */
     public long waitPayCount() {
         return orderMapper.selectCount(Wrappers.<Ecom1688Order>lambdaQuery().eq(Ecom1688Order::getStatus, Ali1688OrderStatus.WAIT_BUYER_PAY));
+    }
+
+    /** 用逗号连接，超过长度时舍去放不下的整个单号（不截断成错误的单号） */
+    private static String joinWithin(List<String> values, int max) {
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            if (sb.length() + v.length() + 1 <= max + (sb.isEmpty() ? 1 : 0)) {
+                sb.append(sb.isEmpty() ? "" : ",").append(v);
+            }
+        }
+        return sb.toString();
     }
 
     private static String cut(String s, int max) {

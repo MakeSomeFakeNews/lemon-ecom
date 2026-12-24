@@ -29,6 +29,9 @@ import com.lemon.erp.modules.ecom.mapper.EcomInboundBoxMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomInboundItemMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomInboundMapper;
 import com.lemon.erp.modules.ecom.model.EcomConstants;
+import com.lemon.erp.modules.ecom.fba.entity.EcomFbaItemDim;
+import com.lemon.erp.modules.ecom.fba.mapper.EcomFbaItemDimMapper;
+import com.lemon.erp.modules.ecom.model.InboundCostAlloc;
 import com.lemon.erp.modules.ecom.model.InboundStatus;
 import com.lemon.erp.modules.wms.dto.StockDocItemRequest;
 import com.lemon.erp.modules.wms.dto.StockDocRequest;
@@ -61,7 +64,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 头程货件：草稿 → 提交（可审批）→ 发运：生成在途调拨单（本地仓 → 平台仓）、头程成本按数量分摊到每件 → 签收：调拨收货，平台仓库存增加
+ * 头程货件：草稿 → 提交（可审批）→ 发运：生成在途调拨单（本地仓 → 平台仓）、头程成本按货件的分摊方式（数量 / 重量 / 体积 / 货值）分摊到每件 → 签收：调拨收货，平台仓库存增加
  */
 @Service
 @RequiredArgsConstructor
@@ -72,6 +75,7 @@ public class EcomInboundService {
 
     private final EcomInboundMapper inboundMapper;
     private final EcomInboundItemMapper itemMapper;
+    private final EcomFbaItemDimMapper dimMapper;
     private final EcomStoreService storeService;
     private final WmsWarehouseService warehouseService;
     private final WmsMaterialService materialService;
@@ -182,6 +186,7 @@ public class EcomInboundService {
         i.setDuty(Decimals.money(Decimals.nz(req.duty())));
         i.setImportVat(Decimals.money(Decimals.nz(req.importVat())));
         i.setOtherCost(Decimals.money(Decimals.nz(req.otherCost())));
+        i.setCostAlloc(req.costAlloc() == null ? InboundCostAlloc.QTY : req.costAlloc());
         i.setRemark(req.remark());
         i.setTotalQty(Decimals.qty(Decimals.sum(req.items(), InboundRequest.Item::qty)));
     }
@@ -415,11 +420,7 @@ public class EcomInboundService {
         StockDocRequest req = new StockDocRequest(null, i.getFromWarehouseId(), i.getToWarehouseId(), date,
                 Messages.get("ecom.text.inboundTransferRemark", i.getDocNo()), lines, true, null);
         WmsStockDoc doc = stockDocService.createConfirmed(StockBizType.TRANSFER, req, i.getDocNo());
-        BigDecimal unit = unitLanded(i);
-        for (EcomInboundItem it : items) {
-            it.setUnitLanded(unit);
-            itemMapper.updateById(it);
-        }
+        saveLanded(i, items);
         boolean changed = StatusTransitions.tryChangeFromAny(inboundMapper, EcomInbound::getId, i.getId(), EcomInbound::getStatus,
                 Set.of(InboundStatus.DRAFT, InboundStatus.APPROVING), InboundStatus.SHIPPED,
                 w -> w.set(EcomInbound::getTransferDocId, doc.getId()).set(EcomInbound::getTransferDocNo, doc.getDocNo()).set(EcomInbound::getShipDate, date));
@@ -432,12 +433,65 @@ public class EcomInboundService {
         return Decimals.nz(i.getFreight()).add(Decimals.nz(i.getDuty())).add(Decimals.nz(i.getOtherCost()));
     }
 
-    private static BigDecimal unitLanded(EcomInbound i) {
-        BigDecimal total = totalCost(i);
-        if (total.signum() == 0 || i.getTotalQty() == null || i.getTotalQty().signum() == 0) {
-            return BigDecimal.ZERO;
+    /** 头程费用按货件的分摊方式分到各明细，计算单件头程成本 */
+    private void saveLanded(EcomInbound i, List<EcomInboundItem> items) {
+        BigDecimal cost = totalCost(i);
+        List<BigDecimal> weights = cost.signum() == 0 ? List.of() : allocWeights(i, items);
+        BigDecimal total = weights.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        for (int n = 0; n < items.size(); n++) {
+            EcomInboundItem it = items.get(n);
+            it.setUnitLanded(total.signum() == 0 || it.getQty().signum() == 0 ? BigDecimal.ZERO
+                    : cost.multiply(weights.get(n)).divide(total.multiply(it.getQty()), LANDED_SCALE, RoundingMode.HALF_UP));
+            itemMapper.updateById(it);
         }
-        return total.divide(i.getTotalQty(), LANDED_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /** 各明细的分摊权重；缺少重量、尺寸、参考成本时报错并列出，避免悄悄按错误的比例分摊 */
+    private List<BigDecimal> allocWeights(EcomInbound i, List<EcomInboundItem> items) {
+        InboundCostAlloc alloc = i.getCostAlloc() == null ? InboundCostAlloc.QTY : i.getCostAlloc();
+        if (alloc == InboundCostAlloc.QTY) {
+            return items.stream().map(EcomInboundItem::getQty).toList();
+        }
+        Set<String> missing = new java.util.TreeSet<>();
+        List<BigDecimal> weights = new ArrayList<>();
+        if (alloc == InboundCostAlloc.VALUE) {
+            Map<Long, com.lemon.erp.modules.wms.entity.WmsMaterial> materials = materialService.mapByIds(items.stream().map(EcomInboundItem::getMaterialId).distinct().toList());
+            for (EcomInboundItem it : items) {
+                com.lemon.erp.modules.wms.entity.WmsMaterial m = materials.get(it.getMaterialId());
+                BigDecimal cost = m == null ? BigDecimal.ZERO : Decimals.nz(m.getRefCost());
+                if (cost.signum() <= 0) {
+                    missing.add(m == null ? String.valueOf(it.getMaterialId()) : m.getCode());
+                }
+                weights.add(cost.multiply(it.getQty()));
+            }
+        } else {
+            List<String> skus = items.stream().map(EcomInboundItem::getSellerSku).filter(StringUtils::hasText).distinct().toList();
+            Map<String, EcomFbaItemDim> dims = skus.isEmpty() ? Map.of() : dimMapper.selectList(Wrappers.<EcomFbaItemDim>lambdaQuery()
+                    .eq(EcomFbaItemDim::getStoreId, i.getStoreId()).in(EcomFbaItemDim::getSellerSku, skus)).stream()
+                    .collect(Collectors.toMap(EcomFbaItemDim::getSellerSku, d -> d));
+            // 组合商品同一平台 SKU 有多个组件行：按组件数量分平台 SKU 的重量 / 体积
+            Map<String, BigDecimal> componentQty = new HashMap<>();
+            items.stream().filter(it -> it.getSellerSku() != null).forEach(it -> componentQty.merge(it.getSellerSku(), it.getQty(), BigDecimal::add));
+            Map<String, BigDecimal> pieces = new HashMap<>();
+            items.stream().filter(it -> it.getSellerSku() != null && !Integer.valueOf(0).equals(it.getPartMain()))
+                    .forEach(it -> pieces.merge(it.getSellerSku(), it.getSkuQty() == null ? it.getQty() : it.getSkuQty(), BigDecimal::add));
+            for (EcomInboundItem it : items) {
+                EcomFbaItemDim d = it.getSellerSku() == null ? null : dims.get(it.getSellerSku());
+                if (d == null) {
+                    missing.add(it.getSellerSku() == null ? Objects.toString(it.getMaterialCode(), String.valueOf(it.getMaterialId())) : it.getSellerSku());
+                    weights.add(BigDecimal.ZERO);
+                    continue;
+                }
+                BigDecimal unit = alloc == InboundCostAlloc.WEIGHT ? d.getWeightKg() : d.getLengthCm().multiply(d.getWidthCm()).multiply(d.getHeightCm());
+                weights.add(unit.multiply(pieces.getOrDefault(it.getSellerSku(), BigDecimal.ZERO)).multiply(it.getQty())
+                        .divide(componentQty.get(it.getSellerSku()), 8, RoundingMode.HALF_UP));
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new BizException(alloc == InboundCostAlloc.VALUE ? "ecom.error.inboundAllocNoCost" : "ecom.error.inboundAllocNoDims",
+                    missing.stream().limit(10).collect(Collectors.joining(", ")));
+        }
+        return weights;
     }
 
     /** 签收：在途调拨收货，平台仓库存增加 */
@@ -479,6 +533,29 @@ public class EcomInboundService {
     }
 
     /**
+     * 写回头程询价选定的运费、承运商与物流渠道：草稿直接更新，已发运的按补录费用处理（重新分摊单件头程成本）；
+     * 审批中（费用已提交审批）、已签收、已取消的不处理
+     */
+    @Transactional
+    public void applyFreight(Long id, Long channelId, String carrier, BigDecimal freight) {
+        EcomInbound i = require(id);
+        if (i.getStatus() != InboundStatus.DRAFT && i.getStatus() != InboundStatus.SHIPPED) {
+            throw new BizException("ecom.error.freight.inboundNotApplicable", i.getDocNo());
+        }
+        int changed = inboundMapper.update(Wrappers.<EcomInbound>lambdaUpdate().set(EcomInbound::getChannelId, channelId)
+                .set(EcomInbound::getCarrier, carrier).set(EcomInbound::getFreight, Decimals.money(freight))
+                .eq(EcomInbound::getId, id).eq(EcomInbound::getStatus, i.getStatus()));
+        if (changed == 0) {
+            throw new BizException("ecom.error.inboundStatusChanged");
+        }
+        if (i.getStatus() == InboundStatus.SHIPPED) {
+            updateCosts(id, new InboundRequest(i.getStoreId(), i.getShipmentId(), i.getFromWarehouseId(), i.getToWarehouseId(), channelId, carrier,
+                    i.getTrackingNo(), i.getShipDate(), i.getEtaDate(), i.getBoxCount(), i.getWeight(), i.getVolume(), freight, i.getDuty(),
+                    i.getOtherCost(), i.getRemark(), List.of(), i.getImportVat(), i.getCostAlloc()));
+        }
+    }
+
+    /**
      * 已发运 / 已签收后补录物流信息与头程费用（运费单往往后到），重新分摊单件头程成本；之后出库的平台配送订单按新成本分摊
      */
     @Transactional
@@ -498,12 +575,9 @@ public class EcomInboundService {
         i.setDuty(Decimals.money(Decimals.nz(req.duty())));
         i.setImportVat(Decimals.money(Decimals.nz(req.importVat())));
         i.setOtherCost(Decimals.money(Decimals.nz(req.otherCost())));
+        i.setCostAlloc(req.costAlloc() == null ? InboundCostAlloc.QTY : req.costAlloc());
         i.setRemark(req.remark());
         inboundMapper.updateById(i);
-        BigDecimal unit = unitLanded(i);
-        for (EcomInboundItem it : itemMapper.selectByInboundId(id)) {
-            it.setUnitLanded(unit);
-            itemMapper.updateById(it);
-        }
+        saveLanded(i, itemMapper.selectByInboundId(id));
     }
 }

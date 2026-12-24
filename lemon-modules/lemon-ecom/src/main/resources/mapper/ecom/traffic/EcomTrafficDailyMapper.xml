@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 流量与转化：全店合计取 asin 为空的行（访客数跨 ASIN 去重），按 ASIN 或关键字查询时取各 ASIN 的行。
+     广告（ecom_ad_daily）和平台订单只统计有流量数据的 店铺 + 日期，保证自然流量占比的分子分母是同一范围 -->
+<mapper namespace="com.lemon.erp.modules.ecom.traffic.mapper.EcomTrafficDailyMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_traffic_daily (store_id, traffic_date, asin, parent_asin, sessions, page_views, buy_box_percent, units_ordered, order_items,
+            ordered_sales, currency, unit_session_percent, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.storeId}, #{i.trafficDate}, #{i.asin}, #{i.parentAsin}, #{i.sessions}, #{i.pageViews}, #{i.buyBoxPercent}, #{i.unitsOrdered}, #{i.orderItems},
+            #{i.orderedSales}, #{i.currency}, #{i.unitSessionPercent}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+    <sql id="metrics">
+        SUM(t.sessions) AS sessions, SUM(t.page_views) AS page_views, SUM(t.units_ordered) AS units, SUM(t.order_items) AS order_items,
+        SUM(t.ordered_sales) AS sales, SUM(COALESCE(t.buy_box_percent, 0) * t.page_views) AS buy_box_weight,
+        SUM(CASE WHEN t.buy_box_percent IS NULL THEN 0 ELSE t.page_views END) AS buy_box_views
+    </sql>
+
+    <!-- 关键字：ASIN，或该 ASIN 的在线商品的平台 SKU、标题 -->
+    <sql id="asinFilter">
+        <if test="asin != null">AND ${asinCol} = #{asin}</if>
+        <if test="keyword != null">
+            AND (${asinCol} LIKE CONCAT('%', #{keyword}, '%') OR EXISTS (SELECT 1 FROM ecom_listing kl WHERE kl.store_id = ${storeCol} AND kl.platform_item_id = ${asinCol}
+                AND (kl.seller_sku LIKE CONCAT('%', #{keyword}, '%') OR kl.title LIKE CONCAT('%', #{keyword}, '%'))))
+        </if>
+        <if test="asins != null">
+            AND ${asinCol} IN <foreach collection="asins" item="a" open="(" separator="," close=")">#{a}</foreach>
+        </if>
+    </sql>
+
+    <select id="selectDaily" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$TrafficRow">
+        SELECT t.store_id, t.traffic_date, t.currency, <include refid="metrics"/>
+        FROM ecom_traffic_daily t
+        WHERE t.traffic_date &gt;= #{begin} AND t.traffic_date &lt;= #{end}
+        <if test="storeId != null">AND t.store_id = #{storeId}</if>
+        <choose>
+            <when test="asin == null and keyword == null">AND t.asin = ''</when>
+            <otherwise>AND t.asin &lt;&gt; ''</otherwise>
+        </choose>
+        <include refid="asinFilter"><property name="asinCol" value="t.asin"/><property name="storeCol" value="t.store_id"/></include>
+        GROUP BY t.store_id, t.traffic_date, t.currency
+    </select>
+
+    <select id="selectAsinPage" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$TrafficRow">
+        SELECT t.store_id, s.name AS store_name, t.asin, MAX(t.parent_asin) AS parent_asin, MAX(t.currency) AS currency, <include refid="metrics"/>
+        FROM ecom_traffic_daily t
+        JOIN ecom_store s ON s.id = t.store_id
+        WHERE t.traffic_date &gt;= #{begin} AND t.traffic_date &lt;= #{end} AND t.asin &lt;&gt; ''
+        <if test="storeId != null">AND t.store_id = #{storeId}</if>
+        <include refid="asinFilter"><property name="asinCol" value="t.asin"/><property name="storeCol" value="t.store_id"/></include>
+        GROUP BY t.store_id, s.name, t.asin
+        ORDER BY
+        <choose>
+            <when test="sort.name() == 'PAGE_VIEWS'">SUM(t.page_views) DESC,</when>
+            <when test="sort.name() == 'UNITS'">SUM(t.units_ordered) DESC,</when>
+            <when test="sort.name() == 'SALES'">SUM(t.ordered_sales) DESC,</when>
+            <when test="sort.name() == 'CONVERSION'">SUM(t.units_ordered) * 1.0 / NULLIF(SUM(t.sessions), 0) DESC,</when>
+            <otherwise></otherwise>
+        </choose>
+        SUM(t.sessions) DESC, t.store_id, t.asin
+    </select>
+
+    <!-- 指定 ASIN 的合计（环比的上期） -->
+    <select id="selectByAsins" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$TrafficRow">
+        SELECT t.store_id, t.asin, <include refid="metrics"/>
+        FROM ecom_traffic_daily t
+        WHERE t.traffic_date &gt;= #{begin} AND t.traffic_date &lt;= #{end}
+          AND t.store_id IN <foreach collection="storeIds" item="s" open="(" separator="," close=")">#{s}</foreach>
+          AND t.asin IN <foreach collection="asins" item="a" open="(" separator="," close=")">#{a}</foreach>
+        GROUP BY t.store_id, t.asin
+    </select>
+
+    <!-- 广告点击、广告订单：asins 不为空时按 店铺 + ASIN，否则按 店铺 + 日期；广告日报没有 ASIN 时按平台 SKU 对应的在线商品取 -->
+    <select id="selectAds" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$AdsRow">
+        SELECT x.store_id, <choose><when test="asins != null">x.asin</when><otherwise>x.ad_date</otherwise></choose>,
+               SUM(x.clicks) AS clicks, SUM(x.ad_orders) AS orders
+        FROM (
+            SELECT a.store_id, a.ad_date, a.clicks, a.ad_orders, COALESCE(NULLIF(a.platform_item_id, ''), l.platform_item_id) AS asin
+            FROM ecom_ad_daily a
+            LEFT JOIN ecom_listing l ON l.store_id = a.store_id AND l.seller_sku = a.seller_sku
+            WHERE a.ad_date &gt;= #{begin} AND a.ad_date &lt;= #{end}
+            <if test="storeId != null">AND a.store_id = #{storeId}</if>
+              AND EXISTS (SELECT 1 FROM ecom_traffic_daily t WHERE t.store_id = a.store_id AND t.traffic_date = a.ad_date AND t.asin = '')
+        ) x
+        <where>
+            <include refid="asinFilter"><property name="asinCol" value="x.asin"/><property name="storeCol" value="x.store_id"/></include>
+        </where>
+        GROUP BY x.store_id, <choose><when test="asins != null">x.asin</when><otherwise>x.ad_date</otherwise></choose>
+    </select>
+
+    <!-- 系统中的平台订单（不含已取消），按下单日 -->
+    <select id="selectOrders" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$OrderRow">
+        SELECT x.store_id, <choose><when test="asins != null">x.asin</when><otherwise>x.order_date</otherwise></choose>,
+               SUM(x.qty) AS qty, COUNT(DISTINCT x.order_id) AS orders
+        FROM (
+            SELECT o.store_id, o.id AS order_id, CAST(o.store_time AS DATE) AS order_date, oi.qty,
+                   COALESCE(NULLIF(oi.platform_item_id, ''), l.platform_item_id) AS asin
+            FROM ecom_order_item oi
+            JOIN ecom_order o ON o.id = oi.order_id
+            LEFT JOIN ecom_listing l ON l.store_id = o.store_id AND l.seller_sku = oi.seller_sku
+            WHERE o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{from} AND o.store_time &lt; #{to}
+            <if test="storeId != null">AND o.store_id = #{storeId}</if>
+              AND EXISTS (SELECT 1 FROM ecom_traffic_daily t WHERE t.store_id = o.store_id AND t.traffic_date = CAST(o.store_time AS DATE) AND t.asin = '')
+        ) x
+        <where>
+            <include refid="asinFilter"><property name="asinCol" value="x.asin"/><property name="storeCol" value="x.store_id"/></include>
+        </where>
+        GROUP BY x.store_id, <choose><when test="asins != null">x.asin</when><otherwise>x.order_date</otherwise></choose>
+    </select>
+
+    <!-- ASIN 对应的在线商品：平台 SKU（多个时取第一个和个数）、标题 -->
+    <select id="selectListings" resultType="com.lemon.erp.modules.ecom.traffic.dto.TrafficViews$ListingRow">
+        SELECT l.store_id, l.platform_item_id AS asin, MIN(l.seller_sku) AS seller_sku, COUNT(*) AS sku_count, MAX(l.title) AS title
+        FROM ecom_listing l
+        WHERE l.store_id IN <foreach collection="storeIds" item="s" open="(" separator="," close=")">#{s}</foreach>
+          AND l.platform_item_id IN <foreach collection="asins" item="a" open="(" separator="," close=")">#{a}</foreach>
+        GROUP BY l.store_id, l.platform_item_id
+    </select>
+
+</mapper>

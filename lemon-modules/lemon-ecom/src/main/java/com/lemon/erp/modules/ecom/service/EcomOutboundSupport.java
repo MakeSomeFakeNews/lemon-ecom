@@ -182,6 +182,11 @@ public class EcomOutboundSupport {
         }
     }
 
+    /** 删除订单行的展开结果（平台取消了这些行） */
+    void deleteParts(List<Long> orderItemIds) {
+        partMapper.delete(Wrappers.<EcomOrderItemPart>lambdaQuery().in(EcomOrderItemPart::getOrderItemId, orderItemIds));
+    }
+
     /** 带上组合商品订单行的展开结果（含物料编码、名称） */
     public List<EcomOrderItem> attachParts(List<EcomOrderItem> items) {
         List<Long> ids = items.stream().filter(EcomOutboundSupport::isBundle).map(EcomOrderItem::getId).filter(Objects::nonNull).toList();

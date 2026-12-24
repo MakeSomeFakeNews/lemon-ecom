@@ -546,6 +546,7 @@ export default {
     'WALMART': 'Walmart', // 沃尔玛
     'OZON': 'Ozon', // Ozon
     'MERCADO_LIBRE': 'Mercado Libre', // 美客多
+    'WILDBERRIES': 'Wildberries', // 野莓
     'OTHER': 'Other', // 其他
   },
   // 配送方式
@@ -569,6 +570,12 @@ export default {
     'REFUNDED': 'Refunded', // 已退款
   },
   // 货件状态
+  ecom_inbound_cost_alloc: {
+    QTY: 'By quantity',
+    WEIGHT: 'By weight',
+    VOLUME: 'By volume',
+    VALUE: 'By value'
+  },
   ecom_inbound_status: {
     'DRAFT': 'Draft', // 草稿
     'APPROVING': 'Approving', // 审批中
@@ -646,6 +653,7 @@ export default {
     'VN': 'Vietnam', // 越南
     'ID': 'Indonesia', // 印度尼西亚
     'GLOBAL': 'Global', // 全球站
+    'RU': 'Russia', // 俄罗斯
   },
   // 运输方式
   ecom_transport_mode: {
@@ -922,6 +930,8 @@ export default {
     'REIMBURSEMENTS': 'Reimbursements', // 赔偿
     'REMOVAL_ORDERS': 'Removal Order Detail', // 移除订单详情
     'ESTIMATED_FEES': 'Estimated FBA Fees', // 预估 FBA 费用
+    'SETTLEMENT': 'Settlement', // 结算报告
+    'SALES_TRAFFIC': 'Sales and Traffic', // 销售与流量
   },
   // 报告任务状态
   ecom_amz_report_status: {
@@ -1302,5 +1312,255 @@ export default {
     'ADS': 'Ads', // 广告
     'FBA': 'FBA', // FBA
     'PRICE': 'Price', // 价格
+  },
+  // FBA 入库计划状态
+  ecom_fba_plan_status: {
+    'DRAFT': 'Draft', // 草稿
+    'CREATED': 'Plan Created', // 已建计划
+    'PACKING': 'To Pack', // 待装箱
+    'PACKED': 'Packed', // 已装箱
+    'PLACED': 'Placement Confirmed', // 已分仓
+    'TRANSPORTED': 'Transport Confirmed', // 已确认运输
+    'DONE': 'Done', // 已完成
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 备货 / 贴标负责方
+  ecom_fba_owner: {
+    'SELLER': 'Seller', // 卖家
+    'AMAZON': 'Amazon', // 亚马逊
+    'NONE': 'Not Required', // 不需要
+  },
+  // FBA 入库操作
+  ecom_fba_plan_op: {
+    'SET_PREP': 'Set Prep Category', // 设置备货分类
+    'CREATE_PLAN': 'Create Plan', // 创建计划
+    'GENERATE_PACKING': 'Generate Packing Options', // 生成装箱方案
+    'CONFIRM_PACKING': 'Confirm Packing Option', // 确认装箱方案
+    'SET_PACKING': 'Submit Box Contents', // 提交装箱
+    'GENERATE_PLACEMENT': 'Generate Placement Options', // 生成分仓方案
+    'CONFIRM_PLACEMENT': 'Confirm Placement', // 确认分仓
+    'GENERATE_TRANSPORT': 'Generate Transport Options', // 生成运输方案
+    'GENERATE_WINDOW': 'Get Delivery Windows', // 查询送仓时间窗
+    'CONFIRM_WINDOW': 'Confirm Delivery Window', // 确认送仓时间窗
+    'CONFIRM_TRANSPORT': 'Confirm Transport', // 确认运输
+    'UPDATE_TRACKING': 'Send Tracking Numbers', // 回传运单号
+    'CANCEL_PLAN': 'Cancel Plan', // 取消计划
+  },
+  // FBA 入库操作状态
+  ecom_fba_plan_op_status: {
+    'SUBMITTING': 'Submitting', // 提交中
+    'IN_PROGRESS': 'Processing at Amazon', // 亚马逊处理中
+    'SUCCESS': 'Success', // 成功
+    'FAILED': 'Failed', // 失败
+    'UNKNOWN': 'Result Unknown', // 结果未知
+  },
+  // 亚马逊货件状态
+  ecom_fba_shipment_status: {
+    'UNCONFIRMED': 'Unconfirmed', // 未确认
+    'WORKING': 'Working', // 处理中
+    'READY_TO_SHIP': 'Ready to Ship', // 待发货
+    'SHIPPED': 'Shipped', // 已发货
+    'IN_TRANSIT': 'In Transit', // 运输中
+    'DELIVERED': 'Delivered', // 已送达
+    'CHECKED_IN': 'Checked In', // 已登记
+    'RECEIVING': 'Receiving', // 接收中
+    'CLOSED': 'Closed', // 已完成
+    'MIXED': 'Mixed', // 多种状态
+    'CANCELLED': 'Cancelled', // 已取消
+    'DELETED': 'Deleted', // 已删除
+    'ABANDONED': 'Abandoned', // 已放弃
+  },
+  // FBA 运输方式
+  ecom_fba_shipping_mode: {
+    'GROUND_SMALL_PARCEL': 'Ground Small Parcel', // 陆运小包裹
+    'FREIGHT_LTL': 'LTL Freight', // 零担
+    'FREIGHT_FTL_PALLET': 'FTL (Palletized)', // 整车（托盘）
+    'FREIGHT_FTL_NONPALLET': 'FTL (Non-palletized)', // 整车（非托盘）
+    'OCEAN_LCL': 'Ocean LCL', // 海运拼箱
+    'OCEAN_FCL': 'Ocean FCL', // 海运整箱
+    'AIR_SMALL_PARCEL': 'Air Small Parcel', // 空运小包裹
+    'AIR_SMALL_PARCEL_EXPRESS': 'Air Express', // 空运快递
+  },
+  // FBA 承运方案
+  ecom_fba_shipping_solution: {
+    'USE_YOUR_OWN_CARRIER': 'Own Carrier', // 自选承运商
+    'AMAZON_PARTNERED_CARRIER': 'Amazon-Partnered Carrier', // 亚马逊合作承运商
+  },
+  // FBA 备货分类
+  ecom_fba_prep_category: {
+    'NONE': 'No Prep Needed', // 不需要备货
+    'ADULT': 'Adult', // 成人用品
+    'BABY': 'Baby', // 母婴用品
+    'FC_PROVIDED': 'FC Provided', // 亚马逊提供
+    'FRAGILE': 'Fragile', // 易碎品
+    'GRANULAR': 'Granular', // 颗粒 / 粉末
+    'HANGER': 'Hanger', // 挂装
+    'LIQUID': 'Liquid', // 液体
+    'PERFORATED': 'Perforated', // 有孔包装
+    'SET': 'Set', // 套装
+    'SHARP': 'Sharp', // 尖锐物品
+    'SMALL': 'Small', // 小件
+    'TEXTILE': 'Textile', // 纺织品
+    'UNKNOWN': 'Uncategorized', // 未分类
+  },
+  // FBA 备货方式
+  ecom_fba_prep_type: {
+    'ITEM_NO_PREP': 'No Prep', // 无需处理
+    'ITEM_LABELING': 'Labeling', // 贴标签
+    'ITEM_POLYBAGGING': 'Polybagging', // 装塑料袋
+    'ITEM_BUBBLEWRAP': 'Bubble Wrap', // 气泡膜包装
+    'ITEM_TAPING': 'Taping', // 胶带封装
+    'ITEM_BLACK_SHRINKWRAP': 'Black Shrink Wrap', // 黑色收缩膜
+    'ITEM_BOXING': 'Boxing', // 装盒
+    'ITEM_HANG_GARMENT': 'Hang Garment', // 服装挂装
+    'ITEM_RMOVHANG': 'Remove Hanger', // 去除衣架
+    'ITEM_CAP_SEALING': 'Cap Sealing', // 瓶盖密封
+    'ITEM_DEBUNDLE': 'Debundle', // 拆分组合
+    'ITEM_SETCREAT': 'Set Creation', // 组成套装
+    'ITEM_SETSTK': 'Set Sticker', // 贴套装标签
+    'ITEM_SUFFOSTK': 'Suffocation Sticker', // 贴窒息警告标签
+    'ITEM_SIOC': 'Ships in Own Container', // 原包装发货
+    'ITEM_BLANKSTK': 'Blank Sticker', // 贴空白标签
+  },
+  // FBA 入库计划来源
+  ecom_fba_plan_source: {
+    'MANUAL': 'Manual', // 手工新建
+    'SHIPMENT_PLAN': 'Shipment Plan', // 发货计划
+    'INBOUND': 'First-leg Shipment', // 头程货件
+  },
+  // 报关单据状态
+  ecom_customs_status: {
+    'DRAFT': 'Draft', // 草稿
+    'DECLARED': 'Declared', // 已申报
+    'RELEASED': 'Released', // 已放行
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 报关品牌类型
+  ecom_customs_brand_type: {
+    'NONE': 'No Brand', // 无品牌
+    'DOMESTIC_OWN': 'Own Domestic Brand', // 境内自主品牌
+    'DOMESTIC_ACQUIRED': 'Acquired Domestic Brand', // 境内收购品牌
+    'OVERSEAS_OEM': 'Overseas Brand (OEM)', // 境外品牌（贴牌生产）
+    'OVERSEAS_OTHER': 'Overseas Brand (Other)', // 境外品牌（其他）
+  },
+  // 出口享惠情况
+  ecom_export_preference: {
+    'NO': 'No Preference', // 不享惠
+    'YES': 'Preference Applied', // 享惠
+    'UNCERTAIN': 'Uncertain', // 不能确定
+    'NOT_APPLICABLE': 'Not Applicable', // 不适用
+  },
+  // 贸易方式
+  ecom_trade_mode: {
+    '0110': 'General Trade 0110', // 一般贸易 0110
+    '9710': 'Cross-border B2B 9710', // 跨境电商 B2B 直接出口 9710
+    '9810': 'Overseas Warehouse 9810', // 跨境电商出口海外仓 9810
+    '9610': 'Cross-border Retail 9610', // 跨境贸易电子商务 9610
+    '1039': 'Market Procurement 1039', // 市场采购 1039
+  },
+  // 成交方式
+  ecom_deal_term: {
+    'FOB': 'FOB', // FOB
+    'CIF': 'CIF', // CIF
+    'CFR': 'C&F', // C&F
+    'EXW': 'EXW', // EXW
+  },
+  // 货物性质
+  ecom_cargo_nature: {
+    'GENERAL': 'General Cargo', // 普货
+    'BATTERY': 'With Battery', // 带电
+    'MAGNETIC': 'Magnetic', // 带磁
+    'LIQUID': 'Liquid / Powder / Paste', // 液体 / 粉末 / 膏体
+    'SENSITIVE': 'Sensitive', // 敏感货
+  },
+  // 头程询价状态
+  ecom_freight_rfq_status: {
+    'DRAFT': 'Draft', // 草稿
+    'INQUIRING': 'Inquiring', // 询价中
+    'AWARDED': 'Awarded', // 已选定
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 物流商报价状态
+  ecom_freight_rfq_supplier_status: {
+    'PENDING': 'Not Sent', // 未发出
+    'INVITED': 'Awaiting Quote', // 待报价
+    'QUOTED': 'Quoted', // 已报价
+  },
+  // 头程计费方式
+  ecom_freight_charge_mode: {
+    'PER_KG': 'Per kg (Gross)', // 按毛重 kg
+    'PER_VOLUME_KG': 'Volumetric (Greater of Gross)', // 按体积重（与毛重取大）
+    'PER_SHIPMENT': 'Per Shipment', // 整票
+  },
+  // 报价来源
+  ecom_freight_quote_source: {
+    'PORTAL': 'Forwarder', // 物流商填写
+    'INTERNAL': 'Entered Internally', // 内部代录
+  },
+  // 亚马逊通知类型
+  ecom_amz_notification_type: {
+    'ORDER_CHANGE': 'Order Changed', // 订单变化
+    'ANY_OFFER_CHANGED': 'Offer Changed', // 报价变化
+    'REPORT_PROCESSING_FINISHED': 'Report Finished', // 报告完成
+    'FBA_INVENTORY_AVAILABILITY_CHANGES': 'FBA Inventory Changed', // FBA 库存变化
+    'LISTINGS_ITEM_STATUS_CHANGE': 'Listing Status Changed', // 商品状态变化
+    'FULFILLMENT_ORDER_STATUS': 'Fulfillment Status Changed', // 配送状态变化
+    'FEED_PROCESSING_FINISHED': 'Feed Processed', // 文件处理完成
+  },
+  // 通知处理状态
+  ecom_amz_notification_status: {
+    'PENDING': 'Pending', // 待处理
+    'DONE': 'Done', // 已处理
+    'IGNORED': 'Ignored', // 已忽略
+    'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送状态
+  ecom_mcf_status: {
+    'SUBMITTING': 'Submitting', // 提交中
+    'SUBMITTED': 'Submitted', // 已提交
+    'OUTBOUND': 'Shipped by Amazon', // 亚马逊已发货
+    'SHIPPED': 'Shipped', // 已发货
+    'EXCEPTION': 'Needs Attention', // 需人工处理
+    'CANCELLED': 'Cancelled', // 已取消
+    'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送时效
+  ecom_mcf_speed: {
+    'STANDARD': 'Standard', // 标准
+    'EXPEDITED': 'Expedited', // 加急
+    'PRIORITY': 'Priority', // 优先
+  },
+  // VAT 发票类型
+  ecom_vat_invoice_type: {
+    'INVOICE': 'Invoice', // 发票
+    'CREDIT_NOTE': 'Credit Note', // 贷项发票
+  },
+  // VAT 发票上传状态
+  ecom_vat_upload_status: {
+    'NONE': 'Not Uploaded', // 未上传
+    'PENDING': 'Queued', // 待上传
+    'SUBMITTED': 'Processing', // 处理中
+    'DONE': 'Uploaded', // 已上传
+    'FAILED': 'Failed', // 失败
+  },
+  // 透明码状态
+  ecom_transparency_code_status: {
+    'AVAILABLE': 'Available', // 可用
+    'USED': 'Used', // 已使用
+    'VOID': 'Void', // 已作废
+  },
+  // 透明码批次类型
+  ecom_transparency_batch_type: {
+    'IMPORT': 'Import', // 导入
+    'PRINT': 'Print', // 打印
+  },
+  // A+ 页面状态
+  ecom_aplus_status: {
+    'LOCAL': 'Local Draft', // 本地草稿
+    'DRAFT': 'Amazon Draft', // 亚马逊草稿
+    'SUBMITTED': 'In Review', // 审核中
+    'APPROVED': 'Published', // 已发布
+    'REJECTED': 'Rejected', // 未通过
+    'REMOVED': 'Removed on Amazon', // 亚马逊已删除
   },
 }

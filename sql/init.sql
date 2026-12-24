@@ -5,6 +5,41 @@
 -- 导入时按 UTF-8 读取脚本：Docker 镜像中的 mysql 客户端没有语言环境时默认 latin1，中文会被存成乱码或超出列长度
 SET NAMES utf8mb4;
 
+DROP TABLE IF EXISTS sys_schema_upgrade;
+DROP TABLE IF EXISTS ecom_traffic_daily;
+DROP TABLE IF EXISTS ecom_fba_plan_option;
+DROP TABLE IF EXISTS ecom_fba_plan_op;
+DROP TABLE IF EXISTS ecom_fba_plan_shipment_item;
+DROP TABLE IF EXISTS ecom_fba_plan_shipment;
+DROP TABLE IF EXISTS ecom_fba_plan_box_item;
+DROP TABLE IF EXISTS ecom_fba_plan_box;
+DROP TABLE IF EXISTS ecom_fba_plan_item;
+DROP TABLE IF EXISTS ecom_fba_plan;
+DROP TABLE IF EXISTS ecom_fba_ship_from;
+DROP TABLE IF EXISTS ecom_freight_quote;
+DROP TABLE IF EXISTS ecom_freight_rfq_supplier;
+DROP TABLE IF EXISTS ecom_freight_rfq;
+DROP TABLE IF EXISTS ecom_customs_doc_box;
+DROP TABLE IF EXISTS ecom_customs_doc_detail;
+DROP TABLE IF EXISTS ecom_customs_doc_item;
+DROP TABLE IF EXISTS ecom_customs_doc_inbound;
+DROP TABLE IF EXISTS ecom_customs_doc;
+DROP TABLE IF EXISTS ecom_material_customs_dest;
+DROP TABLE IF EXISTS ecom_material_customs;
+DROP TABLE IF EXISTS ecom_amz_notify_channel;
+DROP TABLE IF EXISTS ecom_amz_subscription;
+DROP TABLE IF EXISTS ecom_amz_notification;
+DROP TABLE IF EXISTS ecom_mcf_order;
+DROP TABLE IF EXISTS ecom_mcf_item;
+DROP TABLE IF EXISTS ecom_vat_profile;
+DROP TABLE IF EXISTS ecom_vat_invoice;
+DROP TABLE IF EXISTS ecom_transparency_sku;
+DROP TABLE IF EXISTS ecom_transparency_code;
+DROP TABLE IF EXISTS ecom_transparency_batch;
+DROP TABLE IF EXISTS ecom_aplus_content;
+DROP TABLE IF EXISTS ecom_aplus_image;
+DROP TABLE IF EXISTS ecom_token_lock;
+DROP TABLE IF EXISTS ecom_ship_retry;
 DROP TABLE IF EXISTS ecom_platform_stock;
 DROP TABLE IF EXISTS ecom_return_item;
 DROP TABLE IF EXISTS ecom_return;
@@ -18,6 +53,7 @@ DROP TABLE IF EXISTS ecom_inbound;
 DROP TABLE IF EXISTS ecom_order_item;
 DROP TABLE IF EXISTS ecom_order;
 DROP TABLE IF EXISTS ecom_listing;
+DROP TABLE IF EXISTS ecom_order_sync_failure;
 DROP TABLE IF EXISTS ecom_sync_log;
 DROP TABLE IF EXISTS ecom_store;
 DROP TABLE IF EXISTS ai_report;
@@ -600,6 +636,8 @@ CREATE TABLE sys_job (
     remark         VARCHAR(255)          DEFAULT NULL COMMENT '备注',
     create_time    DATETIME              DEFAULT NULL COMMENT '创建时间',
     update_time    DATETIME              DEFAULT NULL COMMENT '更新时间',
+    lock_owner   VARCHAR(64)           DEFAULT NULL COMMENT '正在执行的实例',
+    lock_until   DATETIME              DEFAULT NULL COMMENT '执行锁的到期时间，执行中定期续期',
     PRIMARY KEY (id),
     UNIQUE KEY uk_job_key (job_key)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '定时任务';
@@ -2740,9 +2778,13 @@ CREATE TABLE ecom_store (
     seller_id     VARCHAR(64)             DEFAULT NULL COMMENT '平台卖家 ID',
     credentials   TEXT COMMENT '渠道接口授权（JSON，加密保存，enc: 前缀）',
     last_sync_time DATETIME               DEFAULT NULL COMMENT '最近一次订单同步时间',
+    order_cursor  VARCHAR(2000)           DEFAULT NULL COMMENT '订单没有拉完时的续拉位置',
+    order_cursor_since DATETIME           DEFAULT NULL COMMENT '续拉的起始时间条件',
+    order_cursor_start DATETIME           DEFAULT NULL COMMENT '这一轮拉取开始的时间，拉完后作为订单同步时间',
     sandbox       TINYINT        NOT NULL DEFAULT 0 COMMENT '渠道接口环境 1沙箱 / 测试 0正式',
     api_base_url  VARCHAR(255)            DEFAULT NULL COMMENT '自定义接口地址（私有网关、测试用模拟服务器），为空按环境取默认地址',
     order_sync    TINYINT        NOT NULL DEFAULT 1 COMMENT '自动同步订单 1是 0否',
+    auto_outbound TINYINT        NOT NULL DEFAULT 0 COMMENT '平台配送订单平台发货后自动从平台仓出库 1是 0否',
     inventory_sync TINYINT       NOT NULL DEFAULT 0 COMMENT '自动回传可售库存（自发货） 1是 0否',
     inventory_buffer DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '回传库存时保留的安全数量（件），回传数 = 可用库存 ÷ 多件装 − 保留',
     authorized_time DATETIME              DEFAULT NULL COMMENT '最近一次授权（OAuth 回调）时间',
@@ -2755,6 +2797,19 @@ CREATE TABLE ecom_store (
     UNIQUE KEY uk_ecom_store_code (code, tenant_id),
     KEY idx_ecom_store_customer (customer_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '平台店铺';
+
+CREATE TABLE ecom_order_sync_failure (
+    id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id         BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id          BIGINT       NOT NULL COMMENT '店铺',
+    platform_order_no VARCHAR(64)  NOT NULL COMMENT '平台订单号',
+    payload           MEDIUMTEXT   NOT NULL COMMENT '取到的订单内容（JSON）',
+    message           VARCHAR(500)          DEFAULT NULL COMMENT '没有写入的原因',
+    create_time       DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time       DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_order_sync_failure (store_id, platform_order_no, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '同步时没有写入的平台订单（下次同步重试）';
 
 CREATE TABLE ecom_sync_log (
     id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -2808,6 +2863,7 @@ CREATE TABLE ecom_order (
     store_id          BIGINT         NOT NULL COMMENT '店铺',
     platform_order_no VARCHAR(64)    NOT NULL COMMENT '平台订单号',
     order_time        DATETIME       NOT NULL COMMENT '下单时间',
+    store_time        DATETIME                DEFAULT NULL COMMENT '下单时间（店铺时区），利润与销量统计按它归日归月',
     paid_time         DATETIME                DEFAULT NULL COMMENT '付款时间',
     status            VARCHAR(16)    NOT NULL DEFAULT 'UNSHIPPED' COMMENT '平台状态(字典 ecom_order_status) PENDING待付款 UNSHIPPED待发货 SHIPPED已发货 CANCELLED已取消 REFUNDED已退款',
     fulfillment       VARCHAR(16)    NOT NULL DEFAULT 'SELLER' COMMENT '配送方式(字典 ecom_fulfillment)',
@@ -2856,6 +2912,7 @@ CREATE TABLE ecom_order (
     PRIMARY KEY (id),
     UNIQUE KEY uk_ecom_order_no (store_id, platform_order_no, tenant_id),
     KEY idx_ecom_order_time (order_time),
+    KEY idx_ecom_order_store_time (store_time),
     KEY idx_ecom_order_local (local_status),
     KEY idx_ecom_order_tracking (tracking_no),
     KEY idx_ecom_order_dept (dept_id)
@@ -2906,6 +2963,7 @@ CREATE TABLE ecom_inbound (
     freight           DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '头程运费（本位币）',
     duty              DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '关税（本位币）',
     other_cost        DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '其他费用（本位币）',
+    cost_alloc        VARCHAR(16)    NOT NULL DEFAULT 'QTY' COMMENT '头程费用分摊方式(字典 ecom_inbound_cost_alloc) QTY数量 WEIGHT重量 VOLUME体积 VALUE货值',
     total_qty         DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '数量合计',
     status            VARCHAR(16)    NOT NULL DEFAULT 'DRAFT' COMMENT '状态(字典 ecom_inbound_status) DRAFT草稿 APPROVING审批中 SHIPPED已发运 RECEIVED已签收 CANCELLED已取消',
     transfer_doc_id   BIGINT                  DEFAULT NULL COMMENT '生成的在途调拨单(wms_stock_doc)',
@@ -8920,3 +8978,1347 @@ INSERT INTO wf_model (model_key, name, category, sort, status, design_json, rema
 SELECT 'scm_order_change', '订单变更审批', 'PURCHASE', 3, 1, '{"form": [], "flow": {"id": "start", "type": "START", "name": "发起人", "next": {"id": "leader", "type": "APPROVER", "name": "部门主管审批", "assignee": {"type": "DEPT_LEADER", "ids": [], "names": [], "level": 1}, "approveMode": "OR", "emptyAction": "TO_ADMIN", "next": {"id": "delta_check", "type": "CONDITION", "name": "按变更金额", "next": null, "branches": [{"id": "delta_check_yes", "name": "金额增加 ≥ 1 万元", "defaultBranch": false, "conditions": [[{"field": "amountDelta", "operator": "GE", "value": "10000"}]], "next": {"id": "gm", "type": "APPROVER", "name": "总经理审批", "assignee": {"type": "ROLE", "ids": [3], "names": ["总经理"]}, "approveMode": "OR", "emptyAction": "TO_ADMIN", "next": null}}, {"id": "delta_check_else", "name": "其他情况", "defaultBranch": true, "conditions": [], "next": null}]}}}}',
        '内置流程（未发布）：部门主管 → 变更后金额增加 ≥ 1 万元时总经理。发布后已审核的采购 / 销售订单变更改为提交审批，审批通过后生效；可在流程设计中调整审批人后发布', NOW(), NOW()
 FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM wf_model WHERE model_key = 'scm_order_change');
+
+-- ===== 头程费用分摊方式 =====
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time)
+SELECT 396, '头程费用分摊方式', 'ecom_inbound_cost_alloc', 'SYSTEM', 1, '头程运费、关税分摊到各明细的方式', NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_type WHERE type = 'ecom_inbound_cost_alloc');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按数量', 'QTY', 'default', 1, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'QTY');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按重量', 'WEIGHT', 'default', 2, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'WEIGHT');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按体积', 'VOLUME', 'default', 3, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'VOLUME');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按货值', 'VALUE', 'default', 4, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'VALUE');
+-- ===== 亚马逊报告：结算报告自动拉取、流量与转化、平台仓库存同步 =====
+-- 流量与转化：销售与流量报告（GET_SALES_AND_TRAFFIC_REPORT）按 店铺 × 日期 × 子 ASIN 保存，asin 为空的行是全店合计
+CREATE TABLE ecom_traffic_daily (
+    id                   BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id            BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id             BIGINT         NOT NULL COMMENT '店铺',
+    traffic_date         DATE           NOT NULL COMMENT '日期（站点当地日期）',
+    asin                 VARCHAR(32)    NOT NULL DEFAULT '' COMMENT '子 ASIN，空为全店合计（访客数跨 ASIN 去重，不等于各 ASIN 之和）',
+    parent_asin          VARCHAR(32)             DEFAULT NULL COMMENT '父 ASIN',
+    sessions             INT            NOT NULL DEFAULT 0 COMMENT '访客数（sessions）',
+    page_views           INT            NOT NULL DEFAULT 0 COMMENT '浏览量（pageViews）',
+    buy_box_percent      DECIMAL(9, 2)           DEFAULT NULL COMMENT '购买按钮赢得率（%）',
+    units_ordered        INT            NOT NULL DEFAULT 0 COMMENT '订购件数',
+    order_items          INT            NOT NULL DEFAULT 0 COMMENT '订购商品笔数（totalOrderItems）',
+    ordered_sales        DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '订购销售额',
+    currency             VARCHAR(8)              DEFAULT NULL COMMENT '币种',
+    unit_session_percent DECIMAL(12, 2)          DEFAULT NULL COMMENT '转化率（%，unitSessionPercentage = 订购件数 ÷ 访客数）',
+    create_time          DATETIME                DEFAULT NULL COMMENT '创建时间',
+    update_time          DATETIME                DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_traffic_daily (store_id, traffic_date, asin, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '流量与转化日报（亚马逊销售与流量报告）';
+ALTER TABLE ecom_amz_report ADD COLUMN ref_no VARCHAR(64) DEFAULT NULL COMMENT '报告写入的单据编号（结算报告为结算编号）';
+-- 内置费用映射补充：亚马逊结算报告 V2 的 amount-type / amount-description
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('AMAZON', 'ExportCharge', 'exportcharge', 'ORDER', 1, 1, NOW(), NOW()),
+('AMAZON', 'Goodwill', 'goodwill', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'RestockingFee', 'restockingfee', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'ReturnShipping', 'returnshipping', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'ItemWithheldTax', 'itemwithheldtax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-Giftwrap', 'marketplacefacilitatortax-giftwrap', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-RestockingFee', 'marketplacefacilitatortax-restockingfee', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-Other', 'marketplacefacilitatortax-other', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorVAT-Giftwrap', 'marketplacefacilitatorvat-giftwrap', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'LowValueGoodsTax-Shipping', 'lowvaluegoodstax-shipping', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingHB', 'shippinghb', 'COMMISSION', 1, 1, NOW(), NOW()),
+('AMAZON', 'SalesTaxServiceFee', 'salestaxservicefee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('AMAZON', 'GiftwrapChargeback', 'giftwrapchargeback', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Shipment-Fees', 'shipment-fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Shipping label purchase', 'shipping label purchase', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingServices', 'shippingservices', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingServicesRefund', 'shippingservicesrefund', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBACustomerReturnPerOrderFee', 'fbacustomerreturnperorderfee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBACustomerReturnWeightBasedFee', 'fbacustomerreturnweightbasedfee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inbound Placement Service Fee', 'fba inbound placement service fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Manual Processing Fee', 'manual processing fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Manual Processing Fee Reimbursement', 'manual processing fee reimbursement', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'LightningDealFee Special', 'lightningdealfee special', 'DEAL', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inventory Reimbursement', 'fba inventory reimbursement', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inventory Reimbursement - Customer Return', 'fba inventory reimbursement - customer return', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'WAREHOUSE_DAMAGE_EXCEPTION', 'warehouse_damage_exception', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'COMPENSATED_CLAWBACK', 'compensated_clawback', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'INCORRECT_FEES_ITEMS', 'incorrect_fees_items', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'INCORRECT_FEES_NON_ITEMIZED', 'incorrect_fees_non_itemized', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'CS_ERROR_ITEMS', 'cs_error_items', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_DAMAGED', 'multichannel_order_damaged', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_LATE', 'multichannel_order_late', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_LOST', 'multichannel_order_lost', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'REMOVAL_ORDER_DAMAGED', 'removal_order_damaged', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Refund Reimbursal', 'refund reimbursal', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'BalanceAdjustment', 'balanceadjustment', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Balance Adjustment', 'balance adjustment', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'NonSubscriptionFeeAdj', 'nonsubscriptionfeeadj', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Failed Disbursement', 'failed disbursement', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Payable to Amazon', 'payable to amazon', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Successful charge', 'successful charge', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Amazon Capital Services', 'amazon capital services', 'RESERVE', 1, 1, NOW(), NOW());
+-- 菜单：运营管理 → 数据分析 → 流量转化；平台仓库存的同步按钮
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(600, 996, '流量转化', 'C', '/ecom/traffic', 'ecom/traffic/index', 'ecom:traffic:list', 'FundViewOutlined', 6, 1, 1, NOW(), NOW()),
+(6000, 600, '同步流量数据', 'F', NULL, NULL, 'ecom:traffic:sync', NULL, 1, 1, 1, NOW(), NOW()),
+(6001, 426, '同步平台库存', 'F', NULL, NULL, 'ecom:platformStock:sync', NULL, 2, 1, 1, NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_amz_report_type', '结算报告', 'SETTLEMENT', 'gold', 7, 1, 1, NOW(), NOW()),
+('ecom_amz_report_type', '销售与流量', 'SALES_TRAFFIC', 'magenta', 8, 1, 1, NOW(), NOW());
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (23, 996, 600, 6000, 6001)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (23, 996, 600)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== FBA 入库计划：发货地址、计划、装箱、亚马逊货件、异步操作与方案快照（Fulfillment Inbound API v2024-03-20） =====
+CREATE TABLE ecom_fba_ship_from (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    alias                 VARCHAR(64)    NOT NULL COMMENT '地址名称',
+    contact_name          VARCHAR(50)    NOT NULL COMMENT '联系人',
+    company_name          VARCHAR(50)    DEFAULT NULL COMMENT '公司名称',
+    phone                 VARCHAR(20)    NOT NULL COMMENT '电话',
+    email                 VARCHAR(128)   DEFAULT NULL COMMENT '邮箱',
+    country_code          VARCHAR(2)     NOT NULL COMMENT '国家代码',
+    state                 VARCHAR(64)    DEFAULT NULL COMMENT '省 / 州',
+    city                  VARCHAR(30)    NOT NULL COMMENT '城市',
+    district              VARCHAR(50)    DEFAULT NULL COMMENT '区县',
+    address_line1         VARCHAR(180)   NOT NULL COMMENT '地址行 1',
+    address_line2         VARCHAR(60)    DEFAULT NULL COMMENT '地址行 2',
+    postcode              VARCHAR(32)    NOT NULL COMMENT '邮编',
+    warehouse_id          BIGINT         DEFAULT NULL COMMENT '对应的发货仓',
+    is_default            INT            NOT NULL DEFAULT 0 COMMENT '默认地址 1是 0否',
+    status                INT            NOT NULL DEFAULT 1 COMMENT '状态 1启用 0停用',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_ship_from (alias, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 发货地址';
+
+CREATE TABLE ecom_fba_plan (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_no               VARCHAR(32)    NOT NULL COMMENT '计划号',
+    plan_name             VARCHAR(64)    DEFAULT NULL COMMENT '计划名称',
+    store_id              BIGINT         NOT NULL COMMENT '店铺',
+    ship_from_id          BIGINT         NOT NULL COMMENT '发货地址',
+    ship_from             TEXT           DEFAULT NULL COMMENT '提交时的发货地址（JSON）',
+    marketplace_id        VARCHAR(32)    DEFAULT NULL COMMENT '亚马逊站点 ID',
+    from_warehouse_id     BIGINT         NOT NULL COMMENT '发货仓（本地仓）',
+    to_warehouse_id       BIGINT         NOT NULL COMMENT '平台仓',
+    source_type           VARCHAR(16)    NOT NULL DEFAULT 'MANUAL' COMMENT '来源(字典 ecom_fba_plan_source) MANUAL手工 SHIPMENT_PLAN发货计划 INBOUND头程货件',
+    source_id             BIGINT         DEFAULT NULL COMMENT '来源单据',
+    inbound_plan_id       VARCHAR(64)    DEFAULT NULL COMMENT '亚马逊入库计划 ID',
+    status                VARCHAR(16)    NOT NULL DEFAULT 'DRAFT' COMMENT '状态(字典 ecom_fba_plan_status) DRAFT草稿 CREATED已建计划 PACKING待装箱 PACKED已装箱 PLACED已分仓 TRANSPORTED已确认运输 DONE已完成 CANCELLED已取消',
+    packed                INT            NOT NULL DEFAULT 0 COMMENT '已提交装箱信息 1是 0否',
+    packing_option_id     VARCHAR(64)    DEFAULT NULL COMMENT '已确认的装箱方案',
+    placement_option_id   VARCHAR(64)    DEFAULT NULL COMMENT '已确认的分仓方案',
+    placement_fee         DECIMAL(18, 2) DEFAULT NULL COMMENT '入库配置费（原币）',
+    placement_currency    VARCHAR(8)     DEFAULT NULL COMMENT '入库配置费币种',
+    transport_fee         DECIMAL(18, 2) DEFAULT NULL COMMENT '亚马逊合作承运商运费合计（原币）',
+    transport_currency    VARCHAR(8)     DEFAULT NULL COMMENT '运费币种',
+    ready_date            DATE           DEFAULT NULL COMMENT '备货完成（可发货）日期',
+    total_qty             DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '件数合计',
+    running_batch         BIGINT         DEFAULT NULL COMMENT '正在执行的操作批次，为空时才能提交下一个操作',
+    remark                VARCHAR(255)   DEFAULT NULL COMMENT '备注',
+    dept_id               BIGINT         DEFAULT NULL COMMENT '制单部门',
+    create_by             BIGINT         DEFAULT NULL COMMENT '制单人',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_plan (plan_no, tenant_id),
+    KEY idx_ecom_fba_plan_store (store_id, status),
+    KEY idx_ecom_fba_plan_source (source_type, source_id),
+    KEY idx_ecom_fba_plan_address (ship_from_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划';
+
+CREATE TABLE ecom_fba_plan_item (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    listing_id            BIGINT         NOT NULL COMMENT '在线商品',
+    seller_sku            VARCHAR(64)    NOT NULL COMMENT '平台 SKU',
+    qty                   DECIMAL(18, 4) NOT NULL COMMENT '件数',
+    prep_owner            VARCHAR(16)    NOT NULL DEFAULT 'NONE' COMMENT '备货负责方(字典 ecom_fba_owner)',
+    label_owner           VARCHAR(16)    NOT NULL DEFAULT 'SELLER' COMMENT '贴标负责方(字典 ecom_fba_owner)',
+    expiration            DATE           DEFAULT NULL COMMENT '有效期',
+    lot_code              VARCHAR(64)    DEFAULT NULL COMMENT '生产批号',
+    shipment_plan_item_id BIGINT         DEFAULT NULL COMMENT '来源发货计划明细',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_plan_item (plan_id, seller_sku, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划明细';
+
+CREATE TABLE ecom_fba_plan_box (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    group_id              VARCHAR(64)    NOT NULL COMMENT '装箱组 ID，分仓后为亚马逊货件 ID',
+    box_no                INT            NOT NULL COMMENT '箱号（组内从 1 开始）',
+    length                DECIMAL(10, 2) DEFAULT NULL COMMENT '长（cm）',
+    width                 DECIMAL(10, 2) DEFAULT NULL COMMENT '宽（cm）',
+    height                DECIMAL(10, 2) DEFAULT NULL COMMENT '高（cm）',
+    weight                DECIMAL(18, 3) DEFAULT NULL COMMENT '毛重（kg）',
+    amazon_box_id         VARCHAR(64)    DEFAULT NULL COMMENT '亚马逊箱号',
+    tracking_no           VARCHAR(64)    DEFAULT NULL COMMENT '已回传的运单号',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_plan_box (plan_id, group_id, box_no, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划的箱子';
+
+CREATE TABLE ecom_fba_plan_box_item (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    group_id              VARCHAR(64)    NOT NULL COMMENT '装箱组 ID，分仓后为亚马逊货件 ID',
+    box_no                INT            NOT NULL COMMENT '箱号',
+    seller_sku            VARCHAR(64)    NOT NULL COMMENT '平台 SKU',
+    qty                   DECIMAL(18, 4) NOT NULL COMMENT '件数',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_fba_plan_box_item (plan_id, group_id, box_no)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划箱内的平台 SKU 与件数';
+
+CREATE TABLE ecom_fba_plan_shipment (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    shipment_id           VARCHAR(64)    NOT NULL COMMENT '亚马逊货件 ID（接口使用）',
+    confirmation_id       VARCHAR(32)    DEFAULT NULL COMMENT 'FBA 货件号',
+    shipment_name         VARCHAR(128)   DEFAULT NULL COMMENT '货件名称',
+    dest_warehouse        VARCHAR(32)    DEFAULT NULL COMMENT '目的仓代码',
+    dest_address          VARCHAR(500)   DEFAULT NULL COMMENT '目的仓地址',
+    amazon_status         VARCHAR(32)    DEFAULT NULL COMMENT '亚马逊货件状态(字典 ecom_fba_shipment_status)',
+    total_qty             DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '件数合计',
+    transport_option_id   VARCHAR(64)    DEFAULT NULL COMMENT '已确认的运输方案',
+    shipping_mode         VARCHAR(32)    DEFAULT NULL COMMENT '运输方式(字典 ecom_fba_shipping_mode)',
+    shipping_solution     VARCHAR(32)    DEFAULT NULL COMMENT '承运方案(字典 ecom_fba_shipping_solution)',
+    carrier_name          VARCHAR(128)   DEFAULT NULL COMMENT '承运商',
+    carrier_code          VARCHAR(32)    DEFAULT NULL COMMENT '承运商代码',
+    quote_amount          DECIMAL(18, 2) DEFAULT NULL COMMENT '运费报价（原币）',
+    quote_currency        VARCHAR(8)     DEFAULT NULL COMMENT '报价币种',
+    voidable_until        DATETIME       DEFAULT NULL COMMENT '免费取消的截止时间',
+    window_option_id      VARCHAR(64)    DEFAULT NULL COMMENT '已确认的送仓时间窗',
+    window_start          DATETIME       DEFAULT NULL COMMENT '送仓时间窗开始',
+    window_end            DATETIME       DEFAULT NULL COMMENT '送仓时间窗结束',
+    tracking_no           VARCHAR(64)    DEFAULT NULL COMMENT '已回传的运单号',
+    inbound_id            BIGINT         DEFAULT NULL COMMENT '对应的头程货件',
+    receipt_sync_time     DATETIME       DEFAULT NULL COMMENT '最近同步接收数量的时间',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_plan_shipment (plan_id, shipment_id, tenant_id),
+    KEY idx_ecom_fba_plan_shipment_inbound (inbound_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划分仓后的亚马逊货件';
+
+CREATE TABLE ecom_fba_plan_shipment_item (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    shipment_id           VARCHAR(64)    NOT NULL COMMENT '亚马逊货件 ID',
+    seller_sku            VARCHAR(64)    NOT NULL COMMENT '平台 SKU',
+    fnsku                 VARCHAR(32)    DEFAULT NULL COMMENT 'FNSKU',
+    qty                   DECIMAL(18, 4) NOT NULL COMMENT '件数',
+    received_qty          DECIMAL(18, 4) DEFAULT NULL COMMENT '亚马逊已接收件数',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_fba_plan_shipment_item (plan_id, shipment_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊货件明细';
+
+CREATE TABLE ecom_fba_plan_op (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    batch_id              BIGINT         DEFAULT NULL COMMENT '批次（同一批第一个操作的 ID）',
+    op_type               VARCHAR(32)    NOT NULL COMMENT '操作(字典 ecom_fba_plan_op)',
+    shipment_id           VARCHAR(64)    DEFAULT NULL COMMENT '亚马逊货件 ID（按货件的操作）',
+    operation_id          VARCHAR(64)    DEFAULT NULL COMMENT '亚马逊操作 ID',
+    status                VARCHAR(16)    NOT NULL COMMENT '状态(字典 ecom_fba_plan_op_status) SUBMITTING提交中 IN_PROGRESS处理中 SUCCESS成功 FAILED失败 UNKNOWN结果未知',
+    params                MEDIUMTEXT     DEFAULT NULL COMMENT '提交的参数（JSON）',
+    problems              MEDIUMTEXT     DEFAULT NULL COMMENT '亚马逊返回的问题（JSON）',
+    next_poll_time        DATETIME       DEFAULT NULL COMMENT '下次查询时间',
+    finish_time           DATETIME       DEFAULT NULL COMMENT '结束时间',
+    create_by             BIGINT         DEFAULT NULL COMMENT '操作人',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_fba_plan_op_plan (plan_id, status),
+    KEY idx_ecom_fba_plan_op_poll (status, next_poll_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划提交到亚马逊的异步操作';
+
+CREATE TABLE ecom_fba_plan_option (
+    id                    BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    plan_id               BIGINT         NOT NULL COMMENT '入库计划',
+    kind                  VARCHAR(16)    NOT NULL COMMENT '种类 PREP备货要求 PACKING装箱方案 PLACEMENT分仓方案 TRANSPORT运输方案 WINDOW送仓时间窗',
+    ref_key               VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '送仓时间窗为亚马逊货件 ID，其他为空串',
+    content               MEDIUMTEXT     NOT NULL COMMENT '内容（JSON）',
+    create_time           DATETIME       DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME       DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_fba_plan_option (plan_id, kind, ref_key, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'FBA 入库计划从亚马逊取回的方案快照';
+
+-- 菜单：物流管理 → 头程物流
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(610, 983, 'FBA 入库计划', 'C', '/ecom/fba-inbound', 'ecom/fba-inbound/index', 'ecom:fbaInbound:list', 'DeploymentUnitOutlined', 4, 1, 1, NOW(), NOW()),
+(6100, 610, '入库计划新增', 'F', NULL, NULL, 'ecom:fbaInbound:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6101, 610, '入库计划修改', 'F', NULL, NULL, 'ecom:fbaInbound:edit', NULL, 2, 1, 1, NOW(), NOW()),
+(6102, 610, '入库计划删除', 'F', NULL, NULL, 'ecom:fbaInbound:remove', NULL, 3, 1, 1, NOW(), NOW()),
+(6103, 610, '提交与生成方案', 'F', NULL, NULL, 'ecom:fbaInbound:submit', NULL, 4, 1, 1, NOW(), NOW()),
+(6104, 610, '确认分仓与运输（产生费用）', 'F', NULL, NULL, 'ecom:fbaInbound:confirm', NULL, 5, 1, 1, NOW(), NOW()),
+(6105, 610, '取消计划', 'F', NULL, NULL, 'ecom:fbaInbound:cancel', NULL, 6, 1, 1, NOW(), NOW()),
+(6106, 610, '生成头程货件', 'F', NULL, NULL, 'ecom:fbaInbound:generate', NULL, 7, 1, 1, NOW(), NOW()),
+(6107, 610, '维护发货地址', 'F', NULL, NULL, 'ecom:fbaInbound:address', NULL, 8, 1, 1, NOW(), NOW()),
+(6108, 610, '箱标、运单号与接收数量', 'F', NULL, NULL, 'ecom:fbaInbound:track', NULL, 9, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(410, 'FBA 入库计划状态', 'ecom_fba_plan_status', 'SYSTEM', 1, 'FBA 入库计划的状态', NOW(), NOW()),
+(411, '备货 / 贴标负责方', 'ecom_fba_owner', 'SYSTEM', 1, 'FBA 商品备货、贴标由谁负责', NOW(), NOW()),
+(412, 'FBA 入库操作', 'ecom_fba_plan_op', 'SYSTEM', 1, 'FBA 入库计划提交到亚马逊的操作', NOW(), NOW()),
+(413, 'FBA 入库操作状态', 'ecom_fba_plan_op_status', 'SYSTEM', 1, 'FBA 入库操作的执行状态', NOW(), NOW()),
+(414, '亚马逊货件状态', 'ecom_fba_shipment_status', 'SYSTEM', 1, '亚马逊返回的入库货件状态', NOW(), NOW()),
+(415, 'FBA 运输方式', 'ecom_fba_shipping_mode', 'SYSTEM', 1, 'FBA 入库货件的运输方式', NOW(), NOW()),
+(416, 'FBA 承运方案', 'ecom_fba_shipping_solution', 'SYSTEM', 1, 'FBA 入库货件由谁承运', NOW(), NOW()),
+(417, 'FBA 备货分类', 'ecom_fba_prep_category', 'SYSTEM', 1, 'FBA 商品的备货分类', NOW(), NOW()),
+(418, 'FBA 备货方式', 'ecom_fba_prep_type', 'SYSTEM', 1, 'FBA 商品的备货方式', NOW(), NOW()),
+(419, 'FBA 入库计划来源', 'ecom_fba_plan_source', 'SYSTEM', 1, 'FBA 入库计划由什么生成', NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_fba_plan_status', '草稿', 'DRAFT', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已建计划', 'CREATED', 'blue', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '待装箱', 'PACKING', 'cyan', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已装箱', 'PACKED', 'geekblue', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已分仓', 'PLACED', 'purple', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已确认运输', 'TRANSPORTED', 'orange', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已完成', 'DONE', 'green', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_status', '已取消', 'CANCELLED', 'red', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_owner', '卖家', 'SELLER', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_owner', '亚马逊', 'AMAZON', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_owner', '不需要', 'NONE', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '设置备货分类', 'SET_PREP', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '创建计划', 'CREATE_PLAN', 'blue', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '生成装箱方案', 'GENERATE_PACKING', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '确认装箱方案', 'CONFIRM_PACKING', 'cyan', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '提交装箱', 'SET_PACKING', 'cyan', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '生成分仓方案', 'GENERATE_PLACEMENT', 'default', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '确认分仓', 'CONFIRM_PLACEMENT', 'purple', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '生成运输方案', 'GENERATE_TRANSPORT', 'default', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '查询送仓时间窗', 'GENERATE_WINDOW', 'default', 9, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '确认送仓时间窗', 'CONFIRM_WINDOW', 'cyan', 10, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '确认运输', 'CONFIRM_TRANSPORT', 'orange', 11, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '回传运单号', 'UPDATE_TRACKING', 'green', 12, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op', '取消计划', 'CANCEL_PLAN', 'red', 13, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op_status', '提交中', 'SUBMITTING', 'processing', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op_status', '亚马逊处理中', 'IN_PROGRESS', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op_status', '成功', 'SUCCESS', 'green', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op_status', '失败', 'FAILED', 'red', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_op_status', '结果未知', 'UNKNOWN', 'orange', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '未确认', 'UNCONFIRMED', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '处理中', 'WORKING', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '待发货', 'READY_TO_SHIP', 'cyan', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已发货', 'SHIPPED', 'blue', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '运输中', 'IN_TRANSIT', 'orange', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已送达', 'DELIVERED', 'geekblue', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已登记', 'CHECKED_IN', 'purple', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '接收中', 'RECEIVING', 'processing', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已完成', 'CLOSED', 'green', 9, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '多种状态', 'MIXED', 'default', 10, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已取消', 'CANCELLED', 'red', 11, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已删除', 'DELETED', 'red', 12, 1, 1, NOW(), NOW()),
+('ecom_fba_shipment_status', '已放弃', 'ABANDONED', 'red', 13, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '陆运小包裹', 'GROUND_SMALL_PARCEL', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '零担', 'FREIGHT_LTL', 'cyan', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '整车（托盘）', 'FREIGHT_FTL_PALLET', 'geekblue', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '整车（非托盘）', 'FREIGHT_FTL_NONPALLET', 'geekblue', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '海运拼箱', 'OCEAN_LCL', 'purple', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '海运整箱', 'OCEAN_FCL', 'purple', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '空运小包裹', 'AIR_SMALL_PARCEL', 'orange', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_mode', '空运快递', 'AIR_SMALL_PARCEL_EXPRESS', 'red', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_solution', '自选承运商', 'USE_YOUR_OWN_CARRIER', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_shipping_solution', '亚马逊合作承运商', 'AMAZON_PARTNERED_CARRIER', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '不需要备货', 'NONE', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '成人用品', 'ADULT', 'default', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '母婴用品', 'BABY', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '亚马逊提供', 'FC_PROVIDED', 'default', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '易碎品', 'FRAGILE', 'default', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '颗粒 / 粉末', 'GRANULAR', 'default', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '挂装', 'HANGER', 'default', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '液体', 'LIQUID', 'default', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '有孔包装', 'PERFORATED', 'default', 9, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '套装', 'SET', 'default', 10, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '尖锐物品', 'SHARP', 'default', 11, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '小件', 'SMALL', 'default', 12, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '纺织品', 'TEXTILE', 'default', 13, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_category', '未分类', 'UNKNOWN', 'red', 14, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '无需处理', 'ITEM_NO_PREP', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '贴标签', 'ITEM_LABELING', 'default', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '装塑料袋', 'ITEM_POLYBAGGING', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '气泡膜包装', 'ITEM_BUBBLEWRAP', 'default', 4, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '胶带封装', 'ITEM_TAPING', 'default', 5, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '黑色收缩膜', 'ITEM_BLACK_SHRINKWRAP', 'default', 6, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '装盒', 'ITEM_BOXING', 'default', 7, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '服装挂装', 'ITEM_HANG_GARMENT', 'default', 8, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '去除衣架', 'ITEM_RMOVHANG', 'default', 9, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '瓶盖密封', 'ITEM_CAP_SEALING', 'default', 10, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '拆分组合', 'ITEM_DEBUNDLE', 'default', 11, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '组成套装', 'ITEM_SETCREAT', 'default', 12, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '贴套装标签', 'ITEM_SETSTK', 'default', 13, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '贴窒息警告标签', 'ITEM_SUFFOSTK', 'default', 14, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '原包装发货', 'ITEM_SIOC', 'default', 15, 1, 1, NOW(), NOW()),
+('ecom_fba_prep_type', '贴空白标签', 'ITEM_BLANKSTK', 'default', 16, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_source', '手工新建', 'MANUAL', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_source', '发货计划', 'SHIPMENT_PLAN', 'blue', 2, 1, 1, NOW(), NOW()),
+('ecom_fba_plan_source', '头程货件', 'INBOUND', 'cyan', 3, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON (m.id = 610 OR m.parent_id = 610)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id = 610
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== 报关资料与货代询价：物料报关信息、报关单据（快照）、出口退税测算、头程询价比价 =====
+CREATE TABLE ecom_material_customs (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    material_id BIGINT NOT NULL COMMENT '物料',
+    name_cn VARCHAR(128) DEFAULT NULL COMMENT '中文报关品名',
+    name_en VARCHAR(128) DEFAULT NULL COMMENT '英文报关品名',
+    hs_code VARCHAR(16) DEFAULT NULL COMMENT '出口国 HS 编码（10 位，或带检验检疫附加码 13 位）',
+    declare_elements VARCHAR(1000) DEFAULT NULL COMMENT '申报要素',
+    texture VARCHAR(128) DEFAULT NULL COMMENT '材质',
+    purpose VARCHAR(128) DEFAULT NULL COMMENT '用途',
+    brand_type VARCHAR(24) DEFAULT NULL COMMENT '品牌类型(字典 ecom_customs_brand_type)',
+    export_preference VARCHAR(24) DEFAULT NULL COMMENT '出口享惠情况(字典 ecom_export_preference)',
+    origin_country VARCHAR(8) DEFAULT NULL COMMENT '原产国代码，如 CN',
+    declare_price DECIMAL(18, 4) DEFAULT NULL COMMENT '申报单价（每报关单位，申报币种）',
+    currency VARCHAR(8) DEFAULT NULL COMMENT '申报币种',
+    customs_unit VARCHAR(16) DEFAULT NULL COMMENT '报关单位，如 个、千克',
+    unit_ratio DECIMAL(18, 6) NOT NULL DEFAULT 1 COMMENT '1 个物料单位等于多少报关单位',
+    net_weight DECIMAL(18, 4) DEFAULT NULL COMMENT '净重（kg，每物料单位）',
+    gross_weight DECIMAL(18, 4) DEFAULT NULL COMMENT '毛重（kg，每物料单位）',
+    has_battery TINYINT NOT NULL DEFAULT 0 COMMENT '是否带电 1是 0否',
+    has_magnet TINYINT NOT NULL DEFAULT 0 COMMENT '是否带磁 1是 0否',
+    refund_rate DECIMAL(5, 2) DEFAULT NULL COMMENT '出口退税率（%）',
+    remark VARCHAR(255) DEFAULT NULL COMMENT '备注',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_material_customs (material_id, tenant_id),
+    KEY idx_ecom_material_customs_hs (hs_code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '物料报关信息：出口报关与目的国清关用的品名、HS 编码、申报要素等，每个物料一条';
+
+CREATE TABLE ecom_material_customs_dest (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    material_id BIGINT NOT NULL COMMENT '物料',
+    country VARCHAR(8) NOT NULL COMMENT '目的国代码，如 US',
+    hs_code VARCHAR(16) NOT NULL COMMENT '目的国 HS 编码',
+    duty_rate DECIMAL(6, 2) DEFAULT NULL COMMENT '关税率（%）',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_material_customs_dest (material_id, country, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '物料的目的国 HS 编码与关税率';
+
+CREATE TABLE ecom_customs_doc (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    doc_no VARCHAR(32) NOT NULL COMMENT '单据号',
+    status VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '状态(字典 ecom_customs_status) DRAFT草稿 DECLARED已申报 RELEASED已放行 CANCELLED已取消',
+    dest_country VARCHAR(8) NOT NULL COMMENT '运抵国（目的国代码）',
+    currency VARCHAR(8) NOT NULL COMMENT '申报币种',
+    declaration_no VARCHAR(32) DEFAULT NULL COMMENT '报关单号',
+    broker VARCHAR(128) DEFAULT NULL COMMENT '报关行',
+    declare_date DATE DEFAULT NULL COMMENT '申报日期',
+    release_date DATE DEFAULT NULL COMMENT '放行日期',
+    export_port VARCHAR(64) DEFAULT NULL COMMENT '出口口岸',
+    trade_mode VARCHAR(16) DEFAULT NULL COMMENT '贸易方式(业务字典 ecom_trade_mode)',
+    deal_term VARCHAR(16) DEFAULT NULL COMMENT '成交方式(业务字典 ecom_deal_term)',
+    transport_mode VARCHAR(16) DEFAULT NULL COMMENT '运输方式(业务字典 ecom_transport_mode)',
+    transport_no VARCHAR(64) DEFAULT NULL COMMENT '提运单号',
+    package_type VARCHAR(32) DEFAULT NULL COMMENT '包装种类',
+    contract_no VARCHAR(64) DEFAULT NULL COMMENT '合同协议号',
+    shipper_name VARCHAR(128) DEFAULT NULL COMMENT '境内发货人',
+    shipper_code VARCHAR(32) DEFAULT NULL COMMENT '发货人统一社会信用代码 / 海关编码',
+    consignee_name VARCHAR(128) DEFAULT NULL COMMENT '境外收货人',
+    consignee_address VARCHAR(255) DEFAULT NULL COMMENT '境外收货人地址',
+    box_count INT DEFAULT NULL COMMENT '件数（箱）',
+    net_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '净重合计（kg）',
+    gross_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '毛重合计（kg）',
+    volume DECIMAL(18, 4) DEFAULT NULL COMMENT '体积合计（m³）',
+    total_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '申报总价（申报币种）',
+    remark VARCHAR(255) DEFAULT NULL COMMENT '备注',
+    dept_id BIGINT DEFAULT NULL COMMENT '制单人部门',
+    create_by BIGINT DEFAULT NULL COMMENT '制单人',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_customs_doc_no (doc_no, tenant_id),
+    KEY idx_ecom_customs_doc_status (status, declare_date)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报关单据：由头程货件生成的出口报关草单、商业发票、装箱单、申报要素，内容为生成时的快照';
+
+CREATE TABLE ecom_customs_doc_inbound (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    doc_id BIGINT NOT NULL COMMENT '报关单据',
+    inbound_id BIGINT NOT NULL COMMENT '头程货件',
+    inbound_no VARCHAR(32) NOT NULL COMMENT '货件单号',
+    owner_store_id BIGINT NOT NULL COMMENT '货件的店铺（报关单据可跨店铺，按全部货件的店铺判断是否可见）',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_customs_doc_inbound (doc_id, inbound_id, tenant_id),
+    KEY idx_ecom_customs_doc_inbound (inbound_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报关单据包含的头程货件';
+
+CREATE TABLE ecom_customs_doc_item (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    doc_id BIGINT NOT NULL COMMENT '报关单据',
+    line_no INT NOT NULL COMMENT '项号',
+    hs_code VARCHAR(16) NOT NULL COMMENT 'HS 编码',
+    dest_hs_code VARCHAR(16) DEFAULT NULL COMMENT '目的国 HS 编码',
+    dest_duty_rate DECIMAL(6, 2) DEFAULT NULL COMMENT '目的国关税率（%）',
+    name_cn VARCHAR(128) NOT NULL COMMENT '中文品名',
+    name_en VARCHAR(128) DEFAULT NULL COMMENT '英文品名',
+    declare_elements TEXT COMMENT '申报要素',
+    texture VARCHAR(255) DEFAULT NULL COMMENT '材质',
+    purpose VARCHAR(255) DEFAULT NULL COMMENT '用途',
+    brand_type VARCHAR(24) DEFAULT NULL COMMENT '品牌类型',
+    export_preference VARCHAR(24) DEFAULT NULL COMMENT '出口享惠情况',
+    origin_country VARCHAR(8) DEFAULT NULL COMMENT '原产国',
+    qty DECIMAL(18, 4) NOT NULL COMMENT '数量（报关单位）',
+    unit VARCHAR(16) DEFAULT NULL COMMENT '报关单位',
+    unit_price DECIMAL(18, 4) NOT NULL COMMENT '单价（申报币种）',
+    amount DECIMAL(18, 2) NOT NULL COMMENT '总价（申报币种）',
+    net_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '净重（kg）',
+    gross_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '毛重（kg）',
+    box_count INT DEFAULT NULL COMMENT '箱数：混装箱计入箱内毛重最大的一行',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_customs_doc_item (doc_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报关单据商品行：按 HS 编码 + 品名合并（快照）';
+
+CREATE TABLE ecom_customs_doc_detail (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    doc_id BIGINT NOT NULL COMMENT '报关单据',
+    line_no INT NOT NULL COMMENT '所属商品行的项号',
+    inbound_id BIGINT NOT NULL COMMENT '头程货件',
+    inbound_no VARCHAR(32) NOT NULL COMMENT '货件单号',
+    material_id BIGINT NOT NULL COMMENT '物料',
+    material_code VARCHAR(64) DEFAULT NULL COMMENT '物料编码',
+    material_name VARCHAR(128) DEFAULT NULL COMMENT '物料名称',
+    qty DECIMAL(18, 4) NOT NULL COMMENT '数量（物料单位）',
+    customs_qty DECIMAL(18, 4) NOT NULL COMMENT '数量（报关单位）',
+    declare_price DECIMAL(18, 4) DEFAULT NULL COMMENT '申报单价（资料中的币种）',
+    currency VARCHAR(8) DEFAULT NULL COMMENT '资料中的申报币种',
+    amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '申报金额（单据币种）',
+    net_weight DECIMAL(18, 4) DEFAULT NULL COMMENT '净重（kg）',
+    gross_weight DECIMAL(18, 4) DEFAULT NULL COMMENT '毛重（kg）',
+    refund_rate DECIMAL(5, 2) DEFAULT NULL COMMENT '出口退税率（%）',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_customs_doc_detail (doc_id),
+    KEY idx_ecom_customs_doc_detail_material (material_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报关单据的物料明细（快照）：每个货件每个物料一行，退税测算按它统计';
+
+CREATE TABLE ecom_customs_doc_box (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    doc_id BIGINT NOT NULL COMMENT '报关单据',
+    inbound_no VARCHAR(32) NOT NULL COMMENT '货件单号',
+    box_no INT NOT NULL COMMENT '箱号',
+    line_no INT NOT NULL COMMENT '商品行的项号',
+    name_cn VARCHAR(128) DEFAULT NULL COMMENT '中文品名',
+    name_en VARCHAR(128) DEFAULT NULL COMMENT '英文品名',
+    qty DECIMAL(18, 4) NOT NULL COMMENT '数量（报关单位）',
+    unit VARCHAR(16) DEFAULT NULL COMMENT '报关单位',
+    length DECIMAL(10, 2) DEFAULT NULL COMMENT '长（cm）',
+    width DECIMAL(10, 2) DEFAULT NULL COMMENT '宽（cm）',
+    height DECIMAL(10, 2) DEFAULT NULL COMMENT '高（cm）',
+    net_weight DECIMAL(18, 4) DEFAULT NULL COMMENT '本行净重（kg）',
+    gross_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '整箱毛重（kg）',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_customs_doc_box (doc_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '报关单据的装箱明细（快照）：每箱每个商品行一行';
+
+CREATE TABLE ecom_freight_rfq (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    rfq_no VARCHAR(32) NOT NULL COMMENT '询价单号',
+    store_id BIGINT DEFAULT NULL COMMENT '店铺（由头程货件 / 发货计划带出，手工询价为空）',
+    inbound_id BIGINT DEFAULT NULL COMMENT '来源头程货件',
+    plan_id BIGINT DEFAULT NULL COMMENT '来源发货计划',
+    ship_from VARCHAR(128) DEFAULT NULL COMMENT '起运地',
+    dest_country VARCHAR(8) NOT NULL COMMENT '目的国代码',
+    dest_warehouse VARCHAR(128) DEFAULT NULL COMMENT '目的仓',
+    dest_postcode VARCHAR(16) DEFAULT NULL COMMENT '目的地邮编',
+    box_count INT DEFAULT NULL COMMENT '箱数',
+    weight DECIMAL(18, 3) DEFAULT NULL COMMENT '毛重（kg）',
+    volume DECIMAL(18, 4) DEFAULT NULL COMMENT '体积（m³）',
+    volume_divisor INT NOT NULL DEFAULT 6000 COMMENT '体积重系数（cm³ / kg）',
+    cargo_nature VARCHAR(128) DEFAULT NULL COMMENT '货物性质(业务字典 ecom_cargo_nature)，多个用逗号分隔',
+    cargo_desc VARCHAR(255) DEFAULT NULL COMMENT '品名说明（物流商可见）',
+    expect_days INT DEFAULT NULL COMMENT '期望时效（天）',
+    ready_date DATE DEFAULT NULL COMMENT '备货完成日期',
+    note VARCHAR(500) DEFAULT NULL COMMENT '给物流商的说明（物流商可见）',
+    remark VARCHAR(255) DEFAULT NULL COMMENT '内部备注',
+    deadline DATETIME NOT NULL COMMENT '报价截止时间',
+    status VARCHAR(16) NOT NULL DEFAULT 'DRAFT' COMMENT '状态(字典 ecom_freight_rfq_status) DRAFT草稿 INQUIRING询价中 AWARDED已选定 CANCELLED已取消',
+    awarded_quote_id BIGINT DEFAULT NULL COMMENT '选定的报价',
+    award_time DATETIME DEFAULT NULL COMMENT '选定时间',
+    applied_inbound_id BIGINT DEFAULT NULL COMMENT '费用已写回的头程货件',
+    apply_time DATETIME DEFAULT NULL COMMENT '写回时间',
+    dept_id BIGINT DEFAULT NULL COMMENT '制单人部门',
+    create_by BIGINT DEFAULT NULL COMMENT '制单人',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_freight_rfq_no (rfq_no, tenant_id),
+    KEY idx_ecom_freight_rfq_status (status),
+    KEY idx_ecom_freight_rfq_dest (dest_country),
+    KEY idx_ecom_freight_rfq_inbound (inbound_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '头程询价单：向多个物流商询价、比价、选定';
+
+CREATE TABLE ecom_freight_rfq_supplier (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    rfq_id BIGINT NOT NULL COMMENT '询价单',
+    supplier_id BIGINT NOT NULL COMMENT '物流商（供应商）',
+    supplier_name VARCHAR(128) NOT NULL COMMENT '物流商名称（快照）',
+    status VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '状态(字典 ecom_freight_rfq_supplier_status) PENDING未发出 INVITED待报价 QUOTED已报价',
+    token_hash VARCHAR(64) DEFAULT NULL COMMENT '报价链接令牌的 SHA-256，没有链接或已撤销为空',
+    token_expire_time DATETIME DEFAULT NULL COMMENT '链接有效期',
+    last_view_time DATETIME DEFAULT NULL COMMENT '物流商最近打开时间',
+    last_quote_time DATETIME DEFAULT NULL COMMENT '最近报价时间',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_freight_rfq_supplier (rfq_id, supplier_id, tenant_id),
+    UNIQUE KEY uk_ecom_freight_rfq_token (token_hash, tenant_id),
+    KEY idx_ecom_freight_rfq_supplier (supplier_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '询价单的物流商与报价链接：令牌只保存 SHA-256 哈希';
+
+CREATE TABLE ecom_freight_quote (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    rfq_id BIGINT NOT NULL COMMENT '询价单',
+    rfq_supplier_id BIGINT NOT NULL COMMENT '询价单的物流商',
+    supplier_id BIGINT NOT NULL COMMENT '物流商（供应商）',
+    source VARCHAR(16) NOT NULL COMMENT '来源(字典 ecom_freight_quote_source) PORTAL物流商报价 INTERNAL内部代录',
+    channel_name VARCHAR(64) NOT NULL COMMENT '渠道名称',
+    transport_mode VARCHAR(16) DEFAULT NULL COMMENT '运输方式(业务字典 ecom_transport_mode)',
+    charge_mode VARCHAR(16) NOT NULL COMMENT '计费方式(字典 ecom_freight_charge_mode) PER_KG按毛重 PER_VOLUME_KG按体积重（与毛重取大） PER_SHIPMENT整票',
+    unit_price DECIMAL(18, 4) NOT NULL COMMENT '单价（每 kg，或整票价）',
+    surcharge DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '附加费合计（报价币种）',
+    currency VARCHAR(8) NOT NULL COMMENT '报价币种',
+    volume_divisor INT DEFAULT NULL COMMENT '该渠道的体积重系数，为空取询价单',
+    days_min INT DEFAULT NULL COMMENT '时效下限（天）',
+    days_max INT DEFAULT NULL COMMENT '时效上限（天）',
+    valid_until DATE DEFAULT NULL COMMENT '报价有效期',
+    remark VARCHAR(255) DEFAULT NULL COMMENT '备注',
+    charge_weight DECIMAL(18, 3) DEFAULT NULL COMMENT '计费重（kg），选定时保存',
+    exchange_rate DECIMAL(18, 6) DEFAULT NULL COMMENT '折算汇率，选定时保存',
+    total_base DECIMAL(18, 2) DEFAULT NULL COMMENT '本位币总价，选定时保存',
+    create_time DATETIME DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_freight_quote_rfq (rfq_id),
+    KEY idx_ecom_freight_quote_rfq_supplier (rfq_supplier_id),
+    KEY idx_ecom_freight_quote_supplier (supplier_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '头程报价：物流商对一张询价单的一个渠道报价';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(620, 983, '物料报关信息', 'C', '/ecom/customs-info', 'ecom/customs-info/index', 'ecom:customsInfo:list', 'ProfileOutlined', 4, 1, 1, NOW(), NOW()),
+(621, 983, '报关单据', 'C', '/ecom/customs-doc', 'ecom/customs-doc/index', 'ecom:customsDoc:list', 'FileProtectOutlined', 5, 1, 1, NOW(), NOW()),
+(622, 983, '出口退税测算', 'C', '/ecom/customs-refund', 'ecom/customs-refund/index', 'ecom:customsRefund:list', 'CalculatorOutlined', 6, 1, 1, NOW(), NOW()),
+(623, 983, '货代询价', 'C', '/ecom/freight-rfq', 'ecom/freight-rfq/index', 'ecom:freightRfq:list', 'AuditOutlined', 7, 1, 1, NOW(), NOW()),
+(6200, 620, '新增报关信息', 'F', NULL, NULL, 'ecom:customsInfo:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6201, 620, '修改报关信息', 'F', NULL, NULL, 'ecom:customsInfo:edit', NULL, 2, 1, 1, NOW(), NOW()),
+(6202, 620, '删除报关信息', 'F', NULL, NULL, 'ecom:customsInfo:remove', NULL, 3, 1, 1, NOW(), NOW()),
+(6203, 620, '导入报关信息', 'F', NULL, NULL, 'ecom:customsInfo:import', NULL, 4, 1, 1, NOW(), NOW()),
+(6210, 621, '生成报关单据', 'F', NULL, NULL, 'ecom:customsDoc:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6211, 621, '修改报关单据', 'F', NULL, NULL, 'ecom:customsDoc:edit', NULL, 2, 1, 1, NOW(), NOW()),
+(6212, 621, '删除报关单据', 'F', NULL, NULL, 'ecom:customsDoc:remove', NULL, 3, 1, 1, NOW(), NOW()),
+(6213, 621, '申报 / 放行 / 取消', 'F', NULL, NULL, 'ecom:customsDoc:declare', NULL, 4, 1, 1, NOW(), NOW()),
+(6230, 623, '新增询价', 'F', NULL, NULL, 'ecom:freightRfq:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6231, 623, '修改询价', 'F', NULL, NULL, 'ecom:freightRfq:edit', NULL, 2, 1, 1, NOW(), NOW()),
+(6232, 623, '删除询价', 'F', NULL, NULL, 'ecom:freightRfq:remove', NULL, 3, 1, 1, NOW(), NOW()),
+(6233, 623, '发出询价 / 报价链接', 'F', NULL, NULL, 'ecom:freightRfq:invite', NULL, 4, 1, 1, NOW(), NOW()),
+(6234, 623, '代录报价', 'F', NULL, NULL, 'ecom:freightRfq:quote', NULL, 5, 1, 1, NOW(), NOW()),
+(6235, 623, '选定报价', 'F', NULL, NULL, 'ecom:freightRfq:award', NULL, 6, 1, 1, NOW(), NOW()),
+(6236, 623, '写回头程货件', 'F', NULL, NULL, 'ecom:freightRfq:apply', NULL, 7, 1, 1, NOW(), NOW());
+-- 授权：超级管理员、电商运营全部，总经理只读（页面）；连带分组 983 和模块 22
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (22, 983, 620, 621, 622, 623, 6200, 6201, 6202, 6203, 6210, 6211, 6212, 6213, 6230, 6231, 6232, 6233, 6234, 6235, 6236)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (22, 983, 620, 621, 622, 623)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(420, '报关单据状态', 'ecom_customs_status', 'SYSTEM', 1, '报关单据的状态', NOW(), NOW()),
+(421, '报关品牌类型', 'ecom_customs_brand_type', 'SYSTEM', 1, '出口报关申报要素中的品牌类型', NOW(), NOW()),
+(422, '出口享惠情况', 'ecom_export_preference', 'SYSTEM', 1, '出口报关申报要素中的出口享惠情况', NOW(), NOW()),
+(423, '贸易方式', 'ecom_trade_mode', 'BUSINESS', 1, '报关的监管（贸易）方式，可自行扩展', NOW(), NOW()),
+(424, '成交方式', 'ecom_deal_term', 'BUSINESS', 1, '报关的成交方式，可自行扩展', NOW(), NOW()),
+(425, '货物性质', 'ecom_cargo_nature', 'BUSINESS', 1, '头程询价的货物性质，可自行扩展', NOW(), NOW()),
+(426, '头程询价状态', 'ecom_freight_rfq_status', 'SYSTEM', 1, '头程询价单的状态', NOW(), NOW()),
+(427, '物流商报价状态', 'ecom_freight_rfq_supplier_status', 'SYSTEM', 1, '询价单中各物流商的报价状态', NOW(), NOW()),
+(428, '头程计费方式', 'ecom_freight_charge_mode', 'SYSTEM', 1, '头程报价的计费方式', NOW(), NOW()),
+(429, '报价来源', 'ecom_freight_quote_source', 'SYSTEM', 1, '头程报价由物流商填写还是内部代录', NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_customs_status', '草稿', 'DRAFT', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_customs_status', '已申报', 'DECLARED', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_customs_status', '已放行', 'RELEASED', 'green', 3, 1, 1, NOW(), NOW()),
+('ecom_customs_status', '已取消', 'CANCELLED', 'red', 4, 1, 1, NOW(), NOW()),
+('ecom_customs_brand_type', '无品牌', 'NONE', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_customs_brand_type', '境内自主品牌', 'DOMESTIC_OWN', 'blue', 2, 1, 1, NOW(), NOW()),
+('ecom_customs_brand_type', '境内收购品牌', 'DOMESTIC_ACQUIRED', 'cyan', 3, 1, 1, NOW(), NOW()),
+('ecom_customs_brand_type', '境外品牌（贴牌生产）', 'OVERSEAS_OEM', 'orange', 4, 1, 1, NOW(), NOW()),
+('ecom_customs_brand_type', '境外品牌（其他）', 'OVERSEAS_OTHER', 'purple', 5, 1, 1, NOW(), NOW()),
+('ecom_export_preference', '不享惠', 'NO', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_export_preference', '享惠', 'YES', 'green', 2, 1, 1, NOW(), NOW()),
+('ecom_export_preference', '不能确定', 'UNCERTAIN', 'orange', 3, 1, 1, NOW(), NOW()),
+('ecom_export_preference', '不适用', 'NOT_APPLICABLE', 'default', 4, 1, 1, NOW(), NOW()),
+('ecom_trade_mode', '一般贸易 0110', '0110', 'blue', 1, 1, 0, NOW(), NOW()),
+('ecom_trade_mode', '跨境电商 B2B 直接出口 9710', '9710', 'cyan', 2, 1, 0, NOW(), NOW()),
+('ecom_trade_mode', '跨境电商出口海外仓 9810', '9810', 'green', 3, 1, 0, NOW(), NOW()),
+('ecom_trade_mode', '跨境贸易电子商务 9610', '9610', 'purple', 4, 1, 0, NOW(), NOW()),
+('ecom_trade_mode', '市场采购 1039', '1039', 'orange', 5, 1, 0, NOW(), NOW()),
+('ecom_deal_term', 'FOB', 'FOB', 'blue', 1, 1, 0, NOW(), NOW()),
+('ecom_deal_term', 'CIF', 'CIF', 'cyan', 2, 1, 0, NOW(), NOW()),
+('ecom_deal_term', 'C&F', 'CFR', 'green', 3, 1, 0, NOW(), NOW()),
+('ecom_deal_term', 'EXW', 'EXW', 'orange', 4, 1, 0, NOW(), NOW()),
+('ecom_cargo_nature', '普货', 'GENERAL', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_cargo_nature', '带电', 'BATTERY', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_cargo_nature', '带磁', 'MAGNETIC', 'purple', 3, 1, 1, NOW(), NOW()),
+('ecom_cargo_nature', '液体 / 粉末 / 膏体', 'LIQUID', 'cyan', 4, 1, 0, NOW(), NOW()),
+('ecom_cargo_nature', '敏感货', 'SENSITIVE', 'red', 5, 1, 0, NOW(), NOW()),
+('ecom_freight_rfq_status', '草稿', 'DRAFT', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_status', '询价中', 'INQUIRING', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_status', '已选定', 'AWARDED', 'green', 3, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_status', '已取消', 'CANCELLED', 'red', 4, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_supplier_status', '未发出', 'PENDING', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_supplier_status', '待报价', 'INVITED', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_freight_rfq_supplier_status', '已报价', 'QUOTED', 'green', 3, 1, 1, NOW(), NOW()),
+('ecom_freight_charge_mode', '按毛重 kg', 'PER_KG', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_freight_charge_mode', '按体积重（与毛重取大）', 'PER_VOLUME_KG', 'cyan', 2, 1, 1, NOW(), NOW()),
+('ecom_freight_charge_mode', '整票', 'PER_SHIPMENT', 'purple', 3, 1, 1, NOW(), NOW()),
+('ecom_freight_quote_source', '物流商填写', 'PORTAL', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_freight_quote_source', '内部代录', 'INTERNAL', 'default', 2, 1, 1, NOW(), NOW());
+
+-- ===== 亚马逊消息通知 =====
+-- 店铺的 SQS 队列与访问密钥（加密）、订阅、收到的通知（按通知 ID 去重）；菜单在「运营管理 → 店铺管理」（992）
+CREATE TABLE ecom_amz_notify_channel (
+    id                    BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id             BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id              BIGINT       NOT NULL COMMENT '店铺',
+    queue_arn             VARCHAR(255) NOT NULL COMMENT 'SQS 队列 ARN',
+    region                VARCHAR(32)  NOT NULL COMMENT 'AWS 区域',
+    endpoint_url          VARCHAR(255)          DEFAULT NULL COMMENT '自定义 SQS 服务地址，为空按区域取默认地址',
+    credentials           VARCHAR(1000)         DEFAULT NULL COMMENT '访问密钥（加密保存，只写不读）',
+    destination_id        VARCHAR(128)          DEFAULT NULL COMMENT '亚马逊的 SQS 目的地 ID',
+    bridge_destination_id VARCHAR(128)          DEFAULT NULL COMMENT '亚马逊的 EventBridge 目的地 ID',
+    status                TINYINT      NOT NULL DEFAULT 1 COMMENT '状态 1启用 0停用',
+    last_poll_time        DATETIME              DEFAULT NULL COMMENT '最近收取时间',
+    last_received         INT                   DEFAULT NULL COMMENT '最近一次收到的消息数',
+    last_error            VARCHAR(500)          DEFAULT NULL COMMENT '最近一次收取失败的原因',
+    remark                VARCHAR(255)          DEFAULT NULL COMMENT '备注',
+    create_time           DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time           DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_amz_notify_channel (store_id, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊通知队列（每个店铺一个）';
+CREATE TABLE ecom_amz_subscription (
+    id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id         BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id          BIGINT       NOT NULL COMMENT '店铺',
+    notification_type VARCHAR(64)  NOT NULL COMMENT '通知类型(字典 ecom_amz_notification_type)',
+    payload_version   VARCHAR(32)           DEFAULT NULL COMMENT '报文版本',
+    subscription_id   VARCHAR(128) NOT NULL COMMENT '亚马逊订阅 ID',
+    destination_id    VARCHAR(128)          DEFAULT NULL COMMENT '目的地 ID',
+    create_time       DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time       DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_amz_subscription (store_id, notification_type, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊通知订阅';
+CREATE TABLE ecom_amz_notification (
+    id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id         BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id          BIGINT                DEFAULT NULL COMMENT '店铺，找不到时为空',
+    channel_id        BIGINT       NOT NULL COMMENT '收到通知的队列',
+    notification_id   VARCHAR(128) NOT NULL COMMENT '通知 ID（去重）',
+    notification_type VARCHAR(64)  NOT NULL COMMENT '通知类型',
+    seller_id         VARCHAR(64)           DEFAULT NULL COMMENT '卖家 ID',
+    marketplace_id    VARCHAR(32)           DEFAULT NULL COMMENT '站点 ID',
+    biz_key           VARCHAR(128)          DEFAULT NULL COMMENT '通知的对象：订单号、ASIN、报告 ID、SKU',
+    event_time        DATETIME              DEFAULT NULL COMMENT '事件发生时间',
+    payload           MEDIUMTEXT   NOT NULL COMMENT '通知报文',
+    status            VARCHAR(16)  NOT NULL COMMENT '处理状态(字典 ecom_amz_notification_status)',
+    message           VARCHAR(500)          DEFAULT NULL COMMENT '处理结果 / 失败原因',
+    attempts          INT          NOT NULL DEFAULT 0 COMMENT '失败次数',
+    next_time         DATETIME              DEFAULT NULL COMMENT '下次处理时间，为空表示不再自动处理',
+    process_time      DATETIME              DEFAULT NULL COMMENT '最近处理时间',
+    create_time       DATETIME              DEFAULT NULL COMMENT '创建时间（收到时间）',
+    update_time       DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_amz_notification (notification_id, tenant_id),
+    KEY idx_ecom_amz_notification_next (status, next_time),
+    KEY idx_ecom_amz_notification_key (store_id, notification_type, biz_key),
+    KEY idx_ecom_amz_notification_time (create_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '收到的亚马逊通知';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(630, 992, '亚马逊通知', 'C', '/ecom/amz-notify', 'ecom/amz-notify/index', 'ecom:amzNotify:list', 'NotificationOutlined', 4, 1, 1, NOW(), NOW()),
+(6300, 630, '维护队列与订阅', 'F', NULL, NULL, 'ecom:amzNotify:edit', NULL, 1, 1, 1, NOW(), NOW()),
+(6301, 630, '收取 / 重新处理通知', 'F', NULL, NULL, 'ecom:amzNotify:process', NULL, 2, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(430, '亚马逊通知类型', 'ecom_amz_notification_type', 'SYSTEM', 1, 'Notifications API 的通知类型', NOW(), NOW()),
+(431, '通知处理状态', 'ecom_amz_notification_status', 'SYSTEM', 1, '亚马逊通知的处理状态', NOW(), NOW());
+
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_amz_notification_type', '订单变化', 'ORDER_CHANGE', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_type', '报价变化', 'ANY_OFFER_CHANGED', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_type', '报告完成', 'REPORT_PROCESSING_FINISHED', 'green', 3, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_type', 'FBA 库存变化', 'FBA_INVENTORY_AVAILABILITY_CHANGES', 'cyan', 4, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_type', '商品状态变化', 'LISTINGS_ITEM_STATUS_CHANGE', 'purple', 5, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_status', '待处理', 'PENDING', 'processing', 1, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_status', '已处理', 'DONE', 'green', 2, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_status', '已忽略', 'IGNORED', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_amz_notification_status', '失败', 'FAILED', 'red', 4, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (630, 6300, 6301)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (630)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== 亚马逊多渠道配送（MCF） =====
+-- 其他平台的订单用亚马逊店铺的 FBA 库存配送；菜单在「物流管理 → FBA」（997）
+CREATE TABLE ecom_mcf_order (
+    id                  BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id           BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    mcf_no              VARCHAR(32)    NOT NULL COMMENT '配送单号（编码规则 MCF）',
+    seller_order_id     VARCHAR(40)    NOT NULL COMMENT '向亚马逊提交的订单号 sellerFulfillmentOrderId',
+    package_id          BIGINT         NOT NULL COMMENT '包裹',
+    store_id            BIGINT         NOT NULL COMMENT '订单所属店铺',
+    amz_store_id        BIGINT         NOT NULL COMMENT '使用 FBA 库存的亚马逊店铺',
+    warehouse_id        BIGINT         NOT NULL COMMENT '平台仓（出库仓）',
+    origin_warehouse_id BIGINT                  DEFAULT NULL COMMENT '包裹原来的发货仓，取消后恢复',
+    speed               VARCHAR(16)    NOT NULL COMMENT '时效(字典 ecom_mcf_speed)',
+    blank_box           TINYINT        NOT NULL DEFAULT 0 COMMENT '无亚马逊标识包装 1是',
+    block_amzl          TINYINT        NOT NULL DEFAULT 0 COMMENT '不使用亚马逊自有物流 1是',
+    status              VARCHAR(16)    NOT NULL COMMENT '状态(字典 ecom_mcf_status)',
+    amz_status          VARCHAR(32)             DEFAULT NULL COMMENT '亚马逊的订单状态',
+    est_fee             DECIMAL(18, 2)          DEFAULT NULL COMMENT '预估费用',
+    fee_currency        VARCHAR(8)              DEFAULT NULL COMMENT '费用币种',
+    est_fee_base        DECIMAL(18, 2)          DEFAULT NULL COMMENT '预估费用（本位币），发货时计入订单物流成本',
+    est_arrival         DATETIME                DEFAULT NULL COMMENT '预计最晚送达',
+    carrier_name        VARCHAR(64)             DEFAULT NULL COMMENT '承运商',
+    tracking_no         VARCHAR(64)             DEFAULT NULL COMMENT '运单号',
+    tracking_nos        VARCHAR(500)            DEFAULT NULL COMMENT '全部运单号（亚马逊拆成多个包裹时）',
+    submit_time         DATETIME                DEFAULT NULL COMMENT '提交时间',
+    ship_time           DATETIME                DEFAULT NULL COMMENT '亚马逊发货时间',
+    sync_time           DATETIME                DEFAULT NULL COMMENT '最近同步时间',
+    error_msg           VARCHAR(500)            DEFAULT NULL COMMENT '失败原因',
+    remark              VARCHAR(255)            DEFAULT NULL COMMENT '备注',
+    create_by           BIGINT                  DEFAULT NULL COMMENT '提交人',
+    create_time         DATETIME                DEFAULT NULL COMMENT '创建时间',
+    update_time         DATETIME                DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_mcf_order_no (mcf_no, tenant_id),
+    KEY idx_ecom_mcf_order_seller (seller_order_id),
+    KEY idx_ecom_mcf_order_package (package_id),
+    KEY idx_ecom_mcf_order_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊多渠道配送单';
+CREATE TABLE ecom_mcf_item (
+    id           BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id    BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    mcf_id       BIGINT         NOT NULL COMMENT '配送单',
+    material_id  BIGINT         NOT NULL COMMENT '物料',
+    material_qty DECIMAL(18, 4) NOT NULL COMMENT '物料数量',
+    seller_sku   VARCHAR(64)    NOT NULL COMMENT '亚马逊平台 SKU',
+    qty          INT            NOT NULL COMMENT '件数',
+    create_time  DATETIME                DEFAULT NULL COMMENT '创建时间',
+    update_time  DATETIME                DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_mcf_item (mcf_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊多渠道配送单明细';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(631, 997, '多渠道配送', 'C', '/ecom/mcf', 'ecom/mcf/index', 'ecom:mcf:list', 'DeliveredProcedureOutlined', 7, 1, 1, NOW(), NOW()),
+(6310, 631, '提交 / 同步配送', 'F', NULL, NULL, 'ecom:mcf:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6311, 631, '取消 / 处理异常', 'F', NULL, NULL, 'ecom:mcf:cancel', NULL, 2, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(432, '多渠道配送状态', 'ecom_mcf_status', 'SYSTEM', 1, '亚马逊多渠道配送单的状态', NOW(), NOW()),
+(433, '多渠道配送时效', 'ecom_mcf_speed', 'SYSTEM', 1, '亚马逊多渠道配送的时效', NOW(), NOW());
+
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_amz_notification_type', '配送状态变化', 'FULFILLMENT_ORDER_STATUS', 'geekblue', 6, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '提交中', 'SUBMITTING', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '已提交', 'SUBMITTED', 'processing', 2, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '亚马逊已发货', 'OUTBOUND', 'cyan', 3, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '已发货', 'SHIPPED', 'green', 4, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '需人工处理', 'EXCEPTION', 'orange', 5, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '已取消', 'CANCELLED', 'default', 6, 1, 1, NOW(), NOW()),
+('ecom_mcf_status', '失败', 'FAILED', 'red', 7, 1, 1, NOW(), NOW()),
+('ecom_mcf_speed', '标准', 'STANDARD', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_mcf_speed', '加急', 'EXPEDITED', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_mcf_speed', '优先', 'PRIORITY', 'red', 3, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (631, 6310, 6311)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (631)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== VAT 发票 =====
+-- 卖家税号（按站点）、按订单开具的 VAT 发票与贷项发票、上传到亚马逊的结果；菜单在「财务管理 → 平台结算」（990）
+CREATE TABLE ecom_vat_profile (
+    id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id      BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    marketplace    VARCHAR(16)  NOT NULL COMMENT '站点(业务字典 ecom_marketplace)',
+    store_id       BIGINT                DEFAULT NULL COMMENT '只用于该店铺，为空适用于站点的全部店铺',
+    legal_name     VARCHAR(128) NOT NULL COMMENT '开票名称',
+    vat_no         VARCHAR(20)  NOT NULL COMMENT 'VAT 税号',
+    address        VARCHAR(255) NOT NULL COMMENT '开票地址',
+    invoice_prefix VARCHAR(16)  NOT NULL COMMENT '发票号前缀',
+    credit_prefix  VARCHAR(16)  NOT NULL COMMENT '贷项发票号前缀',
+    invoice_seq    INT          NOT NULL DEFAULT 0 COMMENT '最近使用的发票流水号',
+    credit_seq     INT          NOT NULL DEFAULT 0 COMMENT '最近使用的贷项发票流水号',
+    note           VARCHAR(500)          DEFAULT NULL COMMENT '发票底部的说明',
+    status         TINYINT      NOT NULL DEFAULT 1 COMMENT '状态 1启用 0停用',
+    create_time    DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time    DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_vat_profile (marketplace)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '卖家 VAT 税号与发票号规则';
+CREATE TABLE ecom_vat_invoice (
+    id                BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id         BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    invoice_no        VARCHAR(32)    NOT NULL COMMENT '发票号（税号信息的前缀 + 连续流水）',
+    invoice_type      VARCHAR(16)    NOT NULL COMMENT '类型(字典 ecom_vat_invoice_type)',
+    store_id          BIGINT         NOT NULL COMMENT '店铺',
+    order_id          BIGINT         NOT NULL COMMENT '平台订单',
+    platform_order_no VARCHAR(64)    NOT NULL COMMENT '平台订单号',
+    origin_id         BIGINT                  DEFAULT NULL COMMENT '贷项发票冲减的发票',
+    return_id         BIGINT                  DEFAULT NULL COMMENT '贷项发票对应的退货退款单',
+    marketplace       VARCHAR(16)    NOT NULL COMMENT '站点',
+    seller_name       VARCHAR(128)   NOT NULL COMMENT '卖家名称',
+    seller_vat_no     VARCHAR(20)    NOT NULL COMMENT '卖家税号',
+    seller_address    VARCHAR(255)            DEFAULT NULL COMMENT '卖家地址',
+    buyer_name        VARCHAR(128)            DEFAULT NULL COMMENT '买家',
+    buyer_address     VARCHAR(500)            DEFAULT NULL COMMENT '买家地址',
+    buyer_country     VARCHAR(8)              DEFAULT NULL COMMENT '买家国家',
+    buyer_vat_no      VARCHAR(32)             DEFAULT NULL COMMENT '买家税号',
+    currency          VARCHAR(8)     NOT NULL COMMENT '币种',
+    vat_rate          DECIMAL(5, 2)  NOT NULL DEFAULT 0 COMMENT '税率(%)',
+    net_amount        DECIMAL(18, 2) NOT NULL COMMENT '不含税金额',
+    vat_amount        DECIMAL(18, 2) NOT NULL COMMENT '税额',
+    gross_amount      DECIMAL(18, 2) NOT NULL COMMENT '含税金额',
+    invoice_date      DATE           NOT NULL COMMENT '开票日期',
+    reason            VARCHAR(255)            DEFAULT NULL COMMENT '贷项原因',
+    note              VARCHAR(500)            DEFAULT NULL COMMENT '发票底部的说明',
+    lines_json        MEDIUMTEXT     NOT NULL COMMENT '明细快照（JSON）',
+    pdf_file          VARCHAR(255)            DEFAULT NULL COMMENT 'PDF（附件目录下的相对路径）',
+    upload_status     VARCHAR(16)    NOT NULL DEFAULT 'NONE' COMMENT '上传亚马逊的状态(字典 ecom_vat_upload_status)',
+    transaction_id    VARCHAR(64)             DEFAULT NULL COMMENT '亚马逊交易号（上传贷项发票需要）',
+    feed_id           VARCHAR(64)             DEFAULT NULL COMMENT '亚马逊 Feed ID',
+    upload_msg        VARCHAR(500)            DEFAULT NULL COMMENT '上传失败的原因',
+    upload_time       DATETIME                DEFAULT NULL COMMENT '提交时间',
+    next_time         DATETIME                DEFAULT NULL COMMENT '下次提交 / 查询时间',
+    poll_count        INT            NOT NULL DEFAULT 0 COMMENT '查询次数',
+    create_by         BIGINT                  DEFAULT NULL COMMENT '开票人',
+    create_time       DATETIME                DEFAULT NULL COMMENT '创建时间',
+    update_time       DATETIME                DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_vat_invoice_no (invoice_no, seller_vat_no, tenant_id),
+    KEY idx_ecom_vat_invoice_order (order_id),
+    KEY idx_ecom_vat_invoice_origin (origin_id),
+    KEY idx_ecom_vat_invoice_upload (upload_status, next_time),
+    KEY idx_ecom_vat_invoice_feed (feed_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'VAT 发票与贷项发票';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(632, 990, 'VAT 发票', 'C', '/ecom/vat-invoice', 'ecom/vat-invoice/index', 'ecom:vatInvoice:list', 'FileDoneOutlined', 5, 1, 1, NOW(), NOW()),
+(6320, 632, '开票 / 贷项发票', 'F', NULL, NULL, 'ecom:vatInvoice:add', NULL, 1, 1, 1, NOW(), NOW()),
+(6321, 632, '上传到亚马逊', 'F', NULL, NULL, 'ecom:vatInvoice:upload', NULL, 2, 1, 1, NOW(), NOW()),
+(6322, 632, '维护卖家税号', 'F', NULL, NULL, 'ecom:vatInvoice:profile', NULL, 3, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(434, 'VAT 发票类型', 'ecom_vat_invoice_type', 'SYSTEM', 1, 'VAT 发票 / 贷项发票', NOW(), NOW()),
+(435, 'VAT 发票上传状态', 'ecom_vat_upload_status', 'SYSTEM', 1, 'VAT 发票上传到亚马逊的状态', NOW(), NOW());
+
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_amz_notification_type', '文件处理完成', 'FEED_PROCESSING_FINISHED', 'lime', 7, 1, 1, NOW(), NOW()),
+('ecom_vat_invoice_type', '发票', 'INVOICE', 'blue', 1, 1, 1, NOW(), NOW()),
+('ecom_vat_invoice_type', '贷项发票', 'CREDIT_NOTE', 'orange', 2, 1, 1, NOW(), NOW()),
+('ecom_vat_upload_status', '未上传', 'NONE', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_vat_upload_status', '待上传', 'PENDING', 'cyan', 2, 1, 1, NOW(), NOW()),
+('ecom_vat_upload_status', '处理中', 'SUBMITTED', 'processing', 3, 1, 1, NOW(), NOW()),
+('ecom_vat_upload_status', '已上传', 'DONE', 'green', 4, 1, 1, NOW(), NOW()),
+('ecom_vat_upload_status', '失败', 'FAILED', 'red', 5, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (632, 6320, 6321, 6322)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (632)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== 亚马逊透明计划 =====
+-- 登记加入透明计划的 SKU、导入的透明码（租户内唯一）、导入与打印批次；菜单在「商品管理 → 商品资料」（981）
+CREATE TABLE ecom_transparency_sku (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id    BIGINT       NOT NULL COMMENT '店铺',
+    listing_id  BIGINT       NOT NULL COMMENT '在线商品',
+    seller_sku  VARCHAR(64)  NOT NULL COMMENT '平台 SKU',
+    asin        VARCHAR(64)           DEFAULT NULL COMMENT 'ASIN',
+    gtin        VARCHAR(14)           DEFAULT NULL COMMENT '登记透明计划的 GTIN，导入时核对',
+    warn_qty    INT          NOT NULL DEFAULT 0 COMMENT '余量低于它时预警，0 不预警',
+    status      TINYINT      NOT NULL DEFAULT 1 COMMENT '状态 1启用 0停用（已退出）',
+    remark      VARCHAR(255)          DEFAULT NULL COMMENT '备注',
+    create_time DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_transparency_sku (store_id, seller_sku, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '加入透明计划的 SKU';
+CREATE TABLE ecom_transparency_code (
+    id              BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id       BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    sku_id          BIGINT      NOT NULL COMMENT '透明计划 SKU',
+    store_id        BIGINT      NOT NULL COMMENT '店铺',
+    code            VARCHAR(64) NOT NULL COMMENT '透明码',
+    status          VARCHAR(16) NOT NULL COMMENT '状态(字典 ecom_transparency_code_status)',
+    import_batch_id BIGINT               DEFAULT NULL COMMENT '导入批次',
+    print_batch_id  BIGINT               DEFAULT NULL COMMENT '打印批次',
+    create_time     DATETIME             DEFAULT NULL COMMENT '创建时间',
+    update_time     DATETIME             DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_transparency_code (code, tenant_id),
+    KEY idx_ecom_transparency_code_sku (sku_id, status),
+    KEY idx_ecom_transparency_code_print (print_batch_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '透明码';
+CREATE TABLE ecom_transparency_batch (
+    id          BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    sku_id      BIGINT      NOT NULL COMMENT '透明计划 SKU',
+    store_id    BIGINT      NOT NULL COMMENT '店铺',
+    batch_type  VARCHAR(16) NOT NULL COMMENT '类型(字典 ecom_transparency_batch_type)',
+    qty         INT         NOT NULL COMMENT '数量',
+    remark      VARCHAR(255)         DEFAULT NULL COMMENT '文件名 / 打印用途',
+    print_count INT         NOT NULL DEFAULT 0 COMMENT '打印次数',
+    create_by   BIGINT               DEFAULT NULL COMMENT '操作人',
+    create_time DATETIME             DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME             DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_transparency_batch_sku (sku_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '透明码导入 / 打印批次';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(633, 981, '透明计划', 'C', '/ecom/transparency', 'ecom/transparency/index', 'ecom:transparency:list', 'SafetyOutlined', 4, 1, 1, NOW(), NOW()),
+(6330, 633, '登记 SKU', 'F', NULL, NULL, 'ecom:transparency:edit', NULL, 1, 1, 1, NOW(), NOW()),
+(6331, 633, '导入 / 作废透明码', 'F', NULL, NULL, 'ecom:transparency:import', NULL, 2, 1, 1, NOW(), NOW()),
+(6332, 633, '分配打印', 'F', NULL, NULL, 'ecom:transparency:print', NULL, 3, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(436, '透明码状态', 'ecom_transparency_code_status', 'SYSTEM', 1, '亚马逊透明计划的透明码状态', NOW(), NOW()),
+(437, '透明码批次类型', 'ecom_transparency_batch_type', 'SYSTEM', 1, '导入 / 分配打印', NOW(), NOW());
+
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_transparency_code_status', '可用', 'AVAILABLE', 'green', 1, 1, 1, NOW(), NOW()),
+('ecom_transparency_code_status', '已使用', 'USED', 'blue', 2, 1, 1, NOW(), NOW()),
+('ecom_transparency_code_status', '已作废', 'VOID', 'default', 3, 1, 1, NOW(), NOW()),
+('ecom_transparency_batch_type', '导入', 'IMPORT', 'cyan', 1, 1, 1, NOW(), NOW()),
+('ecom_transparency_batch_type', '打印', 'PRINT', 'blue', 2, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (633, 6330, 6331, 6332)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (633)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ===== 亚马逊 A+ 页面 =====
+-- A+ 页面内容（按亚马逊 contentDocument 原样保存）、上传的图片；菜单在「商品管理 → 刊登定价」（991）
+CREATE TABLE ecom_aplus_content (
+    id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id       BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id        BIGINT       NOT NULL COMMENT '店铺',
+    content_key     VARCHAR(255)          DEFAULT NULL COMMENT '亚马逊内容标识 contentReferenceKey',
+    name            VARCHAR(100) NOT NULL COMMENT '名称',
+    locale          VARCHAR(16)           DEFAULT NULL COMMENT '语言，如 en-US',
+    content_type    VARCHAR(32)           DEFAULT NULL COMMENT '内容类型 EBC / EMC / BrandStory',
+    status          VARCHAR(16)  NOT NULL COMMENT '状态(字典 ecom_aplus_status)',
+    dirty           TINYINT      NOT NULL DEFAULT 0 COMMENT '本地有修改没有保存到亚马逊 1是',
+    document_json   MEDIUMTEXT            DEFAULT NULL COMMENT '内容 contentDocument（JSON）',
+    asins           MEDIUMTEXT            DEFAULT NULL COMMENT '关联的 ASIN（逗号分隔）',
+    asin_count      INT          NOT NULL DEFAULT 0 COMMENT '关联的 ASIN 数',
+    amz_update_time DATETIME              DEFAULT NULL COMMENT '亚马逊的更新时间',
+    submit_time     DATETIME              DEFAULT NULL COMMENT '提交审核时间',
+    sync_time       DATETIME              DEFAULT NULL COMMENT '最近同步时间',
+    error_msg       VARCHAR(1000)         DEFAULT NULL COMMENT '校验、保存、提交失败的原因',
+    remark          VARCHAR(255)          DEFAULT NULL COMMENT '备注',
+    create_by       BIGINT                DEFAULT NULL COMMENT '创建人',
+    create_time     DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time     DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_aplus_content_key (store_id, content_key),
+    KEY idx_ecom_aplus_content_status (status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '亚马逊 A+ 页面';
+CREATE TABLE ecom_aplus_image (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id    BIGINT       NOT NULL COMMENT '店铺',
+    upload_id   VARCHAR(255) NOT NULL COMMENT '亚马逊上传标识 uploadDestinationId',
+    url         VARCHAR(255) NOT NULL COMMENT '本地预览地址',
+    name        VARCHAR(128)          DEFAULT NULL COMMENT '文件名',
+    width       INT                   DEFAULT NULL COMMENT '宽（像素）',
+    height      INT                   DEFAULT NULL COMMENT '高（像素）',
+    create_time DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    KEY idx_ecom_aplus_image (store_id, upload_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '上传到亚马逊的 A+ 图片';
+
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(634, 991, 'A+ 页面', 'C', '/ecom/aplus', 'ecom/aplus/index', 'ecom:aplus:list', 'LayoutOutlined', 7, 1, 1, NOW(), NOW()),
+(6340, 634, '编辑 / 同步', 'F', NULL, NULL, 'ecom:aplus:edit', NULL, 1, 1, 1, NOW(), NOW()),
+(6341, 634, '保存到亚马逊 / 提交审核', 'F', NULL, NULL, 'ecom:aplus:submit', NULL, 2, 1, 1, NOW(), NOW());
+
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time) VALUES
+(438, 'A+ 页面状态', 'ecom_aplus_status', 'SYSTEM', 1, '亚马逊 A+ 页面的状态', NOW(), NOW());
+
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_aplus_status', '本地草稿', 'LOCAL', 'default', 1, 1, 1, NOW(), NOW()),
+('ecom_aplus_status', '亚马逊草稿', 'DRAFT', 'cyan', 2, 1, 1, NOW(), NOW()),
+('ecom_aplus_status', '审核中', 'SUBMITTED', 'processing', 3, 1, 1, NOW(), NOW()),
+('ecom_aplus_status', '已发布', 'APPROVED', 'green', 4, 1, 1, NOW(), NOW()),
+('ecom_aplus_status', '未通过', 'REJECTED', 'red', 5, 1, 1, NOW(), NOW()),
+('ecom_aplus_status', '亚马逊已删除', 'REMOVED', 'default', 6, 1, 1, NOW(), NOW());
+
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (634, 6340, 6341)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (634)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+
+-- ---------------------------------------------------------------- 跨境电商：Lazada、沃尔玛、eBay、Ozon 结算费用映射（平台财务接口 / 结算报表中的费用名称）
+
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('WALMART', 'Product Price', 'product price', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping', 'shipping', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Total Walmart Funded Savings', 'total walmart funded savings', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Commission on Product', 'commission on product', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WALMART', 'Commission on Shipping', 'commission on shipping', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WALMART', 'Product tax', 'product tax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping tax', 'shipping tax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Product tax withheld', 'product tax withheld', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping tax withheld', 'shipping tax withheld', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price Credit', 'item price credit', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price', 'item price', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price Subsidy', 'item price subsidy', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lazada Subsidy on Item Price', 'lazada subsidy on item price', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee (Paid By Customer)', 'shipping fee (paid by customer)', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Item Price', 'reversal item price', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Lazada Subsidy on Item Price', 'reversal lazada subsidy on item price', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal shipping Fee (Paid by Customer)', 'reversal shipping fee (paid by customer)', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission', 'commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment Fee', 'payment fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment Fee Credit', 'payment fee credit', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Commission', 'reversal commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission Rebate', 'commission rebate', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'LazChoice Commission', 'lazchoice commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal of LazChoice Commission', 'reversal of lazchoice commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission fee - correction for undercharge', 'commission fee - correction for undercharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission fee refund - correction for overcharge', 'commission fee refund - correction for overcharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment fee - correction for undercharge', 'payment fee - correction for undercharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment fee refund - correction for overcharge', 'payment fee refund - correction for overcharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Paid by Seller', 'shipping fee paid by seller', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Shipping Fee Paid by Seller', 'reversal shipping fee paid by seller', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee (Charged By 3P)', 'shipping fee (charged by 3p)', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Handling Fee', 'fbl handling fee', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Outbound Fee', 'fbl outbound fee', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'International Shipping fees', 'international shipping fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Domestic Shipping fees', 'domestic shipping fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Subsidy by Lazada', 'shipping fee subsidy by lazada', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Shipping Fee Subsidy by Lazada', 'reversal shipping fee subsidy by lazada', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Voucher (by Lazada)', 'shipping fee voucher (by lazada)', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Return To Seller Fee', 'return to seller fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Return Shipping Fees', 'return shipping fees', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Returned QC Fee', 'returned qc fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Failed Delivery Fee', 'failed delivery fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Inbound Fee', 'fbl inbound fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Inventory Storage Fees', 'inventory storage fees', 'STORAGE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Disposal Charge', 'disposal charge', 'REMOVAL', 1, 1, NOW(), NOW()),
+('LAZADA', 'Pullout Charge', 'pullout charge', 'REMOVAL', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Flexi-Combo', 'promotional charges flexi-combo', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Flexi-Combo', 'reversal promotional charges flexi-combo', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Bundles', 'promotional charges bundles', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Bundles', 'reversal promotional charges bundles', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Free Shipping Max Fee', 'free shipping max fee', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal of Free Shipping Max Fee', 'reversal of free shipping max fee', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lazcoin discount', 'lazcoin discount', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Lazcoin discount', 'reversal lazcoin discount', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Affiliates', 'sponsored affiliates', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Vouchers', 'promotional charges vouchers', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Vouchers', 'reversal promotional charges vouchers', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Seller Funded Marketing Voucher', 'seller funded marketing voucher', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Seller Funded Marketing Voucher', 'reversal seller funded marketing voucher', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Product Fee', 'sponsored product fee', 'AD', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Solutions Top-up', 'sponsored solutions top-up', 'AD', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost Claim', 'lost claim', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Damaged Claim', 'damaged claim', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost & Damaged FBL Inventories', 'lost & damaged fbl inventories', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost Or Damaged - Product', 'lost or damaged - product', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Penalty', 'penalty', 'OTHER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Penalty Charges', 'penalty charges', 'OTHER', 1, 1, NOW(), NOW()),
+('EBAY', 'FINAL_VALUE_FEE', 'final_value_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'FINAL_VALUE_FEE_FIXED_PER_ORDER', 'final_value_fee_fixed_per_order', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'INTERNATIONAL_FEE', 'international_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'REGULATORY_OPERATING_FEE', 'regulatory_operating_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'BELOW_STANDARD_FEE', 'below_standard_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'HIGH_ITEM_NOT_AS_DESCRIBED_FEE', 'high_item_not_as_described_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'Final Value Fee - fixed', 'final value fee - fixed', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'Final Value Fee - variable', 'final value fee - variable', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'SHIPPING_LABEL', 'shipping_label', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('EBAY', 'INSERTION_FEE', 'insertion_fee', 'OTHER', 1, 1, NOW(), NOW()),
+('EBAY', 'AD_FEE', 'ad_fee', 'AD', 1, 1, NOW(), NOW()),
+('EBAY', 'VAT_WITHHOLDING', 'vat_withholding', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('EBAY', 'INCOME_TAX_WITHHOLDING', 'income_tax_withholding', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('EBAY', 'TAX_DEDUCTION_AT_SOURCE', 'tax_deduction_at_source', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('OZON', 'OperationAgentDeliveredToCustomer', 'operationagentdeliveredtocustomer', 'ORDER', 1, 1, NOW(), NOW()),
+('OZON', 'ClientReturnAgentOperation', 'clientreturnagentoperation', 'REFUND', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceRedistributionOfAcquiringOperation', 'marketplaceredistributionofacquiringoperation', 'COMMISSION', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemDirectFlowLogistic', 'marketplaceserviceitemdirectflowlogistic', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemDeliveryKGT', 'marketplaceserviceitemdeliverykgt', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationItemReturn', 'operationitemreturn', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationReturnGoodsFBSofRMS', 'operationreturngoodsfbsofrms', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemReturnFlowLogistic', 'marketplaceserviceitemreturnflowlogistic', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemRedistributionReturnsPVZ', 'marketplaceserviceitemredistributionreturnspvz', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceServiceStorage', 'operationmarketplaceservicestorage', 'STORAGE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceCrossDockServiceWriteOff', 'operationmarketplacecrossdockservicewriteoff', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceMarketingActionCostOperation', 'marketplacemarketingactioncostoperation', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceServicePremiumCashback', 'operationmarketplaceservicepremiumcashback', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServicePremiumCashbackIndividualPoints', 'marketplaceservicepremiumcashbackindividualpoints', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationElectronicServicesPromotionInSearch', 'operationelectronicservicespromotioninsearch', 'AD', 1, 1, NOW(), NOW()),
+('OZON', 'OperationSubscriptionPremium', 'operationsubscriptionpremium', 'SUBSCRIPTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationDefectiveWriteOff', 'operationdefectivewriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationLackWriteOff', 'operationlackwriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationClaim', 'operationclaim', 'REIMBURSEMENT', 1, 1, NOW(), NOW());
+
+-- ---------------------------------------------------------------- 跨境电商：接口令牌刷新互斥
+
+CREATE TABLE ecom_token_lock (
+    lock_key   VARCHAR(64) NOT NULL COMMENT '锁：授权类型 + ID，如 STORE:12',
+    tenant_id  BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    lock_owner VARCHAR(64)          DEFAULT NULL COMMENT '持有者（每次占用随机生成），空闲时为空',
+    lock_until DATETIME             DEFAULT NULL COMMENT '到期时间，持有者异常退出后到期自动失效',
+    PRIMARY KEY (lock_key, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '接口令牌刷新的互斥锁（多线程、多实例同时刷新会互相作废）';
+
+-- ---------------------------------------------------------------- 跨境电商：发货回传自动重试
+
+CREATE TABLE ecom_ship_retry (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id    BIGINT       NOT NULL COMMENT '店铺',
+    order_id    BIGINT       NOT NULL DEFAULT 0 COMMENT '平台订单，合包一次提交的为 0',
+    package_id  BIGINT       NOT NULL DEFAULT 0 COMMENT '包裹，整单回传的为 0',
+    tries       INT          NOT NULL DEFAULT 0 COMMENT '已自动重试的次数',
+    next_time   DATETIME     NOT NULL COMMENT '下次重试时间',
+    message     VARCHAR(255)          DEFAULT NULL COMMENT '最近一次失败的原因',
+    create_time DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_ship_retry (order_id, package_id, tenant_id),
+    KEY idx_ecom_ship_retry_time (next_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发货回传自动重试（成功或停止重试后删除）';
+
+-- ===== 野莓 Wildberries：平台、站点、币种、佣金费率、费用映射、供货单页面 =====
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES ('ecom_platform', '野莓', 'WILDBERRIES', 'magenta', 13, 1, 1, NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES ('ecom_marketplace', '俄罗斯', 'RU', 'default', 30, 1, 0, NOW(), NOW());
+INSERT INTO fin_currency (code, name, symbol, is_base, status, sort, create_time, update_time) VALUES ('RUB', '俄罗斯卢布', '₽', 0, 1, 18, NOW(), NOW());
+INSERT INTO ecom_commission_rate (platform, marketplace, category, rate, min_fee, fixed_fee, currency, vat_rate, builtin, status, remark, create_time, update_time) VALUES ('WILDBERRIES', '', '', 20.00, NULL, NULL, NULL, NULL, 1, 1, '各类目差别较大，请按野莓后台公布的佣金表维护', NOW(), NOW());
+-- 费用映射：销售报告中的付款原因与收费列
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('WILDBERRIES', 'Продажа', 'продажа', 'ORDER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Возврат', 'возврат', 'REFUND', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Вознаграждение Вайлдберриз (ВВ)', 'вознаграждение вайлдберриз (вв)', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Услуги по доставке товара покупателю', 'услуги по доставке товара покупателю', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Логистика', 'логистика', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Доставка', 'доставка', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Услуги по доставке товара (возврат)', 'услуги по доставке товара (возврат)', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Хранение', 'хранение', 'STORAGE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Операции на приемке', 'операции на приемке', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Платная приемка', 'платная приемка', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Обработка товара', 'обработка товара', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Общая сумма штрафов', 'общая сумма штрафов', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Штраф', 'штраф', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Удержания', 'удержания', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Удержание', 'удержание', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'ВБ.Продвижение', 'вб.продвижение', 'AD', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Корректировка Вознаграждения Вайлдберриз (ВВ)', 'корректировка вознаграждения вайлдберриз (вв)', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Коррекция продаж', 'коррекция продаж', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Корректировка эквайринга', 'корректировка эквайринга', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Компенсация скидки по программе лояльности', 'компенсация скидки по программе лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Стоимость участия в программе лояльности', 'стоимость участия в программе лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Сумма удержанная за начисленные баллы программы лояльности', 'сумма удержанная за начисленные баллы программы лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Разовое изменение срока перечисления денежных средств', 'разовое изменение срока перечисления денежных средств', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Компенсация ущерба', 'компенсация ущерба', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Добровольная компенсация при возврате', 'добровольная компенсация при возврате', 'REIMBURSEMENT', 1, 1, NOW(), NOW());
+-- 菜单：订单处理下的「野莓供货单」
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(6510, 982, '野莓供货单', 'C', '/ecom/wb-supply', 'ecom/wb-supply/index', 'ecom:wbSupply:list', 'ContainerOutlined', 8, 1, 1, NOW(), NOW()),
+(6511, 6510, '交付供货单', 'F', NULL, NULL, 'ecom:wbSupply:deliver', NULL, 1, 1, 1, NOW(), NOW());
+INSERT INTO sys_role_menu (role_id, menu_id) VALUES (1, 6510), (1, 6511), (5, 6510), (5, 6511), (3, 6510);
+
+-- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
+CREATE TABLE sys_schema_upgrade (
+    script       VARCHAR(128) NOT NULL COMMENT '脚本文件名',
+    execute_time DATETIME DEFAULT NULL COMMENT '执行时间',
+    PRIMARY KEY (script)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '数据库升级记录';
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_01_order_sync.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_02_job_lock.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_03_settlement_landed_timezone.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_01_amz_reports.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_02_fba_inbound.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_03_customs_quote.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_04_amz_notification.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_05_mcf.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_06_vat_invoice.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_07_transparency.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_07_wildberries.sql', NOW());

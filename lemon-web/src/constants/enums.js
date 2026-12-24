@@ -192,6 +192,25 @@ export const Ali1688OrderStatus = Object.freeze({
   TERMINATED: 'TERMINATED', // 交易终止
 })
 
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationStatus（字典 ecom_amz_notification_status） */
+export const AmzNotificationStatus = Object.freeze({
+  PENDING: 'PENDING', // 待处理
+  DONE: 'DONE', // 已处理
+  IGNORED: 'IGNORED', // 无需处理
+  FAILED: 'FAILED', // 处理失败
+})
+
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationType（字典 ecom_amz_notification_type） */
+export const AmzNotificationType = Object.freeze({
+  ORDER_CHANGE: 'ORDER_CHANGE', // 订单变化
+  ANY_OFFER_CHANGED: 'ANY_OFFER_CHANGED', // 报价变化
+  REPORT_PROCESSING_FINISHED: 'REPORT_PROCESSING_FINISHED', // 报告完成
+  FEED_PROCESSING_FINISHED: 'FEED_PROCESSING_FINISHED', // Feed 处理完成
+  FBA_INVENTORY_AVAILABILITY_CHANGES: 'FBA_INVENTORY_AVAILABILITY_CHANGES', // FBA 库存变化
+  LISTINGS_ITEM_STATUS_CHANGE: 'LISTINGS_ITEM_STATUS_CHANGE', // 在线商品状态变化
+  FULFILLMENT_ORDER_STATUS: 'FULFILLMENT_ORDER_STATUS', // 多渠道配送状态变化
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.AmzReportStatus（字典 ecom_amz_report_status） */
 export const AmzReportStatus = Object.freeze({
   SUBMITTED: 'SUBMITTED', // 已提交
@@ -209,6 +228,18 @@ export const AmzReportType = Object.freeze({
   REIMBURSEMENTS: 'REIMBURSEMENTS', // 赔偿
   REMOVAL_ORDERS: 'REMOVAL_ORDERS', // 移除订单详情
   ESTIMATED_FEES: 'ESTIMATED_FEES', // 预估 FBA 费用
+  SETTLEMENT: 'SETTLEMENT', // 结算报告
+  SALES_TRAFFIC: 'SALES_TRAFFIC', // 销售与流量
+})
+
+/** com.lemon.erp.modules.ecom.aplus.model.AplusStatus（字典 ecom_aplus_status） */
+export const AplusStatus = Object.freeze({
+  LOCAL: 'LOCAL', // 本地草稿
+  DRAFT: 'DRAFT', // 草稿
+  SUBMITTED: 'SUBMITTED', // 审核中
+  APPROVED: 'APPROVED', // 已通过
+  REJECTED: 'REJECTED', // 未通过
+  REMOVED: 'REMOVED', // 亚马逊上已不存在
 })
 
 /** com.lemon.erp.modules.workflow.model.ApprovalAction（字典 wf_task_action） */
@@ -649,6 +680,23 @@ export const CustomFieldType = Object.freeze({
   BOOL: 'BOOL', // 是否
 })
 
+/** com.lemon.erp.modules.ecom.customs.model.CustomsBrandType（字典 ecom_customs_brand_type） */
+export const CustomsBrandType = Object.freeze({
+  NONE: 'NONE', // 无品牌
+  DOMESTIC_OWN: 'DOMESTIC_OWN', // 境内自主品牌
+  DOMESTIC_ACQUIRED: 'DOMESTIC_ACQUIRED', // 境内收购品牌
+  OVERSEAS_OEM: 'OVERSEAS_OEM', // 境外品牌
+  OVERSEAS_OTHER: 'OVERSEAS_OTHER', // 境外品牌
+})
+
+/** com.lemon.erp.modules.ecom.customs.model.CustomsStatus（字典 ecom_customs_status） */
+export const CustomsStatus = Object.freeze({
+  DRAFT: 'DRAFT', // 草稿
+  DECLARED: 'DECLARED', // 已申报
+  RELEASED: 'RELEASED', // 已放行
+  CANCELLED: 'CANCELLED', // 已取消
+})
+
 /** com.lemon.erp.modules.dashboard.model.DashboardBillKind */
 export const DashboardBillKind = Object.freeze({
   AR: 'AR', // 应收
@@ -968,6 +1016,7 @@ export const EcomPlatform = Object.freeze({
   WALMART: 'WALMART', // 沃尔玛
   OZON: 'OZON', // Ozon
   MERCADO_LIBRE: 'MERCADO_LIBRE', // 美客多 Mercado Libre
+  WILDBERRIES: 'WILDBERRIES', // 野莓 Wildberries
   OTHER: 'OTHER', // 其他
 })
 
@@ -1032,6 +1081,14 @@ export const ExpenseClaimStatus = Object.freeze({
   PAID: 'PAID', // 已付款
 })
 
+/** com.lemon.erp.modules.ecom.customs.model.ExportPreference（字典 ecom_export_preference） */
+export const ExportPreference = Object.freeze({
+  NO: 'NO', // 出口货物在最终目的国不享受优惠关税
+  YES: 'YES', // 享受优惠关税
+  UNCERTAIN: 'UNCERTAIN', // 不能确定
+  NOT_APPLICABLE: 'NOT_APPLICABLE', // 不适用
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.FbaAgeSource */
 export const FbaAgeSource = Object.freeze({
   REPORT: 'REPORT', // 亚马逊库存规划报告
@@ -1078,6 +1135,112 @@ export const FbaHealthAdvice = Object.freeze({
   REMOVE: 'REMOVE', // 长期滞销或超过一年
 })
 
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaOwner（字典 ecom_fba_owner） */
+export const FbaOwner = Object.freeze({
+  SELLER: 'SELLER', // 卖家
+  AMAZON: 'AMAZON', // 亚马逊
+  NONE: 'NONE', // 不需要
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaOwnerConstraint */
+export const FbaOwnerConstraint = Object.freeze({
+  AMAZON_ONLY: 'AMAZON_ONLY',
+  NONE_ONLY: 'NONE_ONLY',
+  SELLER_ONLY: 'SELLER_ONLY',
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPlanOpStatus（字典 ecom_fba_plan_op_status） */
+export const FbaPlanOpStatus = Object.freeze({
+  SUBMITTING: 'SUBMITTING', // 提交中
+  IN_PROGRESS: 'IN_PROGRESS', // 亚马逊处理中
+  SUCCESS: 'SUCCESS', // 成功
+  FAILED: 'FAILED', // 失败
+  UNKNOWN: 'UNKNOWN', // 结果未知
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPlanOpType（字典 ecom_fba_plan_op） */
+export const FbaPlanOpType = Object.freeze({
+  SET_PREP: 'SET_PREP', // 设置商品备货分类 setPrepDetails
+  CREATE_PLAN: 'CREATE_PLAN', // 创建入库计划 createInboundPlan
+  GENERATE_PACKING: 'GENERATE_PACKING', // 生成装箱方案 generatePackingOptions
+  CONFIRM_PACKING: 'CONFIRM_PACKING', // 确认装箱方案 confirmPackingOption
+  SET_PACKING: 'SET_PACKING', // 提交装箱信息 setPackingInformation
+  GENERATE_PLACEMENT: 'GENERATE_PLACEMENT', // 生成分仓方案 generatePlacementOptions
+  CONFIRM_PLACEMENT: 'CONFIRM_PLACEMENT', // 确认分仓 confirmPlacementOption
+  GENERATE_TRANSPORT: 'GENERATE_TRANSPORT', // 生成运输方案 generateTransportationOptions
+  GENERATE_WINDOW: 'GENERATE_WINDOW', // 生成送仓时间窗 generateDeliveryWindowOptions
+  CONFIRM_WINDOW: 'CONFIRM_WINDOW', // 确认送仓时间窗 confirmDeliveryWindowOptions
+  CONFIRM_TRANSPORT: 'CONFIRM_TRANSPORT', // 确认运输 confirmTransportationOptions
+  UPDATE_TRACKING: 'UPDATE_TRACKING', // 回传运单号 updateShipmentTrackingDetails
+  CANCEL_PLAN: 'CANCEL_PLAN', // 取消计划 cancelInboundPlan
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPlanOptionKind */
+export const FbaPlanOptionKind = Object.freeze({
+  PREP: 'PREP', // 商品备货要求
+  PACKING: 'PACKING', // 装箱方案
+  PLACEMENT: 'PLACEMENT', // 分仓方案
+  TRANSPORT: 'TRANSPORT', // 运输方案
+  WINDOW: 'WINDOW', // 送仓时间窗
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPlanSource（字典 ecom_fba_plan_source） */
+export const FbaPlanSource = Object.freeze({
+  MANUAL: 'MANUAL', // 手工新建
+  SHIPMENT_PLAN: 'SHIPMENT_PLAN', // 发货计划
+  INBOUND: 'INBOUND', // 头程货件
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPlanStatus（字典 ecom_fba_plan_status） */
+export const FbaPlanStatus = Object.freeze({
+  DRAFT: 'DRAFT', // 草稿
+  CREATED: 'CREATED', // 已建计划
+  PACKING: 'PACKING', // 已选装箱方案
+  PACKED: 'PACKED', // 已装箱
+  PLACED: 'PLACED', // 已分仓
+  TRANSPORTED: 'TRANSPORTED', // 已确认运输
+  DONE: 'DONE', // 已完成
+  CANCELLED: 'CANCELLED', // 已取消
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPrepCategory（字典 ecom_fba_prep_category） */
+export const FbaPrepCategory = Object.freeze({
+  NONE: 'NONE', // 不需要备货
+  ADULT: 'ADULT',
+  BABY: 'BABY',
+  FC_PROVIDED: 'FC_PROVIDED',
+  FRAGILE: 'FRAGILE',
+  GRANULAR: 'GRANULAR',
+  HANGER: 'HANGER',
+  LIQUID: 'LIQUID',
+  PERFORATED: 'PERFORATED',
+  SET: 'SET',
+  SHARP: 'SHARP',
+  SMALL: 'SMALL',
+  TEXTILE: 'TEXTILE',
+  UNKNOWN: 'UNKNOWN', // 未分类
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaPrepType（字典 ecom_fba_prep_type） */
+export const FbaPrepType = Object.freeze({
+  ITEM_NO_PREP: 'ITEM_NO_PREP',
+  ITEM_LABELING: 'ITEM_LABELING',
+  ITEM_POLYBAGGING: 'ITEM_POLYBAGGING',
+  ITEM_BUBBLEWRAP: 'ITEM_BUBBLEWRAP',
+  ITEM_TAPING: 'ITEM_TAPING',
+  ITEM_BLACK_SHRINKWRAP: 'ITEM_BLACK_SHRINKWRAP',
+  ITEM_BOXING: 'ITEM_BOXING',
+  ITEM_HANG_GARMENT: 'ITEM_HANG_GARMENT',
+  ITEM_RMOVHANG: 'ITEM_RMOVHANG',
+  ITEM_CAP_SEALING: 'ITEM_CAP_SEALING',
+  ITEM_DEBUNDLE: 'ITEM_DEBUNDLE',
+  ITEM_SETCREAT: 'ITEM_SETCREAT',
+  ITEM_SETSTK: 'ITEM_SETSTK',
+  ITEM_SUFFOSTK: 'ITEM_SUFFOSTK',
+  ITEM_SIOC: 'ITEM_SIOC',
+  ITEM_BLANKSTK: 'ITEM_BLANKSTK',
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.FbaRemovalStatus（字典 ecom_fba_removal_status） */
 export const FbaRemovalStatus = Object.freeze({
   DRAFT: 'DRAFT', // 草稿
@@ -1092,6 +1255,12 @@ export const FbaRemovalStatus = Object.freeze({
 export const FbaRemovalType = Object.freeze({
   RETURN: 'RETURN', // 退回本地仓
   DISPOSAL: 'DISPOSAL', // 弃置
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.model.FbaShippingSolution（字典 ecom_fba_shipping_solution） */
+export const FbaShippingSolution = Object.freeze({
+  USE_YOUR_OWN_CARRIER: 'USE_YOUR_OWN_CARRIER', // 自选承运商
+  AMAZON_PARTNERED_CARRIER: 'AMAZON_PARTNERED_CARRIER', // 亚马逊合作承运商
 })
 
 /** com.lemon.erp.modules.ecom.fba.model.FbaSizeCategory（字典 ecom_fba_size_category） */
@@ -1110,6 +1279,12 @@ export const FbaStorageFeeType = Object.freeze({
 export const FbaUnitSystem = Object.freeze({
   IMPERIAL: 'IMPERIAL', // 英寸 / 磅
   METRIC: 'METRIC', // 厘米 / 千克
+})
+
+/** com.lemon.erp.modules.ecom.fba.inbound.connector.FbaUnits */
+export const FbaUnits = Object.freeze({
+  IMPERIAL: 'IMPERIAL',
+  METRIC: 'METRIC',
 })
 
 /** com.lemon.erp.modules.ecom.fba.model.FbaVolumeUnit */
@@ -1162,6 +1337,34 @@ export const FreightBearer = Object.freeze({
   COMPANY: 'COMPANY', // 本公司承担
   CUSTOMER: 'CUSTOMER', // 客户一方
   SUPPLIER: 'SUPPLIER', // 供应商一方
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightChargeMode（字典 ecom_freight_charge_mode） */
+export const FreightChargeMode = Object.freeze({
+  PER_KG: 'PER_KG', // 按毛重
+  PER_VOLUME_KG: 'PER_VOLUME_KG', // 按体积重
+  PER_SHIPMENT: 'PER_SHIPMENT', // 整票价
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightQuoteSource（字典 ecom_freight_quote_source） */
+export const FreightQuoteSource = Object.freeze({
+  PORTAL: 'PORTAL', // 物流商通过报价链接填写
+  INTERNAL: 'INTERNAL', // 内部人员代录
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightRfqStatus（字典 ecom_freight_rfq_status） */
+export const FreightRfqStatus = Object.freeze({
+  DRAFT: 'DRAFT', // 草稿
+  INQUIRING: 'INQUIRING', // 询价中
+  AWARDED: 'AWARDED', // 已选定
+  CANCELLED: 'CANCELLED', // 已取消
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightRfqSupplierStatus（字典 ecom_freight_rfq_supplier_status） */
+export const FreightRfqSupplierStatus = Object.freeze({
+  PENDING: 'PENDING', // 未发出
+  INVITED: 'INVITED', // 待报价
+  QUOTED: 'QUOTED', // 已报价
 })
 
 /** com.lemon.erp.modules.scm.model.FreightSettle（字典 scm_freight_settle） */
@@ -1217,6 +1420,14 @@ export const ImPlatform = Object.freeze({
   DINGTALK: 'DINGTALK',
   WECOM: 'WECOM',
   FEISHU: 'FEISHU',
+})
+
+/** com.lemon.erp.modules.ecom.model.InboundCostAlloc（字典 ecom_inbound_cost_alloc） */
+export const InboundCostAlloc = Object.freeze({
+  QTY: 'QTY', // 按数量
+  WEIGHT: 'WEIGHT', // 按重量
+  VOLUME: 'VOLUME', // 按体积
+  VALUE: 'VALUE', // 按货值
 })
 
 /** com.lemon.erp.modules.ecom.model.InboundStatus（字典 ecom_inbound_status） */
@@ -1350,6 +1561,24 @@ export const MarginGroup = Object.freeze({
   MATERIAL: 'MATERIAL',
   CUSTOMER: 'CUSTOMER',
   MONTH: 'MONTH',
+})
+
+/** com.lemon.erp.modules.ecom.mcf.model.McfSpeed（字典 ecom_mcf_speed） */
+export const McfSpeed = Object.freeze({
+  STANDARD: 'STANDARD', // 标准
+  EXPEDITED: 'EXPEDITED', // 加急
+  PRIORITY: 'PRIORITY', // 优先
+})
+
+/** com.lemon.erp.modules.ecom.mcf.model.McfStatus（字典 ecom_mcf_status） */
+export const McfStatus = Object.freeze({
+  SUBMITTING: 'SUBMITTING', // 提交中
+  SUBMITTED: 'SUBMITTED', // 已提交
+  OUTBOUND: 'OUTBOUND', // 亚马逊已发货
+  SHIPPED: 'SHIPPED', // 已发货
+  EXCEPTION: 'EXCEPTION', // 需人工处理
+  CANCELLED: 'CANCELLED', // 已取消
+  FAILED: 'FAILED', // 失败
 })
 
 /** com.lemon.erp.modules.system.model.MenuType（字典 sys_menu_type） */
@@ -1811,6 +2040,13 @@ export const RefType = Object.freeze({
   MATERIAL_CATEGORY: 'MATERIAL_CATEGORY', // 物料分类
 })
 
+/** com.lemon.erp.modules.ecom.customs.model.RefundBasis */
+export const RefundBasis = Object.freeze({
+  INVOICE: 'INVOICE', // 已收到增值税专用发票的采购入库不含税均价
+  REF_COST: 'REF_COST', // 没有对应的发票
+  NONE: 'NONE', // 发票和参考成本都没有
+})
+
 /** com.lemon.erp.modules.ecom.model.ReplenishLevel */
 export const ReplenishLevel = Object.freeze({
   OK: 'OK', // 库存充足
@@ -1983,6 +2219,7 @@ export const ShipmentResultStatus = Object.freeze({
   CONFIRMED: 'CONFIRMED', // 已把承运商、运单号回传平台
   PLATFORM_MANAGED: 'PLATFORM_MANAGED', // 平台物流托管
   SKIPPED: 'SKIPPED', // 跳过
+  RETRY_LATER: 'RETRY_LATER', // 平台还在处理
 })
 
 /** com.lemon.erp.modules.fin.model.StatementStatus（字典 fin_statement_status） */
@@ -2081,6 +2318,43 @@ export const TradeKind = Object.freeze({
   PURCHASE_RETURN: 'PURCHASE_RETURN',
   SALES_OUT: 'SALES_OUT',
   SALES_RETURN: 'SALES_RETURN',
+})
+
+/** com.lemon.erp.modules.ecom.traffic.model.TrafficSort */
+export const TrafficSort = Object.freeze({
+  SESSIONS: 'SESSIONS', // 访客数
+  PAGE_VIEWS: 'PAGE_VIEWS', // 浏览量
+  UNITS: 'UNITS', // 订购件数
+  SALES: 'SALES', // 订购销售额
+  CONVERSION: 'CONVERSION', // 转化率
+})
+
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyBatchType（字典 ecom_transparency_batch_type） */
+export const TransparencyBatchType = Object.freeze({
+  IMPORT: 'IMPORT', // 导入
+  PRINT: 'PRINT', // 分配打印
+})
+
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyCodeStatus（字典 ecom_transparency_code_status） */
+export const TransparencyCodeStatus = Object.freeze({
+  AVAILABLE: 'AVAILABLE', // 可用
+  USED: 'USED', // 已使用
+  VOID: 'VOID', // 已作废
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatInvoiceType（字典 ecom_vat_invoice_type） */
+export const VatInvoiceType = Object.freeze({
+  INVOICE: 'INVOICE', // 发票
+  CREDIT_NOTE: 'CREDIT_NOTE', // 贷项发票
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatUploadStatus（字典 ecom_vat_upload_status） */
+export const VatUploadStatus = Object.freeze({
+  NONE: 'NONE', // 未上传
+  PENDING: 'PENDING', // 待上传
+  SUBMITTED: 'SUBMITTED', // 处理中
+  DONE: 'DONE', // 已上传
+  FAILED: 'FAILED', // 上传失败
 })
 
 /** com.lemon.erp.modules.fin.model.VoucherSource（字典 fin_voucher_source） */
