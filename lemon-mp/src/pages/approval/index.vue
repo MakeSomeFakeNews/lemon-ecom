@@ -1,11 +1,10 @@
 <template>
   <view>
-    <view class="ap__top">
+    <view class="l-sticky">
       <l-segmented v-model="tab" :options="tabs" @change="paged.refresh()" />
-      <view class="l-search">
-        <input v-model="keyword" :placeholder="t('approval.searchPh')" placeholder-class="l-placeholder" confirm-type="search" @confirm="paged.refresh()" />
-      </view>
+      <l-search v-model="keyword" :placeholder="t('approval.searchPh')" @search="paged.refresh()" />
     </view>
+    <l-skeleton v-if="tabs.length && !paged.loaded" />
 
     <template v-if="tab === 'mine'">
       <view v-for="r in paged.list" :key="r.id" class="l-item" @click="open(r.id)">
@@ -45,7 +44,7 @@
       </view>
     </template>
 
-    <l-empty v-if="!tabs.length || (paged.loaded && !paged.list.length)" />
+    <l-empty v-if="!tabs.length || (paged.loaded && !paged.list.length)" icon="clipboard-check" />
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />
   </view>
 </template>
@@ -137,16 +136,11 @@ function open(id) {
 
 <style lang="scss">
 .ap {
-  &__top {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    background: $l-bg;
-    padding-bottom: 4rpx;
-  }
   &__label {
+    display: inline-block;
+    min-width: 128rpx;
     margin-right: 12rpx;
-    color: #bfbfbf;
+    color: $l-text-3;
   }
   &__status {
     margin-left: 16rpx;

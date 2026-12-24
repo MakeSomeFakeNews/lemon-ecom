@@ -14,7 +14,7 @@
 </template>
 
 <script setup>
-/** 顶部分段切换：options [{ label, value, badge? }] */
+/** 分段切换（2–4 项，等宽）：options [{ label, value, badge? }]。项目多、要横向滚动时用 l-chips */
 const props = defineProps({ modelValue: [String, Number], options: { type: Array, default: () => [] } })
 const emit = defineEmits(['update:modelValue', 'change'])
 
@@ -28,37 +28,36 @@ function select(v) {
 <style lang="scss">
 .l-segmented {
   display: flex;
-  background: #fff;
-  border-bottom: 1rpx solid $l-border;
+  margin: 20rpx 24rpx 0;
+  padding: 6rpx;
+  background: #e6eaf2;
+  border-radius: $l-radius-m;
   &__item {
     flex: 1;
-    position: relative;
-    padding: 24rpx 0;
-    text-align: center;
-    font-size: 28rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 64rpx;
+    font-size: 26rpx;
     color: $l-text-2;
+    border-radius: 12rpx;
     &--active {
-      color: $l-primary;
+      color: $l-text;
       font-weight: 600;
-      &::after {
-        content: '';
-        position: absolute;
-        left: 50%;
-        bottom: 0;
-        width: 48rpx;
-        height: 6rpx;
-        margin-left: -24rpx;
-        border-radius: 3rpx;
-        background: $l-primary;
-      }
+      background: #fff;
+      box-shadow: 0 2rpx 8rpx rgba(23, 41, 77, 0.1);
     }
   }
   &__badge {
+    min-width: 32rpx;
     margin-left: 8rpx;
-    padding: 0 10rpx;
-    border-radius: 18rpx;
+    padding: 0 8rpx;
+    box-sizing: border-box;
+    border-radius: 16rpx;
     font-size: 20rpx;
+    font-weight: 600;
     line-height: 32rpx;
+    text-align: center;
     color: #fff;
     background: $l-danger;
   }

@@ -1,17 +1,15 @@
 <template>
   <view class="mine">
+    <l-nav :solid="scrolled" :placeholder="false"><text>{{ t('common.tab.mine') }}</text></l-nav>
     <!-- 个人卡片 -->
-    <view class="mine__hero">
-      <view v-if="userState.tenantName" class="mine__tenant">{{ userState.tenantName }}</view>
+    <view class="mine__hero" :style="{ paddingTop: bar.top + bar.height + 'px' }">
       <view class="mine__profile">
         <image v-if="avatar" class="mine__avatar" :src="avatar" mode="aspectFill" />
         <view v-else class="mine__avatar mine__avatar--text">{{ displayName.slice(0, 1) }}</view>
         <view class="mine__who">
           <view class="mine__name">{{ displayName }}</view>
           <view class="mine__meta">
-            <text>{{ userState.user?.username }}</text>
-            <text v-if="profile.deptName" class="mine__dot">·</text>
-            <text v-if="profile.deptName">{{ profile.deptName }}</text>
+            <text>{{ [userState.user?.username, userState.tenantName, profile.deptName !== userState.tenantName && profile.deptName].filter(Boolean).join(' · ') }}</text>
           </view>
           <view v-if="profile.roleNames.length" class="mine__roles">
             <text v-for="r in profile.roleNames.slice(0, 3)" :key="r" class="mine__role">{{ r }}</text>
@@ -28,64 +26,51 @@
       </view>
     </view>
 
-    <!-- 常用 -->
-    <view v-if="shortcuts.length" class="mine__panel">
-      <view class="mine__panel-title">{{ t('common.mine.shortcuts') }}</view>
-      <view class="mine__grid">
-        <view v-for="s in shortcuts" :key="s.key" class="mine__shortcut" @click="s.open">
-          <view class="mine__shortcut-icon" :style="{ background: s.color }">
-            <image class="mine__shortcut-img" :src="'/static/icons/' + s.icon + '.png'" />
-          </view>
-          <text class="mine__shortcut-label">{{ s.label }}</text>
-        </view>
-      </view>
-    </view>
-
     <!-- 账号资料 -->
     <view class="mine__panel">
       <view class="mine__panel-title">{{ t('common.mine.account') }}</view>
-      <l-cell icon="building" icon-color="#2f54eb" :label="t('common.mine.dept')" :value="profile.deptName" />
-      <l-cell icon="shield" icon-color="#722ed1" :label="t('common.mine.roles')" :value="profile.roleNames.join('、')" />
-      <l-cell icon="phone" icon-color="#13c2c2" :label="t('common.mine.phone')" :value="userState.user?.phone" />
-      <l-cell icon="mail" icon-color="#fa8c16" :label="t('common.mine.email')" :value="userState.user?.email" />
+      <l-cell icon="building-2" :label="t('common.mine.dept')" :value="profile.deptName" />
+      <l-cell icon="shield" :label="t('common.mine.roles')" :value="profile.roleNames.join('、')" />
+      <l-cell icon="phone" :label="t('common.mine.phone')" :value="userState.user?.phone" />
+      <l-cell icon="mail" :label="t('common.mine.email')" :value="userState.user?.email" />
     </view>
 
     <!-- 设置 -->
     <view class="mine__panel">
       <view class="mine__panel-title">{{ t('common.mine.settings') }}</view>
       <picker :range="LOCALES" range-key="label" :value="localeIndex" @change="changeLocale">
-        <l-cell icon="language" icon-color="#1677ff" :label="t('common.mine.language')" :value="LOCALES[localeIndex].label" arrow />
+        <l-cell icon="languages" :label="t('common.mine.language')" :value="LOCALES[localeIndex].label" arrow />
       </picker>
       <!-- #ifdef MP-WEIXIN -->
       <l-cell
         v-if="subscribeAvailable()"
         icon="bell"
-        icon-color="#faad14"
+       
         :label="t('common.subscribe.title')"
         :value="t('common.subscribe.tip')"
         arrow
         @click="requestSubscribe(true)"
       />
       <!-- #endif -->
-      <l-cell icon="lock" icon-color="#52c41a" :label="t('common.mine.password')" arrow @click="go('/pages/mine/password')" />
+      <l-cell icon="lock" :label="t('common.mine.password')" arrow @click="go('/pages/mine/password')" />
       <!-- #ifdef MP-WEIXIN -->
-      <l-cell icon="swap" icon-color="#13c2c2" :label="t('common.mine.switchAccount')" arrow @click="switchAccount" />
-      <l-cell icon="unlink" icon-color="#8c8c8c" :label="t('common.mine.unbind')" arrow @click="unbind" />
+      <l-cell icon="arrow-left-right" :label="t('common.mine.switchAccount')" arrow @click="switchAccount" />
+      <l-cell icon="unlink" :label="t('common.mine.unbind')" arrow @click="unbind" />
       <!-- #endif -->
     </view>
 
-    <view class="mine__logout" @click="doLogout">{{ t('common.mine.logout') }}</view>
+    <button class="l-btn l-btn--danger mine__logout" @click="doLogout">{{ t('common.mine.logout') }}</button>
 
     <view class="mine__footer">
       <image class="mine__logo" src="/static/logo.png" mode="aspectFit" />
-      <text>{{ t('common.appName') }} {{ VERSION }}</text>
+      <text>{{ t('common.appName') }} · {{ t('common.version', { v: VERSION }) }}</text>
     </view>
   </view>
 </template>
 
 <script setup>
 import { computed, reactive, ref } from 'vue'
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { onPageScroll, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { FlowStatus } from '@web/constants/enums'
 import { LOCALES, locale, setLocale, useI18n } from '@/locales'
 import { hasPerm, resetUser, userState } from '@/store/user'
@@ -93,16 +78,18 @@ import { getProfile, logout, miniappUnbind } from '@/api/auth'
 import { pageMine, pageTodo } from '@/api/workflow'
 import { unreadCount } from '@/api/message'
 import { runAction } from '@/composables/useAction'
-import { useTitle } from '@/composables/useTitle'
 import { ensureLogin } from '@/utils/session'
 import { applyTabBar, setMessageBadge } from '@/utils/tabbar'
+import { navBar } from '@/utils/nav'
 import { fileUrl } from '@/utils/request'
 import { requestSubscribe, subscribeAvailable } from '@/utils/subscribe'
 import { openEntry, visibleEntries } from '@/config/entries'
 
 const VERSION = '1.0.0'
 const { t } = useI18n()
-useTitle('common.tab.mine')
+const bar = navBar()
+const scrolled = ref(false)
+onPageScroll((e) => (scrolled.value = e.scrollTop > 40))
 
 const profile = reactive({ deptName: '', roleNames: [] })
 /** 个人数据：待我审批、审批中的申请、未读消息（没有权限的不显示） */
@@ -124,20 +111,6 @@ const stats = computed(() =>
     counts.running !== null && { key: 'running', value: counts.running, label: t('common.mine.statRunning'), open: openKey('approval', '/workflow/mine') },
     counts.unread !== null && { key: 'unread', value: counts.unread, label: t('common.mine.statUnread'), alert: counts.unread > 0, open: () => uni.switchTab({ url: '/pages/message/index' }) }
   ].filter(Boolean)
-)
-
-/** 常用：按入口权限显示 */
-const SHORTCUTS = [
-  { key: 'approval', icon: 'document', color: '#1677ff', label: 'common.mine.myApplications', link: '/workflow/mine' }
-]
-const shortcuts = computed(() =>
-  userState.loaded
-    ? SHORTCUTS.filter((s) => entry(s.key) && (s.key !== 'approval' || hasPerm('wf:instance:mine'))).map((s) => ({
-        ...s,
-        label: t(s.label),
-        open: openKey(s.key, s.link)
-      }))
-    : []
 )
 
 async function load() {
@@ -171,7 +144,6 @@ function go(url) {
 function changeLocale(e) {
   setLocale(LOCALES[e.detail.value].value)
   applyTabBar()
-  uni.setNavigationBarTitle({ title: t('common.tab.mine') })
 }
 
 async function signOut(url) {
@@ -198,52 +170,29 @@ function unbind() {
 .mine {
   padding-bottom: 32rpx;
   &__hero {
-    position: relative;
-    padding: 56rpx 40rpx 120rpx;
-    background: linear-gradient(135deg, #1677ff 0%, #4096ff 60%, #69b1ff 100%);
+    padding: 0 32rpx 140rpx;
     color: #fff;
-    overflow: hidden;
-    &::after {
-      content: '';
-      position: absolute;
-      right: -80rpx;
-      top: -120rpx;
-      width: 360rpx;
-      height: 360rpx;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.08);
-    }
-  }
-  &__tenant {
-    position: absolute;
-    top: 24rpx;
-    right: 32rpx;
-    z-index: 1;
-    padding: 4rpx 18rpx;
-    border-radius: 20rpx;
-    font-size: 22rpx;
-    background: rgba(255, 255, 255, 0.2);
+    background: linear-gradient(160deg, $l-brand-from 10%, $l-brand-to 100%);
   }
   &__profile {
-    position: relative;
-    z-index: 1;
     display: flex;
     align-items: center;
-    gap: 28rpx;
+    padding-top: 32rpx;
   }
   &__avatar {
     flex-shrink: 0;
-    width: 128rpx;
-    height: 128rpx;
-    border-radius: 50%;
-    border: 4rpx solid rgba(255, 255, 255, 0.85);
+    width: 124rpx;
+    height: 124rpx;
+    margin-right: 28rpx;
+    border-radius: 40rpx;
     background: #fff;
     &--text {
-      color: $l-primary;
-      font-size: 56rpx;
+      font-size: 52rpx;
       font-weight: 600;
-      line-height: 120rpx;
+      line-height: 124rpx;
       text-align: center;
+      color: $l-brand-from;
+      background: $l-lemon;
     }
   }
   &__who {
@@ -255,117 +204,72 @@ function unbind() {
     font-weight: 600;
   }
   &__meta {
-    margin-top: 8rpx;
+    margin-top: 4rpx;
     font-size: 24rpx;
-    opacity: 0.85;
-  }
-  &__dot {
-    margin: 0 10rpx;
+    color: rgba(255, 255, 255, 0.75);
   }
   &__roles {
     display: flex;
     flex-wrap: wrap;
     gap: 12rpx;
-    margin-top: 16rpx;
+    margin-top: 14rpx;
   }
   &__role {
-    padding: 2rpx 16rpx;
-    border-radius: 8rpx;
+    padding: 0 16rpx;
+    border-radius: $l-radius-s;
     font-size: 22rpx;
-    background: rgba(255, 255, 255, 0.2);
+    line-height: 38rpx;
+    background: rgba(255, 255, 255, 0.16);
   }
   &__stats {
     position: relative;
-    z-index: 2;
     display: flex;
-    margin: -80rpx 24rpx 0;
-    padding: 28rpx 0;
+    margin: -92rpx 24rpx 0;
+    padding: 32rpx 0;
     background: #fff;
     border-radius: $l-radius;
-    box-shadow: 0 8rpx 24rpx rgba(22, 119, 255, 0.08);
+    box-shadow: $l-shadow;
   }
   &__stat {
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
-    position: relative;
-    & + &::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      top: 12rpx;
-      bottom: 12rpx;
-      width: 1rpx;
-      background: $l-border;
-    }
   }
   &__stat-value {
-    font-size: 40rpx;
+    font-size: 44rpx;
     font-weight: 600;
-    color: $l-text;
+    line-height: 1.2;
+    font-family: $l-num;
     &--alert {
       color: $l-primary;
     }
   }
   &__stat-label {
     margin-top: 6rpx;
-    font-size: 22rpx;
+    font-size: 24rpx;
     color: $l-text-3;
   }
   &__panel {
-    margin: 24rpx 24rpx 0;
-    padding: 8rpx 28rpx;
+    margin: 20rpx 24rpx 0;
+    padding: 12rpx 28rpx;
     background: #fff;
     border-radius: $l-radius;
+    box-shadow: $l-shadow;
   }
   &__panel-title {
-    padding: 20rpx 0 8rpx;
+    padding: 16rpx 0 4rpx;
     font-size: 26rpx;
     font-weight: 600;
     color: $l-text-2;
   }
-  &__grid {
-    display: flex;
-    padding: 8rpx 0 20rpx;
-  }
-  &__shortcut {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-  }
-  &__shortcut-icon {
-    width: 88rpx;
-    height: 88rpx;
-    border-radius: 24rpx;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  &__shortcut-img {
-    width: 48rpx;
-    height: 48rpx;
-  }
-  &__shortcut-label {
-    margin-top: 12rpx;
-    font-size: 24rpx;
-    color: $l-text-2;
-  }
   &__logout {
-    margin: 24rpx 24rpx 0;
-    padding: 28rpx 0;
-    text-align: center;
-    font-size: 30rpx;
-    color: $l-danger;
-    background: #fff;
-    border-radius: $l-radius;
+    margin: 32rpx 24rpx 0;
   }
   &__footer {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 12rpx;
     padding: 40rpx 0 16rpx;
     font-size: 22rpx;
     color: $l-text-3;
@@ -373,6 +277,7 @@ function unbind() {
   &__logo {
     width: 32rpx;
     height: 32rpx;
+    margin-right: 12rpx;
   }
 }
 </style>

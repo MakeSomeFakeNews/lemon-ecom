@@ -6,14 +6,27 @@
     }
   },
   "pages": [
-    { "path": "pages/index/index", "style": { "navigationBarTitleText": "工作台", "enablePullDownRefresh": true } },
+    { "path": "pages/index/index", "style": { "navigationBarTitleText": "工作台", "enablePullDownRefresh": true, "navigationStyle": "custom", "navigationBarTextStyle": "white", "backgroundColorTop": "#0B2559" } },
     { "path": "pages/approval/index", "style": { "navigationBarTitleText": "审批", "enablePullDownRefresh": true } },
     { "path": "pages/message/index", "style": { "navigationBarTitleText": "消息", "enablePullDownRefresh": true } },
-    { "path": "pages/mine/index", "style": { "navigationBarTitleText": "我的", "enablePullDownRefresh": true, "navigationBarBackgroundColor": "#1677FF", "navigationBarTextStyle": "white", "backgroundColorTop": "#1677FF" } },
-    { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录", "navigationStyle": "custom" } },
+    { "path": "pages/mine/index", "style": { "navigationBarTitleText": "我的", "enablePullDownRefresh": true, "navigationBarTextStyle": "white", "backgroundColorTop": "#0B2559", "navigationStyle": "custom" } },
+    { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录", "navigationStyle": "custom", "navigationBarTextStyle": "white" } },
     { "path": "pages/mine/password", "style": { "navigationBarTitleText": "修改密码" } }
   ],
   "subPackages": [
+    {
+      "root": "pkg-ecom",
+      "pages": [
+        { "path": "data/index", "style": { "navigationBarTitleText": "经营数据", "enablePullDownRefresh": true } },
+        { "path": "order/index", "style": { "navigationBarTitleText": "平台订单", "enablePullDownRefresh": true } },
+        { "path": "order/detail", "style": { "navigationBarTitleText": "订单详情", "enablePullDownRefresh": true } },
+        { "path": "scan-ship/index", "style": { "navigationBarTitleText": "扫描发货" } },
+        { "path": "inbound/index", "style": { "navigationBarTitleText": "头程货件", "enablePullDownRefresh": true } },
+        { "path": "inbound/detail", "style": { "navigationBarTitleText": "货件详情", "enablePullDownRefresh": true } },
+        { "path": "return/index", "style": { "navigationBarTitleText": "退货退款", "enablePullDownRefresh": true } },
+        { "path": "return/detail", "style": { "navigationBarTitleText": "退货详情", "enablePullDownRefresh": true } }
+      ]
+    },
     {
       "root": "pkg-approval",
       "pages": [
@@ -48,16 +61,17 @@
     }
   ],
   "preloadRule": {
-    "pages/approval/index": { "network": "all", "packages": ["pkg-approval"] }
+    "pages/approval/index": { "network": "all", "packages": ["pkg-approval"] },
+    "pages/index/index": { "network": "all", "packages": ["pkg-ecom"] }
   },
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "柠檬跨境ERP",
     "navigationBarBackgroundColor": "#FFFFFF",
-    "backgroundColor": "#F5F6F8"
+    "backgroundColor": "#F3F5F9"
   },
   "tabBar": {
-    "color": "#8C8C8C",
+    "color": "#8893A5",
     "selectedColor": "#1677FF",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "white",

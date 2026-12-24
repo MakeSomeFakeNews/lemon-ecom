@@ -8,6 +8,7 @@ export default {
     mine: '我的'
   },
   group: {
+    ecom: '电商',
     office: '办公',
     sales: '销售',
     warehouse: '仓储'
@@ -52,6 +53,16 @@ export default {
   serverError: '服务异常（{status}）',
   onlyOnPc: '该事项请在电脑端处理',
   hello: '你好，{name}',
+  greeting: {
+    morning: '早上好，{name}',
+    noon: '中午好，{name}',
+    afternoon: '下午好，{name}',
+    evening: '晚上好，{name}'
+  },
+  expand: '展开全部 {n} 项',
+  collapse: '收起',
+  pcOnly: '电脑端',
+  version: '版本 {v}',
   todo: '待办事项',
   noTodo: '暂无待办',
   business: '经营概览',
@@ -59,6 +70,7 @@ export default {
   noEntries: '没有可用的功能，请联系管理员授权',
   pickImage: '添加图片',
   login: {
+    slogan: '订单、库存、审批，随时处理',
     title: '登录',
     wechat: '微信一键登录',
     otherAccount: '使用其他账号登录',

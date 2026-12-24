@@ -3,15 +3,23 @@ import { bizRule, loadBizRules } from '@/store/bizRules'
 import approval from './approval'
 import wms from './wms'
 import notice from './notice'
+import ecom from './ecom'
 
 /**
  * 工作台入口。每个功能区在本目录的同名文件中登记：
- *   { key, group, title（消息键）, color, url, tab?（底部导航页）, perm?（任一权限，空为登录即可）, permAll?（还必须同时具备的权限）, links?（对应的 Web 端路由前缀）,
+ *   { key, group, title（消息键）, icon（l-icon 的图标名）, url, tab?（底部导航页）, perm?（任一权限，空为登录即可）, permAll?（还必须同时具备的权限）, links?（对应的 Web 端路由前缀）,
  *     rule?（布尔型业务参数，关闭时不显示；须是后端声明为前端可读的参数，读取前按开启处理，页面自身仍要检查） }
- * group：office 办公 / sales 销售 / warehouse 仓储。links 用于把首页待办、站内消息中的 Web 端链接转到小程序页面
+ * group：ecom 电商 / sales 销售 / warehouse 仓储 / office 办公，图标颜色按分组（TONES）。links 用于把首页待办、站内消息中的 Web 端链接转到小程序页面
  */
-export const GROUPS = ['office', 'sales', 'warehouse']
-const ALL = [...approval, ...notice, ...wms]
+export const GROUPS = ['ecom', 'sales', 'warehouse', 'office']
+/** 分组的图标颜色与浅底色（与 uni.scss 的颜色一致） */
+export const TONES = {
+  ecom: { color: '#1677ff', bg: '#e8f1ff' },
+  sales: { color: '#f08c00', bg: '#fff4e0' },
+  warehouse: { color: '#0c9aa8', bg: '#e2f6f7' },
+  office: { color: '#6e56cf', bg: '#f1eefd' }
+}
+const ALL = [...ecom, ...approval, ...notice, ...wms]
 
 export function visibleEntries() {
   return ALL.filter((e) => hasPerm(e.perm) && (e.permAll || []).every((p) => hasPerm(p)) && (!e.rule || bizRule(e.rule, true) !== false))

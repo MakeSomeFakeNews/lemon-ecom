@@ -11,21 +11,23 @@
 </template>
 
 <script setup>
+/** 内容卡片：标题、右侧附加内容（extra 插槽）、正文 */
 defineProps({ title: String })
 const emit = defineEmits(['click'])
 </script>
 
 <style lang="scss">
 .l-card {
-  margin: 24rpx;
-  padding: 24rpx 28rpx;
+  margin: 20rpx 24rpx;
+  padding: 28rpx;
   background: #fff;
   border-radius: $l-radius;
+  box-shadow: $l-shadow;
   &__head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-bottom: 16rpx;
+    padding-bottom: 20rpx;
   }
   &__title {
     font-size: 30rpx;
@@ -33,6 +35,8 @@ const emit = defineEmits(['click'])
     color: $l-text;
   }
   &__extra {
+    display: flex;
+    align-items: center;
     font-size: 24rpx;
     color: $l-text-3;
   }

@@ -1,11 +1,33 @@
-/* 全局 SCSS 变量（每个页面的 <style lang="scss"> 自动引入），颜色与 Web 端主题一致 */
+/* 全局 SCSS 变量（每个页面的 <style lang="scss"> 自动引入）。取色、字号、圆角都用这里的变量，不在页面中另写 */
 $l-primary: #1677ff;
-$l-success: #52c41a;
-$l-warning: #faad14;
-$l-danger: #ff4d4f;
-$l-text: #1f1f1f;
-$l-text-2: #595959;
-$l-text-3: #8c8c8c;
-$l-border: #f0f0f0;
-$l-bg: #f5f6f8;
-$l-radius: 16rpx;
+$l-primary-soft: #e8f1ff;
+$l-success: #12a86b;
+$l-success-soft: #e6f7f0;
+$l-warning: #f08c00;
+$l-warning-soft: #fff4e0;
+$l-danger: #e5484d;
+$l-danger-soft: #ffeceb;
+$l-purple: #6e56cf;
+$l-purple-soft: #f1eefd;
+$l-teal: #0c9aa8;
+$l-teal-soft: #e2f6f7;
+/* 品牌：头部的深蓝渐变与柠檬黄点缀，只用于工作台、我的、登录的头部 */
+$l-brand-from: #0b2559;
+$l-brand-to: #1c5fdc;
+$l-lemon: #ffc53d;
+/* 文字：主要、次要、辅助、占位 */
+$l-text: #17202e;
+$l-text-2: #566173;
+$l-text-3: #8893a5;
+$l-text-4: #b6bfcc;
+$l-border: #edf0f5;
+$l-line: #dde3ec;
+$l-fill: #f3f5f9;
+$l-bg: #f3f5f9;
+/* 圆角：卡片、控件、小块 */
+$l-radius: 24rpx;
+$l-radius-m: 16rpx;
+$l-radius-s: 10rpx;
+$l-shadow: 0 4rpx 24rpx rgba(23, 41, 77, 0.05);
+/* 数字用等宽数字，列表中上下对齐 */
+$l-num: 'DIN Alternate', 'Helvetica Neue', -apple-system, sans-serif;

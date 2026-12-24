@@ -1,10 +1,11 @@
-/* 扫码作业页面的公共样式 */
+/* 扫码作业、开单页面的公共样式（页面与组件分别引入） */
 .m-card {
   margin: 20rpx 24rpx;
-  padding: 24rpx 28rpx;
+  padding: 28rpx;
   background: #fff;
   border-radius: $l-radius;
   border: 4rpx solid transparent;
+  box-shadow: $l-shadow;
   &--active {
     border-color: $l-primary;
   }
@@ -17,8 +18,10 @@
 }
 .m-title {
   flex: 1;
+  min-width: 0;
   font-size: 30rpx;
   font-weight: 600;
+  line-height: 1.4;
   word-break: break-all;
 }
 /* 一行左右两端：左侧长文字换行，右侧（日期等）不换行、不被挤压 */
@@ -32,7 +35,7 @@
   white-space: nowrap;
 }
 .m-sub {
-  margin-top: 8rpx;
+  margin-top: 6rpx;
   font-size: 24rpx;
   color: $l-text-3;
 }
@@ -41,12 +44,17 @@
   font-size: 26rpx;
   color: $l-primary;
 }
+/* 扫码结果提示条 */
 .m-tip {
-  margin: -8rpx 24rpx 8rpx;
+  margin: 0 24rpx 20rpx;
+  padding: 18rpx 24rpx;
+  border-radius: $l-radius-m;
   font-size: 26rpx;
-  color: $l-success;
+  color: #0b7d4f;
+  background: $l-success-soft;
   &--fail {
-    color: $l-danger;
+    color: #c62f34;
+    background: $l-danger-soft;
   }
 }
 .m-current {
@@ -61,11 +69,11 @@
   display: flex;
   align-items: center;
   margin-top: 16rpx;
-  padding: 0 20rpx;
-  height: 72rpx;
-  border: 1rpx solid #d9d9d9;
-  border-radius: 12rpx;
+  padding: 0 24rpx;
+  height: 80rpx;
+  border-radius: $l-radius-m;
   font-size: 28rpx;
+  background: $l-fill;
   &__label {
     flex-shrink: 0;
     margin-right: 16rpx;
@@ -74,10 +82,11 @@
   input,
   .m-input__value {
     flex: 1;
+    min-width: 0;
     font-size: 28rpx;
   }
   &--disabled {
-    background: #fafafa;
+    opacity: 0.6;
   }
 }
 .m-serials {
@@ -91,13 +100,36 @@
 }
 .m-serial {
   padding: 4rpx 16rpx;
-  border-radius: 8rpx;
-  background: #f5f5f5;
+  border-radius: $l-radius-s;
+  background: $l-fill;
   color: $l-text;
   font-size: 24rpx;
   &::after {
     content: ' ×';
     color: $l-text-3;
+  }
+}
+/* 数量步进：- 数字 + */
+.m-stepper {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &__btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 76rpx;
+    height: 76rpx;
+  }
+  &__input {
+    width: 108rpx;
+    height: 76rpx;
+    font-size: 32rpx;
+    font-weight: 600;
+    font-family: $l-num;
+    text-align: center;
   }
 }
 .m-footer-info {
@@ -108,7 +140,9 @@
   color: $l-text-2;
   .m-strong {
     margin: 0 8rpx;
-    font-size: 32rpx;
+    font-size: 38rpx;
+    font-weight: 600;
+    font-family: $l-num;
     color: $l-text;
   }
 }
@@ -117,5 +151,5 @@
   font-weight: 600;
 }
 .qty-short {
-  color: #fa8c16;
+  color: $l-warning;
 }
