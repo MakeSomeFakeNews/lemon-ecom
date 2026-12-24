@@ -38,7 +38,7 @@ export function useGiftRows({ newRow, reloadSlots, activeRow }) {
       const code = g.materialCode || ''
       const m = {
         id: g.materialId, code, name: code && name.startsWith(`${code} `) ? name.slice(code.length + 1) : name,
-        unit: g.unit, spec: g.spec, batchEnabled: g.batchEnabled, serialEnabled: g.serialEnabled
+        unit: g.unit, spec: g.spec, imageUrl: g.imageUrl, batchEnabled: g.batchEnabled, serialEnabled: g.serialEnabled
       }
       next.push(newRow(m, { gift: true, qty: total, price: 0, priceAuto: false, promotionId, promotionName: g.promotionName || null, giftKey: key, giftTotal: total }))
     })
@@ -60,7 +60,7 @@ export function useGiftRows({ newRow, reloadSlots, activeRow }) {
     const move = qty4(Math.max(Number(row.qty) - available, 0))
     row.qty = qty4(Number(row.qty) - move)
     trimSerials(row)
-    const added = { ...newRow({ id: row.materialId, code: row.materialCode, name: row.materialName, unit: row.unit, spec: row.spec,
+    const added = { ...newRow({ id: row.materialId, code: row.materialCode, name: row.materialName, unit: row.unit, spec: row.spec, imageUrl: row.imageUrl,
       batchEnabled: row.batchEnabled, serialEnabled: row.serialEnabled }), gift: true, qty: move, price: 0, priceAuto: false,
       promotionId: row.promotionId, promotionName: row.promotionName, giftKey: row.giftKey, giftTotal: row.giftTotal }
     const list = [...giftRows.value]

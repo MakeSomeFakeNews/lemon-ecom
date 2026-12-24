@@ -10,7 +10,7 @@
           <text class="l-steps__title">{{ s.title }}</text>
           <text class="l-steps__time">{{ s.time }}</text>
         </view>
-        <view v-if="s.desc" class="l-steps__desc">{{ s.desc }}</view>
+        <text v-if="s.desc" class="l-steps__desc">{{ s.desc }}</text>
       </view>
     </view>
   </view>
@@ -84,11 +84,13 @@ defineProps({ items: { type: Array, default: () => [] } })
     color: $l-text-3;
   }
   &__desc {
+    display: block;
     margin-top: 6rpx;
     font-size: 26rpx;
     line-height: 1.6;
     color: $l-text-2;
-    word-break: break-all;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
 }
 </style>

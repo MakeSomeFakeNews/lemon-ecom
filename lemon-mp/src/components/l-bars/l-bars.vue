@@ -6,7 +6,7 @@
         <view class="l-bars__bar" :class="{ 'l-bars__bar--dim': active >= 0 && active !== i }" :style="{ height: percent(d.value) }" />
       </view>
     </view>
-    <view class="l-bars__axis">
+    <view class="l-bars__axis" :class="{ 'l-bars__axis--each': data.length <= EACH_MAX }">
       <text v-for="(d, i) in ticks" :key="i">{{ d.label }}</text>
     </view>
     <view class="l-bars__tip">
@@ -28,10 +28,11 @@ watch(
 )
 const max = computed(() => Math.max(1, ...props.data.map((d) => Math.max(Number(d.value) || 0, Number(d.compare) || 0))))
 const percent = (v) => (Number(v) > 0 ? Math.max(2, (Number(v) / max.value) * 100) : 0) + '%'
-/** 横轴只标 5 个刻度 */
+/** 柱子不多时每根下面都标，多时只标 5 个刻度 */
+const EACH_MAX = 8
 const ticks = computed(() => {
   const n = props.data.length
-  if (n <= 5) return props.data
+  if (n <= EACH_MAX) return props.data
   return [0, 1, 2, 3, 4].map((i) => props.data[Math.round((i * (n - 1)) / 4)])
 })
 </script>
@@ -70,6 +71,10 @@ const ticks = computed(() => {
     padding-top: 10rpx;
     font-size: 20rpx;
     color: $l-text-3;
+    &--each text {
+      flex: 1;
+      text-align: center;
+    }
   }
   &__tip {
     min-height: 34rpx;

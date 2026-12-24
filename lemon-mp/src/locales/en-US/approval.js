@@ -10,18 +10,55 @@ export default {
     copy: 'CC\'d to me'
   },
   searchPh: 'Search by title',
-  starter: 'Initiator',
-  startTime: 'Submitted at',
-  arriveTime: 'Received at',
-  handleTime: 'Handled at',
+  startBtn: 'New',
+  empty: {
+    todo: 'Nothing is waiting for your approval',
+    done: 'You have not handled any approvals yet',
+    mine: 'You have not submitted any requests yet',
+    copy: 'No approvals have been CC\'d to you',
+    search: 'No process with "{keyword}" in the title',
+    noPerm: 'You have no approval permissions. Please contact your administrator'
+  },
+  /** How long a to-do has been waiting */
+  wait: {
+    now: 'Just arrived',
+    minutes: 'Waiting {n} min',
+    hours: 'Waiting {n} h',
+    days: 'Waiting {n} d'
+  },
+  startedAt: 'Submitted {time}',
+  submittedAt: 'Submitted {time}',
+  handledAt: 'Handled {time}',
+  copiedAt: 'CC\'d {time}',
+  endedAt: '{status} · {time}',
+  flowStatus: 'Process: {status}',
+  loadFailed: 'Unable to load this approval. It may have been deleted, you may not have access, or the network is down',
+  retry: 'Reload',
   endTime: 'Ended at',
-  process: 'Process',
-  currentNode: 'Current step',
-  result: 'Result',
   business: 'Business information',
   form: 'Request',
   noForm: 'No form data',
   records: 'Approval history',
+  /** Timeline text: who did what */
+  step: {
+    start: '{user} submitted the request',
+    approve: '{user} approved',
+    reject: '{user} rejected',
+    transfer: '{user} transferred',
+    transferTo: '{user} transferred to {to}',
+    cancel: '{user} withdrew the request',
+    terminate: '{user} terminated the process',
+    cc: 'CC\'d to {user}',
+    waiting: 'Waiting for {user}',
+    waitingYou: 'Waiting for your approval',
+    allOf: ', all must approve',
+    anyOf: ', any one can approve',
+    byCondition: 'Next approvers depend on conditions',
+    now: 'In progress',
+    you: 'you',
+    sep: ', ',
+    colon: ': '
+  },
   record: {
     start: 'Submitted',
     approve: 'Approved',
@@ -37,6 +74,10 @@ export default {
     reject: 'Reject',
     transfer: 'Transfer',
     cancel: 'Withdraw',
+    approveTitle: 'Approve request',
+    rejectTitle: 'Reject request',
+    transferTitle: 'Transfer to another approver',
+    cancelRequest: 'Withdraw request',
     comment: 'Comment',
     commentPh: 'Optional',
     rejectReason: 'Reason for rejection',
@@ -52,17 +93,13 @@ export default {
     transferred: 'Transferred',
     cancelled: 'Withdrawn'
   },
-  copy: {
-    node: 'CC node',
-    time: 'CC time'
-  },
   start: {
     entry: 'New request',
     title: 'New request',
     searchPh: 'Search processes',
     clickToStart: 'Tap to start a request',
-    noMatch: 'No matching process',
-    empty: 'No process available',
+    noMatch: 'No matching process. Try another keyword',
+    empty: 'No process available yet. Ask your administrator to publish one on a computer',
     other: 'Other',
     formTitle: 'New: {name}',
     noForm: 'This process has no form. Just submit it',
@@ -73,11 +110,13 @@ export default {
     mustNumber: '{name} must be a number',
     outRange: '{name} is out of range',
     tooLong: '{name} cannot exceed {n} characters',
-    clear: 'Clear'
+    loadFailed: 'Unable to load the form. The process may be disabled or the network is down',
+    fixErrors: '{n} fields need attention'
   },
   user: {
     title: 'Select a user',
     searchPh: 'Search by account or name',
-    self: 'Me'
+    self: 'Me',
+    empty: 'No matching users'
   }
 }

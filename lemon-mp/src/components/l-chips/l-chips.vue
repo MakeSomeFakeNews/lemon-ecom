@@ -37,7 +37,9 @@ function select(v) {
     padding: 20rpx 24rpx 4rpx;
   }
   &__item {
+    flex-shrink: 0;
     display: inline-flex;
+    white-space: nowrap;
     align-items: center;
     height: 60rpx;
     padding: 0 24rpx;

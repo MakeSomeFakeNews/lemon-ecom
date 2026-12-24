@@ -7,9 +7,11 @@ export default {
   unread: 'Unread',
   unreadN: '{n} unread',
   pinned: 'Pinned',
-  publishBy: 'Published by {name}',
   expireUntil: 'Valid until {date}',
-  attachments: 'Attachments',
+  attachmentsN: 'Attachments ({n})',
+  emptyAll: 'No notices yet',
+  emptyUnread: 'You are all caught up',
+  unavailable: 'This notice does not exist, was withdrawn or has expired',
   noContent: 'No content',
   openFailed: 'Cannot open this file; download it on a computer'
 }

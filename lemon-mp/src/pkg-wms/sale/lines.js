@@ -63,12 +63,16 @@ export const clearUnitCache = () => unitCache.clear()
  * keep 为原来选中的 { locationId, batchNo }，仍有库存时保持选中
  */
 export async function loadSlots(row, warehouseId, keep) {
+  // 连续切换仓库时只采用最后一次查询的结果
+  const seq = (row.slotSeq = (row.slotSeq || 0) + 1)
   row.slots = []
   row.slotIndex = 0
+  row.slotsLoading = false
   if (!warehouseId) return
   row.slotsLoading = true
   try {
     const res = await pageStock({ warehouseId, materialId: row.materialId, current: 1, size: 200 })
+    if (seq !== row.slotSeq) return
     const todayStr = today()
     const rank = (s) => (s.expiryDate && s.expiryDate < todayStr ? 2 : s.expiryDate ? 0 : 1)
     row.slots = (res.records || [])
@@ -84,7 +88,7 @@ export async function loadSlots(row, warehouseId, keep) {
   } catch {
     // 错误已提示
   } finally {
-    row.slotsLoading = false
+    if (seq === row.slotSeq) row.slotsLoading = false
   }
 }
 

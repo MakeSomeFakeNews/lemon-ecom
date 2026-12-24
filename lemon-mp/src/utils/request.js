@@ -51,17 +51,17 @@ function handle(statusCode, res, silent) {
 }
 
 /**
- * @param {{ url: string, method?: string, data?: any, params?: object, silent?: boolean }} options
- *   params 拼接为查询参数（值为空的忽略）；silent 不弹出错误提示
+ * @param {{ url: string, method?: string, data?: any, params?: object, silent?: boolean, timeout?: number }} options
+ *   params 拼接为查询参数（值为空的忽略）；silent 不弹出错误提示；timeout 毫秒，默认 15 秒，要等平台接口返回的操作（回传发货等）放宽
  */
-export function request({ url, method = 'GET', data, params, silent = false }) {
+export function request({ url, method = 'GET', data, params, silent = false, timeout = 15000 }) {
   return new Promise((resolve, reject) => {
     uni.request({
       url: BASE_URL + url + query(params),
       method,
       data,
       header: headers(),
-      timeout: 15000,
+      timeout,
       success: ({ statusCode, data: res }) => {
         try {
           resolve(handle(statusCode, res, silent))

@@ -1,27 +1,23 @@
 <template>
-  <view v-if="visible" class="ss-mask" @click.self="visible = false">
-    <view class="ss-panel ls-panel">
-      <view class="ss-title">{{ t('lookup.setting.title') }}</view>
-      <view class="ls-tip l-muted">{{ t('lookup.setting.tip') }}</view>
-      <scroll-view scroll-y class="ss-list">
-        <view v-for="g in groups" :key="g.key">
-          <view class="ls-group">{{ g.title }}</view>
-          <view
-            v-for="o in g.options"
-            :key="o.type"
-            class="ss-row ls-row"
-            :class="{ 'ls-row--disabled': !o.allowed, 'ls-row--active': o.type === current }"
-            @click="choose(o)"
-          >
-            <text class="ss-name">{{ o.label }}</text>
-            <text v-if="!o.allowed" class="ls-flag">{{ t('lookup.setting.noPermission') }}</text>
-            <text v-else-if="o.type === current" class="ls-check">✓</text>
-          </view>
+  <l-popup v-model:show="visible" :title="t('lookup.setting.title')">
+    <view class="ls-tip">{{ t('lookup.setting.tip') }}</view>
+    <view v-for="g in groups" :key="g.key">
+      <view class="ls-group">{{ g.title }}</view>
+      <view class="ls-options">
+        <view
+          v-for="o in g.options"
+          :key="o.type"
+          class="ls-option"
+          :class="{ 'ls-option--disabled': !o.allowed, 'ls-option--active': o.type === current }"
+          @click="choose(o)"
+        >
+          <text class="ls-option__label">{{ o.label }}</text>
+          <text v-if="!o.allowed" class="ls-option__flag">{{ t('lookup.setting.noPermission') }}</text>
+          <l-icon v-else-if="o.type === current" name="check" :size="32" color="#1677ff" />
         </view>
-      </scroll-view>
-      <view class="ss-cancel" @click="visible = false">{{ t('common.cancel') }}</view>
+      </view>
     </view>
-  </view>
+  </l-popup>
 </template>
 
 <script setup>
@@ -41,9 +37,9 @@ const options = ref([])
 const current = ref(null)
 
 const GROUPS = [
+  { key: 'SALES', title: 'lookup.setting.sales' },
   { key: 'PURCHASE', title: 'lookup.setting.purchase' },
   { key: 'COST', title: 'lookup.setting.cost' },
-  { key: 'SALES', title: 'lookup.setting.sales' },
   { key: null, title: 'lookup.setting.none' }
 ]
 const groups = computed(() =>
@@ -53,8 +49,17 @@ const groups = computed(() =>
 )
 
 async function choose(o) {
-  if (!o.allowed || o.type === current.value) return
-  await saveLookupSetting({ price: o.type })
+  if (!o.allowed) return
+  if (o.type === current.value) {
+    visible.value = false
+    return
+  }
+  try {
+    await saveLookupSetting({ price: o.type })
+  } catch {
+    // 错误已提示
+    return
+  }
   current.value = o.type
   uni.showToast({ title: t('lookup.setting.saved'), icon: 'none' })
   visible.value = false
@@ -71,39 +76,54 @@ defineExpose({
 </script>
 
 <style lang="scss">
-@import '../sheet.scss';
-
-.ls-panel {
-  height: 70vh;
-}
 .ls-tip {
-  padding: 8rpx 32rpx 16rpx;
-  font-size: 24rpx;
+  font-size: 26rpx;
+  line-height: 1.5;
+  color: $l-text-3;
 }
 .ls-group {
-  padding: 16rpx 32rpx 12rpx;
+  padding: 28rpx 0 16rpx;
   font-size: 26rpx;
   font-weight: 600;
   color: $l-text-2;
 }
-.ls-row {
-  flex-direction: row;
+.ls-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx;
+}
+.ls-option {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  border: 2rpx solid transparent;
-  &--active {
-    border-color: $l-primary;
+  gap: 8rpx;
+  width: calc((100% - 16rpx) / 2);
+  min-height: 88rpx;
+  padding: 12rpx 24rpx;
+  box-sizing: border-box;
+  border-radius: $l-radius-m;
+  background: $l-fill;
+  &__label {
+    flex: 1;
+    min-width: 0;
+    font-size: 28rpx;
+    line-height: 1.3;
+    color: $l-text;
   }
-  &--disabled .ss-name {
+  &__flag {
+    flex-shrink: 0;
+    font-size: 22rpx;
     color: $l-text-3;
   }
-}
-.ls-flag {
-  font-size: 24rpx;
-  color: $l-text-3;
-}
-.ls-check {
-  color: $l-primary;
-  font-weight: 600;
+  &--active {
+    background: $l-primary-soft;
+  }
+  &--active &__label {
+    font-weight: 600;
+    color: #0b5cd6;
+  }
+  &--disabled &__label {
+    color: $l-text-4;
+  }
 }
 </style>

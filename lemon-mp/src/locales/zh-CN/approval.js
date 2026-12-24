@@ -10,20 +10,57 @@ export default {
     copy: '抄送我的'
   },
   searchPh: '搜索流程标题',
-  starter: '发起人',
-  startTime: '发起时间',
-  arriveTime: '到达时间',
-  handleTime: '处理时间',
+  startBtn: '发起',
+  empty: {
+    todo: '没有等你审批的事项，有新的会出现在这里',
+    done: '你还没有处理过审批',
+    mine: '你还没有发起过申请',
+    copy: '还没有抄送给你的审批',
+    search: '没有标题包含「{keyword}」的流程',
+    noPerm: '没有审批相关的权限，请联系管理员'
+  },
+  /** 待办已等待的时间 */
+  wait: {
+    now: '刚刚到达',
+    minutes: '已等 {n} 分钟',
+    hours: '已等 {n} 小时',
+    days: '已等 {n} 天'
+  },
+  startedAt: '{time} 发起',
+  submittedAt: '{time} 提交',
+  handledAt: '{time} 处理',
+  copiedAt: '{time} 抄送',
+  endedAt: '{status} · {time}',
+  flowStatus: '流程{status}',
+  loadFailed: '没有加载到这条审批，可能已被删除、没有查看权限或网络异常',
+  retry: '重新加载',
   endTime: '结束时间',
-  process: '流程',
-  currentNode: '当前节点',
-  result: '处理结果',
   business: '业务信息',
   form: '申请内容',
   noForm: '没有表单数据',
   records: '审批记录',
+  /** 时间线中的说明：谁做了什么 */
+  step: {
+    start: '{user} 提交了申请',
+    approve: '{user} 同意',
+    reject: '{user} 拒绝',
+    transfer: '{user} 转交',
+    transferTo: '{user} 转交给 {to}',
+    cancel: '{user} 撤回了申请',
+    terminate: '{user} 终止了流程',
+    cc: '抄送给 {user}',
+    waiting: '等待 {user} 审批',
+    waitingYou: '等待你审批',
+    allOf: '，需全部同意',
+    anyOf: '，任一人同意即可',
+    byCondition: '到达后按条件确定后续审批人',
+    now: '进行中',
+    you: '你',
+    sep: '、',
+    colon: '：'
+  },
   record: {
-    start: '发起',
+    start: '发起申请',
     approve: '同意',
     reject: '拒绝',
     transfer: '转交',
@@ -37,6 +74,10 @@ export default {
     reject: '拒绝',
     transfer: '转交',
     cancel: '撤回',
+    approveTitle: '同意申请',
+    rejectTitle: '拒绝申请',
+    transferTitle: '转交给他人审批',
+    cancelRequest: '撤回申请',
     comment: '审批意见',
     commentPh: '选填',
     rejectReason: '拒绝原因',
@@ -52,17 +93,13 @@ export default {
     transferred: '已转交',
     cancelled: '已撤回'
   },
-  copy: {
-    node: '抄送节点',
-    time: '抄送时间'
-  },
   start: {
     entry: '发起申请',
     title: '发起申请',
     searchPh: '搜索流程',
     clickToStart: '点击发起申请',
-    noMatch: '没有匹配的流程',
-    empty: '暂无可发起的流程',
+    noMatch: '没有匹配的流程，换个关键字试试',
+    empty: '还没有可发起的流程，请联系管理员在电脑端发布',
     other: '其他',
     formTitle: '发起：{name}',
     noForm: '该流程没有表单，直接提交即可',
@@ -73,11 +110,13 @@ export default {
     mustNumber: '{name}必须是数字',
     outRange: '{name}超出范围',
     tooLong: '{name}不能超过 {n} 个字',
-    clear: '清除'
+    loadFailed: '没有加载到表单，流程可能已停用或网络异常',
+    fixErrors: '有 {n} 项需要检查'
   },
   user: {
     title: '选择转交人',
     searchPh: '搜索账号或姓名',
-    self: '本人'
+    self: '本人',
+    empty: '没有匹配的用户'
   }
 }

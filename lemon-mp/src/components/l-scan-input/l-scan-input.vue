@@ -8,6 +8,7 @@
       placeholder-style="color:#b6bfcc"
       :focus="focus"
       confirm-type="search"
+      confirm-hold
       @confirm="submit"
     />
     <view class="l-scan-input__btn" @click="camera">
@@ -23,7 +24,7 @@ import { useI18n } from '@/locales'
 import { scanCode } from '@/composables/useAction'
 
 /**
- * 扫码输入：点「扫码」调用摄像头；PDA 扫码枪按键盘输入加回车（confirm）。扫描结果通过 scan 事件返回，输入框随即清空
+ * 扫码输入：点「扫码」调用摄像头；PDA 扫码枪按键盘输入加回车（confirm）。扫描结果通过 scan 事件返回，输入框随即清空并保持焦点（confirm-hold），可以连续扫描
  */
 defineProps({ placeholder: String, focus: Boolean })
 const emit = defineEmits(['scan'])

@@ -1,43 +1,44 @@
 <template>
   <view>
-    <view class="m-card">
-      <view class="m-title">{{ name }}</view>
-      <view class="l-search lr-search">
-        <input v-model="keyword" :placeholder="t('lookup.ref.keywordPh')" placeholder-class="l-placeholder" confirm-type="search" @confirm="load" />
-        <text class="m-link" @click="load">{{ t('common.search') }}</text>
-      </view>
+    <view class="lr-top">
+      <l-search v-model="keyword" :placeholder="t('lookup.ref.keywordPh')" @search="load" />
+      <l-chips v-if="tabs.length" v-model="tab" :options="tabs" />
+      <view class="lr-name">{{ name }}</view>
     </view>
-    <l-segmented v-if="tabs.length" v-model="tab" :options="tabs" />
 
-    <view v-if="loading" class="ss-loading l-muted">{{ t('common.loading') }}</view>
-    <l-empty v-else-if="data && !tabs.length" :text="t('lookup.ref.noPermission')" />
+    <l-skeleton v-if="loading" />
+    <l-empty v-else-if="data && !tabs.length" icon="lock" :text="t('lookup.ref.noPermission')" />
     <block v-else-if="current">
       <!-- 报价 / 销售 / 进货：日期、单号、单位、数量、单价 -->
       <block v-if="!isCompare">
-        <view v-for="(r, i) in current" :key="i" class="m-card">
-          <view class="m-row">
-            <text class="m-grow">{{ r.bizDate }} · {{ r.partnerName }}</text>
-            <text class="lr-price">{{ price(r.price) }}</text>
-          </view>
-          <view class="m-row m-sub">
-            <text class="m-grow">{{ r.docNo }}</text>
-            <text class="m-nowrap">{{ t('lookup.trades.qty', { n: qty(r.qty) }) }}</text>
+        <view v-for="(r, i) in current" :key="i" class="m-card lr-item">
+          <view class="m-row lr-row">
+            <view class="m-grow">
+              <view class="lr-partner">{{ r.partnerName }}</view>
+              <view class="m-sub">{{ r.bizDate }} · {{ r.docNo }}</view>
+            </view>
+            <view class="lr-right">
+              <view class="lr-price">{{ price(r.price) }}</view>
+              <view class="m-sub">{{ t('lookup.trades.qty', { n: qty(r.qty) }) }}</view>
+            </view>
           </view>
         </view>
       </block>
       <!-- 客户 / 供货商对比：每个往来单位的最新、最低、最高价 -->
       <block v-else>
-        <view v-for="(r, i) in current" :key="i" class="m-card">
-          <view class="m-row">
-            <text class="m-grow">{{ r.partnerName }}</text>
-            <text class="m-nowrap m-sub">{{ r.partnerCode }}</text>
+        <view v-for="(r, i) in current" :key="i" class="m-card lr-item">
+          <view class="lr-partner">{{ r.partnerName }}</view>
+          <view class="m-sub">{{ r.partnerCode }}</view>
+          <view class="lr-stats">
+            <view v-for="s in statsOf(r)" :key="s.key" class="lr-stat">
+              <view class="lr-stat__label">{{ t('lookup.ref.' + s.key) }}</view>
+              <view class="lr-stat__value" :class="{ 'lr-stat__value--main': s.key === 'last' }">{{ price(s.price) }}</view>
+              <view class="lr-stat__label">{{ s.date }}</view>
+            </view>
           </view>
-          <view class="m-sub">{{ t('lookup.ref.last', { price: price(r.lastPrice), date: r.lastDate }) }}</view>
-          <view class="m-sub">{{ t('lookup.ref.min', { price: price(r.minPrice), date: r.minDate }) }}</view>
-          <view class="m-sub">{{ t('lookup.ref.max', { price: price(r.maxPrice), date: r.maxDate }) }}</view>
         </view>
       </block>
-      <l-empty v-if="!current.length" />
+      <l-empty v-if="!current.length" icon="tag" :text="t('lookup.ref.empty')" />
     </block>
   </view>
 </template>
@@ -69,6 +70,12 @@ const tab = ref('')
 
 const tabs = computed(() => TABS.filter((k) => Array.isArray(data.value?.[k])).map((k) => ({ value: k, label: t(`lookup.ref.${k}`) })))
 const current = computed(() => data.value?.[tab.value] || null)
+/** 对比卡片的三个价格 */
+const statsOf = (r) => [
+  { key: 'last', price: r.lastPrice, date: r.lastDate },
+  { key: 'min', price: r.minPrice, date: r.minDate },
+  { key: 'max', price: r.maxPrice, date: r.maxDate }
+]
 const isCompare = computed(() => COMPARE.includes(tab.value))
 
 let initialTab = 'sales'
@@ -93,19 +100,60 @@ async function load() {
 
 <style lang="scss">
 @import '../mobile.scss';
-@import '../sheet.scss';
 
-.lr-search {
-  display: flex;
-  align-items: center;
-  margin: 16rpx 0 0;
-  input {
-    flex: 1;
-  }
+.lr-top {
+  position: sticky;
+  top: var(--window-top, 0);
+  z-index: 5;
+  background: $l-bg;
 }
-.lr-price {
+.lr-name {
+  padding: 20rpx 32rpx 12rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.lr-item {
+  margin-top: 0;
+}
+.lr-row {
+  align-items: flex-start;
+}
+.lr-partner {
   font-size: 30rpx;
   font-weight: 600;
+  line-height: 1.4;
+}
+.lr-right {
+  flex-shrink: 0;
+  text-align: right;
+}
+.lr-price {
+  font-size: 40rpx;
+  font-weight: 700;
+  line-height: 1.1;
+  font-family: $l-num;
   color: $l-primary;
+}
+.lr-stats {
+  display: flex;
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid $l-border;
+}
+.lr-stat {
+  flex: 1;
+  min-width: 0;
+  &__label {
+    font-size: 24rpx;
+    color: $l-text-3;
+  }
+  &__value {
+    font-size: 34rpx;
+    font-weight: 600;
+    font-family: $l-num;
+    &--main {
+      color: $l-primary;
+    }
+  }
 }
 </style>
