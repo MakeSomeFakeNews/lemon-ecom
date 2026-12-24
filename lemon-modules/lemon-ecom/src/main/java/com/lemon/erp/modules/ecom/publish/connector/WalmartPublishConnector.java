@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -21,18 +22,22 @@ import java.util.UUID;
 /**
  * 沃尔玛 Marketplace API 的刊登与改价：
  * <ul>
- *   <li>发布：Feeds API POST /v3/feeds?feedType=MP_ITEM（MPItemFeedHeader + MPItem[Orderable（sku、条码、名称、品牌、价格、重量、备货天数）、
- *       Visible.{商品类型}（简述、要点 keyFeatures、主图 / 附图、属性、变体组 variantGroupId 与 variantAttributeNames）]），返回 feedId，
+ *   <li>发布：Feeds API POST /v3/feeds?feedType=MP_ITEM（MPItemFeedHeader + MPItem[Orderable（sku、条码、价格、重量、备货天数）、
+ *       Visible.{商品类型}（名称、品牌、简述、要点 keyFeatures、主图 / 附图、属性、变体组 variantGroupId 与 variantAttributeNames）]），以 multipart 的 file 提交，返回 feedId，
  *       平台异步处理，刊登记录保持「发布中」；定时任务查询 GET /v3/feeds/{feedId}?includeDetails=true：feedStatus = PROCESSED 时按
- *       itemIngestionStatus 判断每个 SKU 成功（wpid）或失败（ingestionErrors），ERROR 为失败</li>
- *   <li>改价：PUT /v3/price（每个 SKU 一次，currentPriceType = BASE）；下架：DELETE /v3/items/{sku}（Retire）</li>
+ *       itemIngestionStatus 判断每个 SKU 成功（wpid）或失败（ingestionErrors），ERROR 为失败；
+ *       feed 已处理完但商品仍为 INPROGRESS（如 GTIN 豁免人工审核）时继续等待。UPC 豁免的商品条码填 CUSTOM（类型 GTIN）</li>
+ *   <li>改价：PUT /v3/price（每个 SKU 一次，currentPriceType = BASE）；下架：DELETE /v3/items/{sku}（Retire，沃尔玛视为永久下架，只想暂停销售时把库存回传为 0）</li>
  * </ul>
  * 沃尔玛没有公开的类目查询接口，「类目」填写商品类型（Product Type，如 Home Decor），属性按 Item Spec 手工填写键值。
  * 授权复用店铺的渠道授权（clientId、clientSecret），令牌由调用方先用 {@code WalmartConnector.ensureToken} 换取。
  * <p>
  * 说明：按开发者文档实现，尚未用真实卖家账号联调。需要真实账号联调确认：
  * <ul>
- *   <li>MP_ITEM 的 Item Spec 版本（代码用 4.2）与各商品类型的必填属性</li>
+ *   <li>Item Spec 约每月发布一个新版本，只保留最近几个（4.x 已于 2025-08-31 停用），代码用 {@value #SPEC_VERSION}，
+ *       过期后可在其他参数 specVersion 中填写新版本号；版本与下载见 developer.walmart.com 的 item-spec-versioning-and-diff-reporting</li>
+ *   <li>各商品类型的必填属性（如 condition、isProp65WarningRequired、netContent、countryOfOriginSubstantialTransformation）要在属性中填写；
+ *       属性一律写入 Visible，属于 Orderable 的属性键以 Orderable. 开头</li>
  *   <li>feed 处理通常需要数分钟到数小时，itemDetails 的分页（每页 50）</li>
  * </ul>
  */
@@ -43,7 +48,8 @@ public class WalmartPublishConnector implements PublishConnector {
     static final String PRODUCTION = "https://marketplace.walmartapis.com";
     static final String SANDBOX = "https://sandbox.walmartapis.com";
     static final String SVC_NAME = "Walmart Marketplace";
-    static final String SPEC_VERSION = "4.2";
+    static final String SPEC_VERSION = "5.0.20260829-12_49_39-api";
+    private static final String ORDERABLE = "Orderable.";
 
     @Override
     public EcomPlatform platform() {
@@ -75,12 +81,10 @@ public class WalmartPublishConnector implements PublishConnector {
         for (PublishSku s : p.skus()) {
             Map<String, Object> orderable = new LinkedHashMap<>();
             orderable.put("sku", s.sellerSku());
-            if (!p.upcExempt() && s.barcode() != null && !s.barcode().isBlank()) {
+            if (p.upcExempt()) {
+                orderable.put("productIdentifiers", Map.of("productIdType", "GTIN", "productId", "CUSTOM"));
+            } else if (s.barcode() != null && !s.barcode().isBlank()) {
                 orderable.put("productIdentifiers", Map.of("productIdType", p.barcodeType() == null ? "UPC" : p.barcodeType(), "productId", s.barcode().trim()));
-            }
-            orderable.put("productName", p.title());
-            if (p.brand() != null) {
-                orderable.put("brand", p.brand());
             }
             orderable.put("price", s.price());
             orderable.put("ShippingWeight", new BigDecimal(ConnectorJson.firstNonBlank(p.attribute("ShippingWeight"), p.extra("weight"), "1")));
@@ -88,9 +92,18 @@ public class WalmartPublishConnector implements PublishConnector {
                 orderable.put("fulfillmentLagTime", p.handlingDays());
             }
             Map<String, Object> visible = new LinkedHashMap<>();
+            visible.put("productName", p.title());
+            if (p.brand() != null && !p.brand().isBlank()) {
+                visible.put("brand", p.brand());
+            }
             p.attributes().forEach((k, v) -> {
                 if (v != null && !v.isBlank() && !"ShippingWeight".equals(k)) {
-                    visible.put(k, PublishSupport.isJson(v) ? PublishSupport.json(v) : v.trim());
+                    Object value = PublishSupport.isJson(v) ? PublishSupport.json(v) : v.trim();
+                    if (k.startsWith(ORDERABLE)) {
+                        orderable.put(k.substring(ORDERABLE.length()), value);
+                    } else {
+                        visible.put(k, value);
+                    }
                 }
             });
             visible.put("shortDescription", p.description() == null || p.description().isBlank() ? p.title() : p.description());
@@ -111,12 +124,11 @@ public class WalmartPublishConnector implements PublishConnector {
             items.add(Map.of("Orderable", orderable, "Visible", Map.of(p.categoryId(), visible)));
         }
         Map<String, Object> header = new LinkedHashMap<>();
-        header.put("version", SPEC_VERSION);
-        header.put("processMode", "REPLACE");
-        header.put("subset", "EXTERNAL");
+        header.put("businessUnit", "WALMART_US");
         header.put("locale", "en");
-        header.put("sellingChannel", "marketplace");
-        JsonNode resp = HttpJson.postJson(base(ctx) + "/v3/feeds?feedType=MP_ITEM", headers(ctx), Map.of("MPItemFeedHeader", header, "MPItem", items), PLATFORM);
+        header.put("version", ConnectorJson.firstNonBlank(p.extra("specVersion"), SPEC_VERSION));
+        byte[] feed = HttpJson.MAPPER.writeValueAsString(Map.of("MPItemFeedHeader", header, "MPItem", items)).getBytes(StandardCharsets.UTF_8);
+        JsonNode resp = PublishSupport.multipart(base(ctx) + "/v3/feeds?feedType=MP_ITEM", headers(ctx), "file", "mp_item.json", feed, Map.of(), PLATFORM);
         String feedId = HttpJson.text(resp, "feedId");
         if (feedId == null) {
             return PublishResult.failed(HttpJson.abbreviate(resp.toString()));
@@ -141,10 +153,13 @@ public class WalmartPublishConnector implements PublishConnector {
         }
         Map<String, String> skuIds = new LinkedHashMap<>();
         List<String> errors = new ArrayList<>();
+        List<String> waiting = new ArrayList<>();
         for (JsonNode i : resp.path("itemDetails").path("itemIngestionStatus")) {
             String sku = HttpJson.text(i, "sku");
             if ("SUCCESS".equals(HttpJson.text(i, "ingestionStatus"))) {
                 skuIds.put(sku, HttpJson.text(i, "wpid"));
+            } else if ("INPROGRESS".equals(HttpJson.text(i, "ingestionStatus"))) {
+                waiting.add(sku);
             } else {
                 List<String> msgs = new ArrayList<>();
                 for (JsonNode e : i.path("ingestionErrors").path("ingestionError")) {
@@ -156,8 +171,15 @@ public class WalmartPublishConnector implements PublishConnector {
         if (!errors.isEmpty()) {
             return PublishResult.failed(PublishSupport.cut(String.join("; ", errors), 1500));
         }
+        if (!waiting.isEmpty()) {
+            return PublishResult.pending(ref, "INPROGRESS " + String.join(", ", waiting));
+        }
+        if (skuIds.isEmpty()) {
+            return PublishResult.failed("feed " + ref + " processed without item details");
+        }
         String first = skuIds.values().stream().filter(v -> v != null).findFirst().orElse(null);
-        return PublishResult.success(skuIds.size() == 1 ? first : null, first == null ? null : "https://www.walmart.com/ip/" + first, skuIds, Map.of(), null);
+        // 商品页地址用的是数字 item ID，不是 wpid，feed 结果中没有
+        return PublishResult.success(skuIds.size() == 1 ? first : null, null, skuIds, Map.of(), null);
     }
 
     @Override
