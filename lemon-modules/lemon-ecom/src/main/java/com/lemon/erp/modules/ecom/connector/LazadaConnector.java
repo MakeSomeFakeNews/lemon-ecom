@@ -343,6 +343,7 @@ public class LazadaConnector implements ChannelConnector {
         }
         // 买家申请取消、等待处理：不能发货，但取消可能被拒绝，不当作已取消
         d.setStatus(status == EcomOrderStatus.UNSHIPPED && cancelPending ? EcomOrderStatus.PENDING : status);
+        d.setCancelRequested(status == EcomOrderStatus.UNSHIPPED && cancelPending);
         d.setBuyerName(ConnectorJson.join(HttpJson.text(o, "customer_first_name"), HttpJson.text(o, "customer_last_name")));
         d.setNote(ConnectorJson.firstNonBlank(HttpJson.text(o, "buyer_note"), HttpJson.text(o, "remarks")));
         JsonNode addr = o.path("address_shipping");

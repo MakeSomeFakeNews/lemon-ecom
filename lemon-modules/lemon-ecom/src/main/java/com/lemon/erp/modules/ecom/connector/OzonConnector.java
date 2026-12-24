@@ -304,6 +304,9 @@ public class OzonConnector implements ChannelConnector {
             body.put("posting_number", no);
             HttpJson.postJson(base + "/v4/posting/fbs/ship", headers, body, PLATFORM);
             posting = awaitShipped(base, headers, no);
+            if (posting == null) {
+                return ShipmentResult.retryLater("posting " + no + " is still being packed by Ozon");
+            }
         }
         String integration = ConnectorJson.str(posting, "tpl_integration_type");
         if (integration == null || !SELF_TRACKED.contains(integration)) {
@@ -336,9 +339,8 @@ public class OzonConnector implements ChannelConnector {
         return "awaiting_packaging".equals(HttpJson.text(posting, "status"));
     }
 
-    /** 备货是异步的：等货件离开待备货状态；ship_failed 或一直没有完成时报错（重新回传时会接着处理） */
+    /** 备货是异步的：等货件离开待备货状态；ship_failed 时报错，一直没有完成时返回 null（由框架稍后自动再回传，会接着处理） */
     private static JsonNode awaitShipped(String base, Map<String, String> headers, String no) {
-        JsonNode posting = null;
         for (int i = 0; i < SHIP_CHECKS; i++) {
             if (i > 0) {
                 try {
@@ -348,16 +350,15 @@ public class OzonConnector implements ChannelConnector {
                     throw new BizException("ecom.error.connectorIoError", PLATFORM, e.getMessage());
                 }
             }
-            posting = posting(base, headers, no);
+            JsonNode posting = posting(base, headers, no);
             if (!awaitingPackaging(posting)) {
                 return posting;
             }
             if ("ship_failed".equals(HttpJson.text(posting, "substatus"))) {
-                break;
+                throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "posting " + no + " is still awaiting_packaging, substatus ship_failed");
             }
         }
-        throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "posting " + no + " is still awaiting_packaging, substatus "
-                + HttpJson.text(posting, "substatus"));
+        return null;
     }
 
     /** 备货的商品：Ozon SKU → 件数（同一 SKU 合并） */

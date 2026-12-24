@@ -180,16 +180,19 @@ public class MercadoLibreConnector implements ChannelConnector {
     /** access_token 过期前 5 分钟内刷新；refresh_token 一次性，新的一并保存 */
     @Override
     public void ensureToken(ConnectorContext ctx) {
-        StoreCredentials c = ctx.credentials();
-        if (c.get("accessToken") != null && expiresAt(c) - REFRESH_AHEAD_MILLIS > System.currentTimeMillis()) {
-            return;
-        }
-        Map<String, String> form = new LinkedHashMap<>();
-        form.put("grant_type", "refresh_token");
-        form.put("client_id", c.require("clientId"));
-        form.put("client_secret", c.require("clientSecret"));
-        form.put("refresh_token", c.require("refreshToken"));
-        ctx.updateCredentials(tokenValues(token(ctx, form)));
+        ctx.refreshToken(() -> tokenValid(ctx.credentials()), () -> {
+            StoreCredentials c = ctx.credentials();
+            Map<String, String> form = new LinkedHashMap<>();
+            form.put("grant_type", "refresh_token");
+            form.put("client_id", c.require("clientId"));
+            form.put("client_secret", c.require("clientSecret"));
+            form.put("refresh_token", c.require("refreshToken"));
+            ctx.updateCredentials(tokenValues(token(ctx, form)));
+        });
+    }
+
+    private static boolean tokenValid(StoreCredentials c) {
+        return c.get("accessToken") != null && expiresAt(c) - REFRESH_AHEAD_MILLIS > System.currentTimeMillis();
     }
 
     private static Map<String, String> tokenValues(JsonNode resp) {

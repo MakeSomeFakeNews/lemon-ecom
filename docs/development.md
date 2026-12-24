@@ -182,7 +182,7 @@ public PageResult<BizOrder> page(...) { ... }
 - 无法使用注解时（同一个类内部调用、修改前的权限校验）用编程方式：`DataPermissionContext.execute(rule, () -> ...)`，示例见 `SysUserService.checkDataScope`。
 - 只建议用在查询上：写操作中的唯一性校验等查询不应受数据权限影响。
 - 没有启用规则的 SQL 不会被解析，不影响其它查询的性能。
-- 业务模块可以注册附加的行级过滤（`framework/security/datascope/RowFilterInterceptor`），加在数据权限之后、分页之前。电商的**店铺数据权限**就是这样实现的：电商的全部接口（`@RestController`）、AI 工具、首页待办执行期间，`EcomStoreScopeAspect` 按当前用户计算可见店铺（负责的店铺 `ecom_store.owner_id` + 店铺授权 `ecom_store_member`），`EcomStoreScopeInterceptor` 给查询中每张带 `store_id` 列的 `ecom_` 表追加 `别名.store_id IN (可见店铺)`（表从数据库元数据自动识别，新表不用登记；允许为空的店铺列按「为空或可见」过滤，店铺表自身按 `id`）。超级管理员、角色数据权限为「全部数据」的用户和定时任务不受限制；电商单据（订单、退货、头程货件、发货计划）不再按部门 / 制单人过滤，统一按店铺。代码中需要绕开时用 `EcomStoreScope.unrestricted(...)`，按 ID 读取单条用 `EcomStoreScope.require(...)`。详见「跨境电商 → 运营监控与团队」。
+- 业务模块可以注册附加的行级过滤（`framework/security/datascope/RowFilterInterceptor`），加在数据权限之后、分页之前。电商的**店铺数据权限**就是这样实现的：电商的全部接口（`@RestController`）、AI 工具、首页待办执行期间，`EcomStoreScopeAspect` 按当前用户计算可见店铺（负责的店铺 `ecom_store.owner_id` + 店铺授权 `ecom_store_member`），`EcomStoreScopeInterceptor` 给查询中每张带 `store_id` 列的 `ecom_` 表追加 `别名.store_id IN (可见店铺)`（表从数据库元数据自动识别，新表不用登记；允许为空的店铺列按「为空或可见」过滤，店铺表自身按 `id`）。UPDATE / DELETE 的目标表同样追加条件；按仓库统计占用、唯一性校验等需要全部店铺数据的查询用 `EcomStoreScope.unrestricted`。自动化规则以创建人的可见店铺执行。超级管理员、角色数据权限为「全部数据」的用户和定时任务不受限制；电商单据（订单、退货、头程货件、发货计划）不再按部门 / 制单人过滤，统一按店铺。代码中需要绕开时用 `EcomStoreScope.unrestricted(...)`，按 ID 读取单条用 `EcomStoreScope.require(...)`。详见「跨境电商 → 运营监控与团队」。
 
 ## 工作流
 
@@ -475,6 +475,27 @@ public void onOrderApproved(FlowFinishedEvent e) {
 接口：`/ecom/order` 的 `status-counts`、`audit`、`recheck`、`apply-rules`、`hold` / `unhold`、`merge`、`{id}/split`、`{id}/ship-confirm`；`/ecom/package`（分页、申请运单 `{id}/label` / `labels`、面单文件、`pick-list`、`ship`、`scan`、`{id}/cancel`、`{id}/track`）；`/ecom/order-rule`；`/ecom/logistics/carriers`。权限 `ecom:orderRule:*`、`ecom:order:audit`、`ecom:order:merge`、`ecom:package:label`、`ecom:package:ship`。测试 `EcomOrderOpsTests`、`CarrierConnectorTests`（本地 HttpServer 模拟物流商）。
 
 已知限制：重量规则依赖订单上的预估重量（物料没有重量字段，利润预估在没有预估重量时按历史包裹的单件重量估算）。部分发货回传、多包裹退货见下一节「订单增强」。
+
+### 订单一致性规则
+
+修改订单、包裹、退款相关代码时遵守：
+
+- **加锁与事务**：修改订单状态、金额前先 `EcomOrderService.lock(id)`（事务中的第一个读取），涉及包裹时先锁订单、后锁包裹（`EcomPackageService.lockPackage`）；事务用 `EcomTx` 或 `@Transactional(isolation = READ_COMMITTED)`，默认的可重复读在等到锁之后仍读旧快照。按库存分配包裹前 `StockReservationService.lockMaterials` 锁定物料。
+- **平台状态变化**（`EcomOrderService.syncStatus`）：取消 / 退款时货没有出库的释放包裹并关闭，已打单或已推送海外仓的挂起；已出库的不能再发货；已发货的取消保留「已发货」并在订单上提示登记退货（取消的订单不计入报表）。平台恢复时重新打开，本系统人工取消的除外。已发货不回退为待发货。付款后重新执行审单规则。
+- **退款**：订单退款金额 = max（已登记的退货退款单合计，已确认结算单的退款合计），两个来源不相加。未关闭的退货退款单合计不超过买家实付；仅退款不占用可退件数。全额退款时货没有出库的订单停止发货。退货入库同时冲减订单和订单行的成本。
+- **可售数**（回传平台）：空闲库存 − 未发货包裹占用 − 已下单未分配包裹的自发货订单需求，按仓库统计全部店铺（`EcomPackageService.sellable`），再 ÷ 多件装 − 店铺保留数量。
+- **结算回写**：订单费用取全部已确认结算单的累计，结算币种与订单不同时按汇率折为订单币种；结算单先于订单导入的，订单写入时补回写并删除分摊结果。一张结算单只能有一种币种；按映射识别为订单收入、金额为负的行按退款处理。
+- **订单级运费、税**：平台只给订单级金额时分摊到订单行，行合计等于买家实付。
+- **平台修改订单行**：未处理的订单按平台行 ID 增删行、重新匹配物料并重算金额；已生成包裹 / 已出库的不改，挂起（已出库的写入异常说明）并提示。平台没有返回行、全部行没有金额、行没有 ID 时不当成取消。
+- **买家申请取消**：连接器每次同步填写 `OrderDraft.cancelRequested`（原因 `cancelRequestReason`），未发货的订单挂起；同一次申请人工取消挂起后不重复挂起，变回 false 时自动恢复。
+- **合并付款**：行 ID 在平台内唯一的平台（`EcomOrderService.GLOBAL_LINE_ID`，目前为 eBay），新订单包含旧待付款订单的全部行时关闭旧订单。
+- **超长内容**：姓名、电话、地址、标题等按列长度截断并记日志，订单号、SKU、行 ID 不截断。
+- **库存回传失败**：连接器覆盖 `ChannelConnector.pushInventoryBatch` 返回失败的 SKU（`InventoryPushResult`），其余记水位；没有覆盖、整批抛异常的由框架对半拆分重试。授权失效、限流、网络错误仍抛异常，停止本店铺的回传。
+- **配送方式**：未处理的订单按平台更新 `fulfillment` 并重新执行审单规则，已生成包裹的改为平台仓配送时挂起；在本系统人工改过的不覆盖（按处理记录识别）。
+- **接口令牌**：连接器在 `ensureToken` 中用 `ctx.refreshToken(valid, refresh)` 刷新：先占用数据库锁（`ecom_token_lock`，带到期时间，不占用事务），再读取数据库最新授权，已被别人刷新的直接使用。`updateCredentials` 只传变化的字段，在独立短事务中锁定店铺行、合并保存（`EcomCredentialStores`）；手里的刷新令牌已不是最新的不保存。广告授权、1688 授权同样处理。
+- **回传发货的扩展**：`combinedShipment()` 为 true 时合并包裹中的全部订单一次提交，`wholeLineShipment()` 为 true 时同一行拆到多个包裹的订单等全部发完一次提交，都调用 `confirmShipments(ctx, List<ChannelShipment>)`；默认逐单、逐包裹。平台拆成多个包裹时返回 `ShipmentResult.platformManaged(List<Parcel>)`，运单号按订单行写回包裹。
+- **回传发货的重试**（`EcomShipRetryService`，任务 `ecom.shipRetry`）：网络错误、限流、平台故障和 `ShipmentResult.retryLater` 按 5 分钟到 8 小时退避重试 5 次；授权失效、平台明确拒绝的不重试。停止重试时在订单上提示人工处理。
+- **没有登录用户**：定时任务写入时 `SecurityUtils.getLoginUser()` 会抛出异常，先用 `getUserIdOrNull()` 判断。
 
 ### 订单增强
 

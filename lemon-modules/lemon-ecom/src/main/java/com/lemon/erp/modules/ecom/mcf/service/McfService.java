@@ -29,6 +29,7 @@ import com.lemon.erp.modules.ecom.mcf.mapper.EcomMcfItemMapper;
 import com.lemon.erp.modules.ecom.mcf.mapper.EcomMcfOrderMapper;
 import com.lemon.erp.modules.ecom.mcf.model.McfStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
+import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
 import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
 import com.lemon.erp.modules.ecom.owh.service.EcomOwhSupport;
@@ -37,7 +38,6 @@ import com.lemon.erp.modules.ecom.service.EcomPackageService;
 import com.lemon.erp.modules.ecom.service.EcomSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -84,7 +84,7 @@ public class McfService {
     private final EcomPackageService packageService;
     private final EcomOrderLogService orderLogService;
     private final DocNoService docNoService;
-    private final TransactionTemplate transactionTemplate;
+    private final com.lemon.erp.modules.ecom.service.EcomTx tx;
 
     // ---------------------------------------------------------------- 查询
 
@@ -191,7 +191,7 @@ public class McfService {
             throw new BizException("ecom.error.mcf.feeChanged", option.currency(), option.fee().toPlainString());
         }
         BigDecimal feeBase = support.toBase(option.fee(), option.currency(), LocalDate.now());
-        EcomMcfOrder o = transactionTemplate.execute(s -> register(req, amz, r, lines, option, feeBase));
+        EcomMcfOrder o = tx.call(() -> register(req, amz, r, lines, option, feeBase));
         EcomOrder first = r.orders().get(0);
         String displayNo = first.getPlatformOrderNo().length() > DISPLAY_NO_MAX ? first.getPlatformOrderNo().substring(0, DISPLAY_NO_MAX) : first.getPlatformOrderNo();
         try {
@@ -216,8 +216,8 @@ public class McfService {
             packageId = createPackage(r.orders().get(0), warehouseId);
         } else {
             packageId = r.pkg().getId();
-            EcomPackage locked = packageMapper.selectForUpdate(packageId);
-            if (locked == null || locked.getStatus() != EcomPackageStatus.WAIT_LABEL) {
+            EcomPackage locked = packageService.lockPackage(packageId);
+            if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL) {
                 throw new BizException("ecom.error.ops.packageStatusNotAllow", r.pkg().getPackageNo());
             }
             if (mcfMapper.exists(Wrappers.<EcomMcfOrder>lambdaQuery().eq(EcomMcfOrder::getPackageId, packageId).in(EcomMcfOrder::getStatus, McfStatus.ACTIVE))) {
@@ -267,7 +267,7 @@ public class McfService {
 
     /** 本地缺货的订单：在平台仓生成包裹 */
     private Long createPackage(EcomOrder order, Long warehouseId) {
-        EcomOrder fresh = orderMapper.selectById(order.getId());
+        EcomOrder fresh = orderMapper.selectByIdsForUpdate(List.of(order.getId())).get(0);
         String shortage = packageService.allocateRemainder(fresh, warehouseId);
         if (shortage != null) {
             throw new BizException("ecom.error.mcf.stockShort", shortage);
@@ -304,7 +304,9 @@ public class McfService {
 
     /** 结束（取消、失败）：包裹还没有发货时恢复原来的发货仓 */
     private void finish(Long id, McfStatus status, String amzStatus, String error) {
-        transactionTemplate.executeWithoutResult(s -> {
+        tx.run(() -> {
+            // 加锁顺序：订单、包裹、配送单
+            EcomPackage p = packageService.lockPackage(mcfMapper.selectById(id).getPackageId());
             EcomMcfOrder o = mcfMapper.selectForUpdate(id);
             if (o.getStatus() == McfStatus.SHIPPED || o.getStatus() == McfStatus.CANCELLED || o.getStatus() == McfStatus.FAILED) {
                 return;
@@ -312,8 +314,7 @@ public class McfService {
             mcfMapper.update(Wrappers.<EcomMcfOrder>lambdaUpdate().set(EcomMcfOrder::getStatus, status)
                     .set(amzStatus != null, EcomMcfOrder::getAmzStatus, amzStatus).set(EcomMcfOrder::getSyncTime, LocalDateTime.now())
                     .set(EcomMcfOrder::getErrorMsg, EcomOwhSupport.abbreviate(error)).eq(EcomMcfOrder::getId, id));
-            EcomPackage p = packageMapper.selectForUpdate(o.getPackageId());
-            if (p != null && p.getStatus() == EcomPackageStatus.WAIT_LABEL && o.getOriginWarehouseId() != null) {
+            if (p.getStatus() == EcomPackageStatus.WAIT_LABEL && o.getOriginWarehouseId() != null) {
                 packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getWarehouseId, o.getOriginWarehouseId())
                         .eq(EcomPackage::getId, p.getId()));
             }
@@ -394,7 +395,7 @@ public class McfService {
             }
             return;
         }
-        if (o.getPackageStatus() == EcomPackageStatus.CANCELLED && !TERMINAL.contains(String.valueOf(state.status()))) {
+        if ((o.getPackageStatus() == EcomPackageStatus.CANCELLED || ordersStopped(o.getPackageId())) && !TERMINAL.contains(String.valueOf(state.status()))) {
             // 订单已取消（买家取消、本地取消）但配送单还在：尽快取消，避免白白发货
             client.cancel(ctx, o.getSellerOrderId());
             state = client.find(ctx, o.getSellerOrderId());
@@ -405,6 +406,12 @@ public class McfService {
     }
 
     private static final java.util.Set<String> TERMINAL = java.util.Set.of("Cancelled", "Complete", "CompletePartialled", "Unfulfillable", "Invalid");
+
+    /** 包裹中的订单都已被平台取消 / 全额退款 */
+    private boolean ordersStopped(Long packageId) {
+        List<Long> ids = orderIds(packageId);
+        return !ids.isEmpty() && orderMapper.selectByIds(ids).stream().allMatch(x -> x.getStatus() == EcomOrderStatus.CANCELLED || x.getStatus() == EcomOrderStatus.REFUNDED);
+    }
 
     private void apply(EcomMcfOrder o, AmazonOutboundClient.State state) {
         String st = String.valueOf(state.status());
@@ -460,8 +467,8 @@ public class McfService {
                 mark(id, McfStatus.EXCEPTION, Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.mcf.packageCancelled", p.getPackageNo()));
                 return;
             }
-            transactionTemplate.executeWithoutResult(s -> {
-                EcomPackage locked = packageMapper.selectForUpdate(p.getId());
+            tx.run(() -> {
+                EcomPackage locked = packageService.lockPackage(p.getId());
                 if (locked.getStatus() == EcomPackageStatus.WAIT_LABEL) {
                     packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getCarrier, null)
                             .set(EcomPackage::getCarrierOrderNo, o.getSellerOrderId()).set(EcomPackage::getCarrierName, o.getCarrierName())

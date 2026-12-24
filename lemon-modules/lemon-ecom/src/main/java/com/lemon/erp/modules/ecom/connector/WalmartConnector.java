@@ -63,7 +63,7 @@ import java.util.function.Function;
  * <ul>
  *   <li>lastModifiedStartDate 与 createdStartDate 同时传时两个条件都生效（文档没有说明两者的关系）</li>
  *   <li>数量大于 1 的订单行，PRODUCT 的 chargeAmount 是行合计还是单价；行内部分取消后 charges 是否已扣减（现按原数量的金额按比例折算）</li>
- *   <li>买家申请取消（orderLine.intentToCancel）的订单，沃尔玛会拒绝发货，需要卖家在后台处理</li>
+ *   <li>买家申请取消（orderLine.intentToCancel）的订单，沃尔玛会拒绝发货：由框架挂起，需要卖家在后台处理</li>
  *   <li>商品列表不返回配送方式：WFS 商品要在在线商品中手工改为平台配送，否则会向卖家仓库存回传数量</li>
  * </ul>
  */
@@ -317,6 +317,12 @@ public class WalmartConnector implements ChannelConnector {
             }
         }
         d.setStatus(status(lineStatuses));
+        for (JsonNode line : o.path("orderLines").path("orderLine")) {
+            JsonNode intent = line.path("intentToCancel");
+            if (!intent.isMissingNode() && !intent.isNull() && !intent.asString().isBlank() && !"false".equalsIgnoreCase(intent.asString())) {
+                d.setCancelRequested(true);
+            }
+        }
         for (JsonNode line : o.path("orderLines").path("orderLine")) {
             OrderDraft.Line l = new OrderDraft.Line();
             l.setPlatformLineId(HttpJson.text(line, "lineNumber"));

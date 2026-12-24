@@ -33,6 +33,7 @@ import com.lemon.erp.modules.ecom.mapper.EcomChannelMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderSyncFailureMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomSyncLogMapper;
+import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.StoreAuthStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderType;
@@ -51,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -81,6 +83,8 @@ public class EcomSyncService {
     private final EcomPackageService packageService;
     private final EcomChannelMapper channelMapper;
     private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
+    private final EcomShipRetryService shipRetryService;
     private final EcomOrderLogService orderLogService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
@@ -124,9 +128,7 @@ public class EcomSyncService {
                 }
                 ChannelConnector connector = connector(store);
                 OAuthResult result = connector.exchangeCode(storeService.context(store), params, p.redirectUri());
-                Map<String, String> merged = new HashMap<>(storeService.credentials(store).values());
-                merged.putAll(result.credentials());
-                storeService.markAuthorized(store.getId(), merged, result.sellerId());
+                storeService.markAuthorized(store.getId(), result.credentials(), result.sellerId());
                 writeLog(store.getId(), SyncType.AUTH, MANUAL, start, true, 0, 0, 0, null);
                 return store;
             } catch (BizException e) {
@@ -229,8 +231,12 @@ public class EcomSyncService {
             LocalDateTime start = LocalDateTime.now();
             boolean wasFailed = Boolean.FALSE.equals(lastAuth.get(store.getId()));
             try {
-                connector.ensureToken(ctx);
+                ctx.exclusive(() -> connector.ensureToken(ctx));
             } catch (RuntimeException e) {
+                if (EcomTokenLock.BUSY.equals(e instanceof BizException b ? b.getMessageKey() : null)) {
+                    // 别的任务正在刷新，不是授权失效
+                    continue;
+                }
                 if (!(e instanceof BizException)) {
                     log.warn("Token refresh failed for store {}", store.getCode(), e);
                 }
@@ -263,7 +269,13 @@ public class EcomSyncService {
     public List<SyncResult> syncAll() {
         List<SyncResult> results = new ArrayList<>();
         for (EcomStore store : storeService.orderSyncable()) {
-            results.add(syncStore(store, null, JOB));
+            try {
+                results.add(syncStore(store, null, JOB));
+            } catch (RuntimeException e) {
+                // 意外错误（如授权信息无法解密）只影响这个店铺
+                log.warn("Order sync aborted for store {}", store.getCode(), e);
+                results.add(failed(store, LocalDateTime.now(), JOB, String.valueOf(e.getMessage())));
+            }
         }
         return results;
     }
@@ -333,11 +345,12 @@ public class EcomSyncService {
     }
 
     /** 限流、授权、平台故障、网络错误与续拉位置无关，恢复后可以继续 */
-    private static boolean transientError(BizException e) {
+    static boolean transientError(RuntimeException e) {
         if (e instanceof ConnectorHttpException h) {
             return h.statusCode() == 429 || h.statusCode() == 401 || h.statusCode() == 403 || h.statusCode() >= 500;
         }
-        return "ecom.error.connectorIoError".equals(e.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(e.getMessageKey());
+        return e instanceof BizException b
+                && (EcomTokenLock.BUSY.equals(b.getMessageKey()) || "ecom.error.connectorIoError".equals(b.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(b.getMessageKey()));
     }
 
     private static final class SaveStat {
@@ -351,7 +364,7 @@ public class EcomSyncService {
         d.setStoreId(store.getId());
         String no = d.getPlatformOrderNo();
         try {
-            boolean created = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            boolean created = Boolean.TRUE.equals(tx.call(() -> {
                 boolean isNew = orderService.saveDraft(d, true);
                 failureMapper.delete(failureOf(store.getId(), no));
                 return isNew;
@@ -384,7 +397,7 @@ public class EcomSyncService {
 
     /** 重试之前没有写入的订单（本次重新取到的除外，以新内容为准） */
     private void retryFailures(EcomStore store, List<OrderDraft> drafts, SaveStat stat) {
-        List<String> fetched = drafts.stream().map(OrderDraft::getPlatformOrderNo).toList();
+        Set<String> fetched = drafts.stream().map(OrderDraft::getPlatformOrderNo).collect(Collectors.toSet());
         for (EcomOrderSyncFailure f : failureMapper.selectList(Wrappers.<EcomOrderSyncFailure>lambdaQuery()
                 .eq(EcomOrderSyncFailure::getStoreId, store.getId()).orderByAsc(EcomOrderSyncFailure::getId))) {
             if (!fetched.contains(f.getPlatformOrderNo())) {
@@ -469,6 +482,7 @@ public class EcomSyncService {
             if (strict) {
                 throw ex;
             }
+            shipRetryService.failed(store.getId(), orderId, null, List.of(orderId), ex, ex.getMessage());
             log.warn("Shipment confirmation failed for order {} of store {}: {}", order.getPlatformOrderNo(), store.getCode(), ex.getMessage());
             return;
         }
@@ -476,7 +490,7 @@ public class EcomSyncService {
             result = ShipmentResult.confirmed();
         }
         boolean written = false;
-        if (result.hasTracking() && !result.trackingNo().equals(order.getTrackingNo())) {
+        if (result.hasTracking() && (!result.trackingNo().equals(order.getTrackingNo()) || result.parcels().size() > 1)) {
             try {
                 written = writeBackTracking(order, result);
             } catch (RuntimeException ex) {
@@ -485,8 +499,14 @@ public class EcomSyncService {
             }
         }
         String message = shipmentMessage(order, result, written);
-        writeLog(store.getId(), SyncType.SHIP_CONFIRM, trigger, start, true, 1, 0, result.status() == ShipmentResultStatus.SKIPPED ? 0 : 1, message);
+        writeLog(store.getId(), SyncType.SHIP_CONFIRM, trigger, start, true, 1, 0,
+                result.status() == ShipmentResultStatus.SKIPPED || result.status() == ShipmentResultStatus.RETRY_LATER ? 0 : 1, message);
         orderLogService.log(orderId, EcomOrderLogAction.SHIP_CONFIRM, message);
+        if (result.status() == ShipmentResultStatus.RETRY_LATER) {
+            shipRetryService.failed(store.getId(), orderId, null, List.of(orderId), null, message);
+        } else {
+            shipRetryService.succeeded(orderId, null, List.of(orderId));
+        }
     }
 
     /**
@@ -501,7 +521,7 @@ public class EcomSyncService {
             orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getTrackingNo, tracking)
                     .set(carrier != null, EcomOrder::getCarrier, carrier)
                     .eq(EcomOrder::getId, order.getId()));
-            packageService.fillPlatformTracking(order.getId(), carrier, tracking);
+            packageService.fillPlatformTracking(order.getId(), null, result);
             return true;
         });
         return Boolean.TRUE.equals(done);
@@ -511,15 +531,22 @@ public class EcomSyncService {
     private static String shipmentMessage(EcomOrder order, ShipmentResult r, boolean written) {
         String no = order.getPlatformOrderNo();
         String msg = switch (r.status()) {
-            case PLATFORM_MANAGED -> Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipPlatformManaged", no,
-                    r.trackingNo() == null ? "-" : r.trackingNo());
+            case PLATFORM_MANAGED -> withNote(Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipPlatformManaged", no,
+                    r.trackingNo() == null ? "-" : r.trackingText()), r);
+            case RETRY_LATER -> withNote(Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipRetryLater", no), r);
             case SKIPPED -> Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipSkipped", no, r.message() == null ? "-" : r.message());
-            default -> r.trackingNo() == null ? no : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipConfirmedTracking", no, r.trackingNo());
+            default -> withNote(r.trackingNo() == null ? no
+                    : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipConfirmedTracking", no, r.trackingText()), r);
         };
         if (written) {
             msg = msg + Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.trackingWrittenBack");
         }
         return msg;
+    }
+
+    /** 附上连接器的补充说明 */
+    private static String withNote(String msg, ShipmentResult r) {
+        return r.message() == null || r.message().isBlank() ? msg : msg + " (" + r.message().trim() + ")";
     }
 
     private static String cut(String v, int max) {
@@ -530,8 +557,12 @@ public class EcomSyncService {
         return t.length() <= max ? t : t.substring(0, max);
     }
 
-    /** 手工重新回传发货 */
+    /** 手工重新回传发货（整单）：部分发货的订单还有件数没有发出，不能整单回传 */
     public void retryShipment(Long orderId) {
+        EcomOrder o = orderService.detail(orderId);
+        if (o.getLocalStatus() == EcomLocalStatus.PARTIAL) {
+            throw new BizException("ecom.error.orderPartlyShipped", o.getPlatformOrderNo());
+        }
         confirmShipment(orderId, MANUAL, true);
     }
 

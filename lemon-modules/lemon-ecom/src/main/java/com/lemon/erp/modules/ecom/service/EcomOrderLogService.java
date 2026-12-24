@@ -5,6 +5,8 @@ import com.lemon.erp.framework.security.SecurityUtils;
 import com.lemon.erp.modules.ecom.entity.EcomOrderLog;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderLogMapper;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.lemon.erp.framework.data.Queries;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +29,23 @@ public class EcomOrderLogService {
     /** 订单的操作日志（新的在前） */
     public List<EcomOrderLog> list(Long orderId) {
         return logMapper.selectByOrderId(orderId);
+    }
+
+    /** 订单是否有过某个动作 */
+    public boolean has(Long orderId, EcomOrderLogAction action) {
+        return logMapper.exists(Wrappers.<EcomOrderLog>lambdaQuery().eq(EcomOrderLog::getOrderId, orderId).eq(EcomOrderLog::getAction, action));
+    }
+
+    /** 订单是否记录过相同内容的日志 */
+    boolean hasContent(Long orderId, String content) {
+        return logMapper.exists(Wrappers.<EcomOrderLog>lambdaQuery().eq(EcomOrderLog::getOrderId, orderId).eq(EcomOrderLog::getContent, abbreviate(content)));
+    }
+
+    /** 以 a 或 b 开头的日志中，最近一条是否以 a 开头（没有时为 false） */
+    boolean lastStartsWith(Long orderId, String a, String b) {
+        EcomOrderLog last = Queries.first(logMapper, Wrappers.<EcomOrderLog>lambdaQuery().eq(EcomOrderLog::getOrderId, orderId)
+                .and(w -> w.likeRight(EcomOrderLog::getContent, a).or().likeRight(EcomOrderLog::getContent, b)).orderByDesc(EcomOrderLog::getId));
+        return last != null && last.getContent().startsWith(a);
     }
 
     /** 记录一张订单的动作，content 可为空 */

@@ -19,7 +19,7 @@ import com.lemon.erp.modules.ecom.entity.EcomOrder;
 import com.lemon.erp.modules.ecom.service.EcomLogisticsService;
 import com.lemon.erp.modules.ecom.service.EcomOrderOpsService;
 import com.lemon.erp.modules.ecom.service.EcomOrderService;
-import com.lemon.erp.modules.ecom.service.EcomSyncService;
+import com.lemon.erp.modules.ecom.service.EcomPartialShipService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -48,7 +48,7 @@ public class EcomOrderController {
     private final EcomOrderService orderService;
     private final EcomOrderOpsService opsService;
     private final EcomLogisticsService logisticsService;
-    private final EcomSyncService syncService;
+    private final EcomPartialShipService partialShipService;
 
     @GetMapping
     @PreAuthorize("@ss.hasPerm('ecom:order:list')")
@@ -187,7 +187,7 @@ public class EcomOrderController {
         if (o.getTrackingNo() == null || o.getShipTime() == null) {
             throw new BizException("ecom.error.ops.orderNotShipped", o.getPlatformOrderNo());
         }
-        syncService.retryShipment(id);
+        partialShipService.retryOrder(id);
         return R.ok();
     }
 }

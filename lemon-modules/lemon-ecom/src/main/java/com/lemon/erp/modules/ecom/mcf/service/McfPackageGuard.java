@@ -18,11 +18,13 @@ public class McfPackageGuard {
 
     private final EcomMcfOrderMapper mcfMapper;
 
+    /** 包裹是否有处理中的多渠道配送单 */
+    public boolean active(Long packageId) {
+        return mcfMapper.exists(Wrappers.<EcomMcfOrder>lambdaQuery().eq(EcomMcfOrder::getPackageId, packageId).in(EcomMcfOrder::getStatus, McfStatus.ACTIVE));
+    }
+
     public void check(EcomPackage p) {
-        if (p == null) {
-            return;
-        }
-        if (mcfMapper.exists(Wrappers.<EcomMcfOrder>lambdaQuery().eq(EcomMcfOrder::getPackageId, p.getId()).in(EcomMcfOrder::getStatus, McfStatus.ACTIVE))) {
+        if (p != null && active(p.getId())) {
             throw new BizException("ecom.error.mcf.packageActive", p.getPackageNo());
         }
     }

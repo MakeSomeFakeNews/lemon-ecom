@@ -38,6 +38,8 @@ DROP TABLE IF EXISTS ecom_transparency_code;
 DROP TABLE IF EXISTS ecom_transparency_batch;
 DROP TABLE IF EXISTS ecom_aplus_content;
 DROP TABLE IF EXISTS ecom_aplus_image;
+DROP TABLE IF EXISTS ecom_token_lock;
+DROP TABLE IF EXISTS ecom_ship_retry;
 DROP TABLE IF EXISTS ecom_platform_stock;
 DROP TABLE IF EXISTS ecom_return_item;
 DROP TABLE IF EXISTS ecom_return;
@@ -10131,6 +10133,138 @@ INSERT INTO sys_role_menu (role_id, menu_id)
 SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (634)
 WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
 
+-- ---------------------------------------------------------------- 跨境电商：Lazada、沃尔玛、eBay、Ozon 结算费用映射（平台财务接口 / 结算报表中的费用名称）
+
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('WALMART', 'Product Price', 'product price', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping', 'shipping', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Total Walmart Funded Savings', 'total walmart funded savings', 'ORDER', 1, 1, NOW(), NOW()),
+('WALMART', 'Commission on Product', 'commission on product', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WALMART', 'Commission on Shipping', 'commission on shipping', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WALMART', 'Product tax', 'product tax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping tax', 'shipping tax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Product tax withheld', 'product tax withheld', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('WALMART', 'Shipping tax withheld', 'shipping tax withheld', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price Credit', 'item price credit', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price', 'item price', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Item Price Subsidy', 'item price subsidy', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lazada Subsidy on Item Price', 'lazada subsidy on item price', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee (Paid By Customer)', 'shipping fee (paid by customer)', 'ORDER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Item Price', 'reversal item price', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Lazada Subsidy on Item Price', 'reversal lazada subsidy on item price', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal shipping Fee (Paid by Customer)', 'reversal shipping fee (paid by customer)', 'REFUND', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission', 'commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment Fee', 'payment fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment Fee Credit', 'payment fee credit', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Commission', 'reversal commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission Rebate', 'commission rebate', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'LazChoice Commission', 'lazchoice commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal of LazChoice Commission', 'reversal of lazchoice commission', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission fee - correction for undercharge', 'commission fee - correction for undercharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Commission fee refund - correction for overcharge', 'commission fee refund - correction for overcharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment fee - correction for undercharge', 'payment fee - correction for undercharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Payment fee refund - correction for overcharge', 'payment fee refund - correction for overcharge', 'COMMISSION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Paid by Seller', 'shipping fee paid by seller', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Shipping Fee Paid by Seller', 'reversal shipping fee paid by seller', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee (Charged By 3P)', 'shipping fee (charged by 3p)', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Handling Fee', 'fbl handling fee', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Outbound Fee', 'fbl outbound fee', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'International Shipping fees', 'international shipping fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Domestic Shipping fees', 'domestic shipping fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Subsidy by Lazada', 'shipping fee subsidy by lazada', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Shipping Fee Subsidy by Lazada', 'reversal shipping fee subsidy by lazada', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Shipping Fee Voucher (by Lazada)', 'shipping fee voucher (by lazada)', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Return To Seller Fee', 'return to seller fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Return Shipping Fees', 'return shipping fees', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Returned QC Fee', 'returned qc fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Failed Delivery Fee', 'failed delivery fee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'FBL Inbound Fee', 'fbl inbound fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Inventory Storage Fees', 'inventory storage fees', 'STORAGE', 1, 1, NOW(), NOW()),
+('LAZADA', 'Disposal Charge', 'disposal charge', 'REMOVAL', 1, 1, NOW(), NOW()),
+('LAZADA', 'Pullout Charge', 'pullout charge', 'REMOVAL', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Flexi-Combo', 'promotional charges flexi-combo', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Flexi-Combo', 'reversal promotional charges flexi-combo', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Bundles', 'promotional charges bundles', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Bundles', 'reversal promotional charges bundles', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Free Shipping Max Fee', 'free shipping max fee', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal of Free Shipping Max Fee', 'reversal of free shipping max fee', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lazcoin discount', 'lazcoin discount', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Lazcoin discount', 'reversal lazcoin discount', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Affiliates', 'sponsored affiliates', 'PROMOTION', 1, 1, NOW(), NOW()),
+('LAZADA', 'Promotional Charges Vouchers', 'promotional charges vouchers', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Promotional Charges Vouchers', 'reversal promotional charges vouchers', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Seller Funded Marketing Voucher', 'seller funded marketing voucher', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Reversal Seller Funded Marketing Voucher', 'reversal seller funded marketing voucher', 'COUPON', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Product Fee', 'sponsored product fee', 'AD', 1, 1, NOW(), NOW()),
+('LAZADA', 'Sponsored Solutions Top-up', 'sponsored solutions top-up', 'AD', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost Claim', 'lost claim', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Damaged Claim', 'damaged claim', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost & Damaged FBL Inventories', 'lost & damaged fbl inventories', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Lost Or Damaged - Product', 'lost or damaged - product', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('LAZADA', 'Penalty', 'penalty', 'OTHER', 1, 1, NOW(), NOW()),
+('LAZADA', 'Penalty Charges', 'penalty charges', 'OTHER', 1, 1, NOW(), NOW()),
+('EBAY', 'FINAL_VALUE_FEE', 'final_value_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'FINAL_VALUE_FEE_FIXED_PER_ORDER', 'final_value_fee_fixed_per_order', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'INTERNATIONAL_FEE', 'international_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'REGULATORY_OPERATING_FEE', 'regulatory_operating_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'BELOW_STANDARD_FEE', 'below_standard_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'HIGH_ITEM_NOT_AS_DESCRIBED_FEE', 'high_item_not_as_described_fee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'Final Value Fee - fixed', 'final value fee - fixed', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'Final Value Fee - variable', 'final value fee - variable', 'COMMISSION', 1, 1, NOW(), NOW()),
+('EBAY', 'SHIPPING_LABEL', 'shipping_label', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('EBAY', 'INSERTION_FEE', 'insertion_fee', 'OTHER', 1, 1, NOW(), NOW()),
+('EBAY', 'AD_FEE', 'ad_fee', 'AD', 1, 1, NOW(), NOW()),
+('EBAY', 'VAT_WITHHOLDING', 'vat_withholding', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('EBAY', 'INCOME_TAX_WITHHOLDING', 'income_tax_withholding', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('EBAY', 'TAX_DEDUCTION_AT_SOURCE', 'tax_deduction_at_source', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('OZON', 'OperationAgentDeliveredToCustomer', 'operationagentdeliveredtocustomer', 'ORDER', 1, 1, NOW(), NOW()),
+('OZON', 'ClientReturnAgentOperation', 'clientreturnagentoperation', 'REFUND', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceRedistributionOfAcquiringOperation', 'marketplaceredistributionofacquiringoperation', 'COMMISSION', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemDirectFlowLogistic', 'marketplaceserviceitemdirectflowlogistic', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemDeliveryKGT', 'marketplaceserviceitemdeliverykgt', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationItemReturn', 'operationitemreturn', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationReturnGoodsFBSofRMS', 'operationreturngoodsfbsofrms', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemReturnFlowLogistic', 'marketplaceserviceitemreturnflowlogistic', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServiceItemRedistributionReturnsPVZ', 'marketplaceserviceitemredistributionreturnspvz', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceServiceStorage', 'operationmarketplaceservicestorage', 'STORAGE', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceCrossDockServiceWriteOff', 'operationmarketplacecrossdockservicewriteoff', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceMarketingActionCostOperation', 'marketplacemarketingactioncostoperation', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationMarketplaceServicePremiumCashback', 'operationmarketplaceservicepremiumcashback', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'MarketplaceServicePremiumCashbackIndividualPoints', 'marketplaceservicepremiumcashbackindividualpoints', 'PROMOTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationElectronicServicesPromotionInSearch', 'operationelectronicservicespromotioninsearch', 'AD', 1, 1, NOW(), NOW()),
+('OZON', 'OperationSubscriptionPremium', 'operationsubscriptionpremium', 'SUBSCRIPTION', 1, 1, NOW(), NOW()),
+('OZON', 'OperationDefectiveWriteOff', 'operationdefectivewriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationLackWriteOff', 'operationlackwriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('OZON', 'OperationClaim', 'operationclaim', 'REIMBURSEMENT', 1, 1, NOW(), NOW());
+
+-- ---------------------------------------------------------------- 跨境电商：接口令牌刷新互斥
+
+CREATE TABLE ecom_token_lock (
+    lock_key   VARCHAR(64) NOT NULL COMMENT '锁：授权类型 + ID，如 STORE:12',
+    tenant_id  BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    lock_owner VARCHAR(64)          DEFAULT NULL COMMENT '持有者（每次占用随机生成），空闲时为空',
+    lock_until DATETIME             DEFAULT NULL COMMENT '到期时间，持有者异常退出后到期自动失效',
+    PRIMARY KEY (lock_key, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '接口令牌刷新的互斥锁（多线程、多实例同时刷新会互相作废）';
+
+-- ---------------------------------------------------------------- 跨境电商：发货回传自动重试
+
+CREATE TABLE ecom_ship_retry (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id    BIGINT       NOT NULL COMMENT '店铺',
+    order_id    BIGINT       NOT NULL DEFAULT 0 COMMENT '平台订单，合包一次提交的为 0',
+    package_id  BIGINT       NOT NULL DEFAULT 0 COMMENT '包裹，整单回传的为 0',
+    tries       INT          NOT NULL DEFAULT 0 COMMENT '已自动重试的次数',
+    next_time   DATETIME     NOT NULL COMMENT '下次重试时间',
+    message     VARCHAR(255)          DEFAULT NULL COMMENT '最近一次失败的原因',
+    create_time DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_ship_retry (order_id, package_id, tenant_id),
+    KEY idx_ecom_ship_retry_time (next_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发货回传自动重试（成功或停止重试后删除）';
+
 -- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
 CREATE TABLE sys_schema_upgrade (
     script       VARCHAR(128) NOT NULL COMMENT '脚本文件名',
@@ -10148,3 +10282,4 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_05_mcf.s
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_06_vat_invoice.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_07_transparency.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());

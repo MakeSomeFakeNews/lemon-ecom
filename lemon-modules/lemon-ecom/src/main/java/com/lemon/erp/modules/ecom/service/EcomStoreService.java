@@ -49,6 +49,7 @@ public class EcomStoreService {
     private static final BigDecimal DEFAULT_COMMISSION = BigDecimal.valueOf(15);
 
     private final EcomStoreMapper storeMapper;
+    private final EcomCredentialStores credentialStores;
     private final EcomListingMapper listingMapper;
     private final EcomOrderMapper orderMapper;
     private final ScmCustomerService customerService;
@@ -131,6 +132,8 @@ public class EcomStoreService {
     /** 修改：授权信息留空表示不修改；店铺改名时同步客户名称 */
     @Transactional
     public void update(Long id, EcomStore s) {
+        // 锁定后再读取：避免用旧的令牌覆盖同时刷新的新令牌
+        storeMapper.selectCredentialsForUpdate(id);
         EcomStore old = get(id);
         normalize(s);
         if (EcomStoreScope.unrestricted(() -> storeMapper.exists(Wrappers.<EcomStore>lambdaQuery().eq(EcomStore::getCode, s.getCode()).ne(EcomStore::getId, id)))) {
@@ -196,11 +199,10 @@ public class EcomStoreService {
         return merged.isEmpty() ? null : HttpJsonHolder.write(merged);
     }
 
-    /** 调用渠道接口的上下文：解密授权信息，刷新令牌后由框架加密写回 */
+    /** 调用渠道接口的上下文：授权取数据库最新值（s 可能是批量任务开始时查出的），刷新令牌后由框架合并、加密写回 */
     public ConnectorContext context(EcomStore s) {
         requireReal(s);
-        return new ConnectorContext(s, credentials(s), Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(),
-                c -> saveCredentials(s.getId(), c.values()));
+        return context(s, null);
     }
 
     /**
@@ -208,10 +210,7 @@ public class EcomStoreService {
      */
     public ConnectorContext context(EcomStore s, Runnable onSaved) {
         requireReal(s);
-        return new ConnectorContext(s, credentials(s), Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(), c -> {
-            saveCredentials(s.getId(), c.values());
-            onSaved.run();
-        });
+        return new ConnectorContext(s, Integer.valueOf(1).equals(s.getSandbox()), s.getApiBaseUrl(), credentialStores.channel(s.getId(), onSaved));
     }
 
     /** 演示店铺不调用平台接口 */
@@ -231,15 +230,9 @@ public class EcomStoreService {
         return ids.isEmpty() ? List.of() : storeMapper.selectByIds(ids);
     }
 
-    /** 保存授权信息（加密），连接器刷新令牌、OAuth 回调时调用 */
-    public void saveCredentials(Long id, Map<String, String> values) {
-        String json = values == null || values.isEmpty() ? null : HttpJsonHolder.write(values);
-        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getCredentials, cipher.encrypt(json)).eq(EcomStore::getId, id));
-    }
-
-    /** OAuth 授权成功：保存令牌、卖家 ID 和授权时间 */
+    /** OAuth 授权成功：令牌合并到已保存的授权，记录卖家 ID 和授权时间 */
     public void markAuthorized(Long id, Map<String, String> values, String sellerId) {
-        saveCredentials(id, values);
+        credentialStores.changeChannel(id, now -> EcomCredentialStores.merge(now, values));
         storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getAuthorizedTime, LocalDateTime.now())
                 .set(sellerId != null, EcomStore::getSellerId, sellerId).eq(EcomStore::getId, id));
     }

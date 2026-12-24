@@ -47,6 +47,13 @@ public class OrderDraft {
     private Long sourceOrderId;
     private Long sourceTicketId;
     private Long sourceReturnId;
+    /**
+     * 买家已申请取消、平台还没有取消（如 eBay cancelState = IN_PROGRESS）：没有发货的订单挂起，由人工处理。
+     * 连接器每次同步都要如实填写，变回 false 视为申请已撤回或已处理
+     */
+    private boolean cancelRequested;
+    /** 买家填写的取消原因，可为空 */
+    private String cancelRequestReason;
     private List<Line> lines = new ArrayList<>();
 
     @Data

@@ -125,6 +125,10 @@ public class EcomSettlementService {
                             ? Messages.get("ecom.error.fee.rawTypeUnknown", r.getRawType().trim()) : Messages.get("ecom.valid.selectItemType")));
                     continue;
                 }
+                // 平台报告中退款沿用收入的类型名（商品金额、运费）、金额为负
+                if (r.getItemType() == SettlementItemType.ORDER && r.getAmount().signum() < 0) {
+                    r.setItemType(SettlementItemType.REFUND);
+                }
             }
             String key = store.getId() + "|" + r.getSettlementNo().trim();
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
@@ -166,7 +170,10 @@ public class EcomSettlementService {
         s.setSettlementNo(no);
         s.setPeriodStart(rows.stream().map(SettlementImportRow::getPeriodStart).min(Comparator.naturalOrder()).orElse(first.getPeriodStart()));
         s.setPeriodEnd(rows.stream().map(SettlementImportRow::getPeriodEnd).max(Comparator.naturalOrder()).orElse(first.getPeriodEnd()));
-        s.setCurrency(first.getCurrency() == null || first.getCurrency().isBlank() ? store.getCurrency() : first.getCurrency().trim().toUpperCase());
+        if (rows.stream().map(r -> currencyOf(store, r)).distinct().count() > 1) {
+            throw new BizException("ecom.error.settlementCurrencyMixed", no);
+        }
+        s.setCurrency(currencyOf(store, first));
         BigDecimal sales = BigDecimal.ZERO, refund = BigDecimal.ZERO, commission = BigDecimal.ZERO, fulfillment = BigDecimal.ZERO,
                 storage = BigDecimal.ZERO, ad = BigDecimal.ZERO, other = BigDecimal.ZERO, adjustment = BigDecimal.ZERO;
         List<EcomSettlementItem> items = new ArrayList<>();
@@ -218,6 +225,10 @@ public class EcomSettlementService {
         payoutService.createPending(s);
     }
 
+    private static String currencyOf(EcomStore store, SettlementImportRow r) {
+        return StringUtils.hasText(r.getCurrency()) ? r.getCurrency().trim().toUpperCase() : store.getCurrency();
+    }
+
     /**
      * 确认：按平台订单号把佣金、配送费、退款回写到订单；传入收款账户时按结算净额生成收款单，
      * 平台费用（订单收入 − 退款 − 净额）按凭证科目设置生成红字应收（借 费用 / 贷 应收账款，日期为结算周期结束日，见 EcomSettlementFees）并在收款单中冲抵，
@@ -233,18 +244,14 @@ public class EcomSettlementService {
         }
         // 订单可能在导入结算单之后才写入：按当前的订单重新分摊不挂订单的费用，避免与回写到订单的费用重复
         allocationService.allocate(s);
-        Map<String, Map<SettlementItemType.OrderFee, BigDecimal>> fees = new LinkedHashMap<>();
-        for (Map<String, Object> fee : itemMapper.selectOrderFees(id)) {
-            SettlementItemType type = SettlementItemType.valueOf((String) fee.get("itemType"));
-            SettlementItemType.OrderFee col = type.orderFeeColumn();
-            if (col != null) {
-                fees.computeIfAbsent((String) fee.get("platformOrderNo"), k -> new java.util.EnumMap<>(SettlementItemType.OrderFee.class))
-                        .merge(col, dec(fee.get("amount")), BigDecimal::add);
+        Map<String, List<Map<String, Object>>> byOrder = itemMapper.selectOrderFees(id, s.getStoreId()).stream()
+                .collect(Collectors.groupingBy(r -> (String) r.get("platformOrderNo"), LinkedHashMap::new, Collectors.toList()));
+        byOrder.forEach((no, rows) -> {
+            List<EcomOrderService.SettledFee> fees = EcomOrderService.settledFees(rows);
+            if (!fees.isEmpty()) {
+                orderService.applySettlementFees(s.getStoreId(), no, fees);
             }
-        }
-        fees.forEach((no, f) -> orderService.applySettlementFees(s.getStoreId(), no, f.get(SettlementItemType.OrderFee.COMMISSION),
-                f.get(SettlementItemType.OrderFee.FULFILLMENT), f.get(SettlementItemType.OrderFee.REFUND), f.get(SettlementItemType.OrderFee.RETURN_FEE),
-                f.get(SettlementItemType.OrderFee.OTHER)));
+        });
         // 净额不是正数时没有收款：平台费用照常入账，应收余额留待以后的回款冲抵
         boolean collectible = s.getNetBase().signum() > 0;
         Long finId = accountId == null || !collectible ? null : receipt(s, accountId);
@@ -390,10 +397,6 @@ public class EcomSettlementService {
             settlementMapper.update(Wrappers.<EcomSettlement>lambdaUpdate().set(EcomSettlement::getFinSettlementId, null)
                     .eq(EcomSettlement::getId, s.getId()));
         }
-    }
-
-    private static BigDecimal dec(Object v) {
-        return v == null ? null : new BigDecimal(v.toString());
     }
 
     /** 只能删除未确认的结算单 */

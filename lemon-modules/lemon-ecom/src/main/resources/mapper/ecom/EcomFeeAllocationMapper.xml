@@ -12,6 +12,12 @@
         </foreach>
     </insert>
 
+    <delete id="deleteByOrder">
+        DELETE FROM ecom_fee_allocation
+        WHERE store_id = #{storeId}
+          AND settlement_item_id IN (SELECT si.id FROM ecom_settlement_item si WHERE si.platform_order_no = #{orderNo})
+    </delete>
+
     <select id="selectBySettlement" resultType="com.lemon.erp.modules.ecom.entity.EcomFeeAllocation">
         SELECT a.*
         FROM ecom_fee_allocation a

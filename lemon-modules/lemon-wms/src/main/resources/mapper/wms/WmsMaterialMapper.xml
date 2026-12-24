@@ -6,4 +6,11 @@
         SELECT * FROM wms_material WHERE id = #{id} FOR UPDATE
     </select>
 
+    <select id="lockByIds" resultType="java.lang.Long">
+        SELECT id FROM wms_material WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+        FOR UPDATE
+    </select>
+
 </mapper>

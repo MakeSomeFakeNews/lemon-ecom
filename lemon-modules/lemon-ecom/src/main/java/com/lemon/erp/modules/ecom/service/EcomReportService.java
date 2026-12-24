@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 电商看板与利润分析：金额为本位币；按店铺 / SKU 的利润扣除广告花费（广告日报按店铺币种、统计截止日所在月的汇率折算）
+ * 电商看板与利润分析：金额为本位币；按店铺 / SKU 的利润扣除广告花费（广告日报按店铺币种、投放月份的汇率折算）
  */
 @Service
 @RequiredArgsConstructor
@@ -100,7 +100,7 @@ public class EcomReportService {
         List<EcomReports.StoreRow> rows = reportMapper.selectByStore(start(begin), endExclusive(end), storeId);
         Map<Long, BigDecimal> ad = new HashMap<>();
         for (Map<String, Object> m : reportMapper.selectAdSpendByStore(begin, end, storeId)) {
-            ad.put(((Number) m.get("storeId")).longValue(), toBase(m, end));
+            ad.merge(((Number) m.get("storeId")).longValue(), toBase(m), BigDecimal::add);
         }
         for (EcomReports.StoreRow r : rows) {
             r.setAdSpend(ad.getOrDefault(r.getStoreId(), BigDecimal.ZERO));
@@ -114,7 +114,7 @@ public class EcomReportService {
         List<EcomReports.SkuRow> rows = reportMapper.selectBySku(start(begin), endExclusive(end), storeId, keyword);
         Map<String, BigDecimal> ad = new HashMap<>();
         for (Map<String, Object> m : reportMapper.selectAdSpendBySku(begin, end, storeId)) {
-            ad.put(m.get("storeId") + "|" + m.get("sellerSku"), toBase(m, end));
+            ad.merge(m.get("storeId") + "|" + m.get("sellerSku"), toBase(m), BigDecimal::add);
         }
         for (EcomReports.SkuRow r : rows) {
             r.setAdSpend(ad.getOrDefault(r.getStoreId() + "|" + r.getSellerSku(), BigDecimal.ZERO));
@@ -136,12 +136,20 @@ public class EcomReportService {
         return reportMapper.selectFees(begin, end, storeId);
     }
 
-    /** 广告花费折本位币：按统计截止日（为空取今天）所在月的汇率，没有汇率时按 1 */
-    private BigDecimal toBase(Map<String, Object> m, LocalDate end) {
+    /** 广告花费折本位币：按投放月份的汇率（与利润报表一致），没有汇率时报错 */
+    private BigDecimal toBase(Map<String, Object> m) {
         BigDecimal spend = m.get("spend") == null ? BigDecimal.ZERO : new BigDecimal(m.get("spend").toString());
+        if (spend.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
         String currency = (String) m.get("currency");
-        BigDecimal rate = rateProvider.rate(currency, end == null ? LocalDate.now() : end);
-        return Decimals.money(spend.multiply(rate == null ? BigDecimal.ONE : rate));
+        int period = ((Number) m.get("period")).intValue();
+        LocalDate month = LocalDate.of(period / 100, period % 100, 1);
+        BigDecimal rate = rateProvider.rate(currency, month);
+        if (rate == null) {
+            throw new BizException("ecom.error.exchangeRateMissing", currency, month.toString().substring(0, 7));
+        }
+        return Decimals.money(spend.multiply(rate));
     }
 
     static BigDecimal margin(BigDecimal profit, BigDecimal sales) {

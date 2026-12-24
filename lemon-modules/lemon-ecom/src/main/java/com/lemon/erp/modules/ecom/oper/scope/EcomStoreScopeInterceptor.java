@@ -23,7 +23,7 @@ import java.util.stream.Collectors;
 /**
  * 店铺数据权限的 SQL 改写：当前线程设置了 {@link EcomStoreScope} 时，查询中出现的每张带店铺列的电商表都追加
  * {@code 别名.store_id IN (可见店铺)}（主表加在 WHERE，LEFT JOIN 的表加在 ON，子查询同样处理，分页 count 也生效）。
- * 只改写查询；写操作先按 ID 读取（读不到即视为不存在），不在 UPDATE / DELETE 上追加条件。
+ * UPDATE / DELETE 的目标表同样追加，按 ID 直接修改、删除其他店铺的数据不会生效。
  */
 @Component
 public class EcomStoreScopeInterceptor extends DataPermissionInterceptor implements RowFilterInterceptor {
@@ -45,7 +45,9 @@ public class EcomStoreScopeInterceptor extends DataPermissionInterceptor impleme
 
     @Override
     public void beforePrepare(StatementHandler sh, Connection connection, Integer transactionTimeout) {
-        // 只过滤查询
+        if (EcomStoreScope.active() != null) {
+            super.beforePrepare(sh, connection, transactionTimeout);
+        }
     }
 
     static final class Handler implements MultiDataPermissionHandler {

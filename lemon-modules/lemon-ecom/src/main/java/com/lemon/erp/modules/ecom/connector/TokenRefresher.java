@@ -38,6 +38,11 @@ final class TokenRefresher {
      * @param refresh 用 ctx 当前的 refresh_token 请求平台，返回要保存的授权字段
      */
     static void refresh(ConnectorContext ctx, String base, BooleanSupplier valid, Supplier<Map<String, String>> refresh) {
+        // 店铺授权由框架跨线程、跨实例独占并先读取数据库最新值；没有数据库授权的上下文只有下面的进程内串行
+        ctx.refreshToken(valid, () -> refreshLocal(ctx, base, valid, refresh));
+    }
+
+    private static void refreshLocal(ConnectorContext ctx, String base, BooleanSupplier valid, Supplier<Map<String, String>> refresh) {
         DONE.values().removeIf(r -> r.time().plus(KEEP).isBefore(Instant.now()));
         for (int i = 0; i < MAX_HOPS && !valid.getAsBoolean(); i++) {
             String current = ctx.credentials().require("refreshToken");

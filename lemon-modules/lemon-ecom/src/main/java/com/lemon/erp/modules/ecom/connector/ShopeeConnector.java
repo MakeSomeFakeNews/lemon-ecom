@@ -385,6 +385,7 @@ public class ShopeeConnector implements ChannelConnector {
         d.setPaidTime(epochSeconds(o.path("pay_time")));
         d.setShipBy(epochSeconds(o.path("ship_by_date")));
         d.setStatus(status(HttpJson.text(o, "order_status")));
+        d.setCancelRequested("IN_CANCEL".equals(HttpJson.text(o, "order_status")));
         d.setFulfillment(FULFILLED_BY_SHOPEE.equals(HttpJson.text(o, "fulfillment_flag")) ? FulfillmentType.PLATFORM : FulfillmentType.SELLER);
         d.setCurrency(HttpJson.text(o, "currency"));
         d.setBuyerName(HttpJson.text(o, "buyer_username"));

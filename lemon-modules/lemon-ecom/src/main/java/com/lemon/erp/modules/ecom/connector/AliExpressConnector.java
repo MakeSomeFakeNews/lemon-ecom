@@ -226,6 +226,7 @@ public class AliExpressConnector implements ChannelConnector {
         endReasons.add(HttpJson.text(o, "end_reason"));
         endReasons.add(HttpJson.text(detail, "order_end_reason"));
         d.setStatus(status(platformStatus, logistics, endReasons));
+        d.setCancelRequested("IN_CANCEL".equals(platformStatus));
         if (d.getStatus() == EcomOrderStatus.UNSHIPPED) {
             d.setShipBy(time(HttpJson.text(detail, "over_time_left")));
         }

@@ -74,7 +74,7 @@ import java.util.Map;
  * <ul>
  *   <li>RuName 的 accept URL 配置为本系统回调地址后，回调参数（code、state）是否原样带回</li>
  *   <li>getOrders 的 lastmodifieddate 过滤与 offset 上限；FULFILLED_BY_EBAY 订单的识别</li>
- *   <li>买家申请取消（cancelState = IN_PROGRESS）的订单仍为待发货，需要卖家在 eBay 后台处理</li>
+ *   <li>买家申请取消（cancelState = IN_PROGRESS）的订单由框架挂起，需要卖家在 eBay 后台处理</li>
  *   <li>Trading API / 网页刊登的老商品不在 Inventory API 中：拉取商品、回传库存都覆盖不到</li>
  *   <li>ebayCollectAndRemitTaxes 计入订单税额是否符合财务口径（该税由 eBay 代收代缴）</li>
  * </ul>
@@ -248,6 +248,11 @@ public class EbayConnector implements ChannelConnector {
         d.setPlatformOrderNo(HttpJson.text(o, "orderId"));
         d.setOrderTime(time(HttpJson.text(o, "creationDate")));
         d.setStatus(status(o));
+        JsonNode cancel = o.path("cancelStatus");
+        d.setCancelRequested("IN_PROGRESS".equals(HttpJson.text(cancel, "cancelState")));
+        for (JsonNode r : cancel.path("cancelRequests")) {
+            d.setCancelRequestReason(ConnectorJson.firstNonBlank(HttpJson.text(r, "cancelReason"), d.getCancelRequestReason()));
+        }
         d.setCurrency(HttpJson.text(o.path("pricingSummary").path("total"), "currency"));
         for (JsonNode p : o.path("paymentSummary").path("payments")) {
             LocalDateTime paid = time(HttpJson.text(p, "paymentDate"));

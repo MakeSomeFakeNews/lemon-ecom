@@ -284,7 +284,8 @@ public class TikTokShopConnector implements ChannelConnector {
         d.setDeliverBy(epochSeconds(o.path("delivery_due_time")));
         EcomOrderStatus status = status(HttpJson.text(o, "status"));
         // 买家申请取消、等待处理：不能发货，但取消可能被拒绝，不当作已取消
-        d.setStatus(status == EcomOrderStatus.UNSHIPPED && o.path("is_buyer_request_cancel").asBoolean(false) ? EcomOrderStatus.PENDING : status);
+        d.setCancelRequested(status == EcomOrderStatus.UNSHIPPED && o.path("is_buyer_request_cancel").asBoolean(false));
+        d.setStatus(d.isCancelRequested() ? EcomOrderStatus.PENDING : status);
         String fulfillment = HttpJson.text(o, "fulfillment_type");
         d.setFulfillment(fulfillment != null && PLATFORM_FULFILLMENT.contains(fulfillment) ? FulfillmentType.PLATFORM : FulfillmentType.SELLER);
         JsonNode payment = o.path("payment");

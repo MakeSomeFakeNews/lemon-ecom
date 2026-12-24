@@ -143,6 +143,12 @@ public class TemuConnector implements ChannelConnector {
         d.setStatus(status(parent.path("parentOrderStatus").asInt(0), orders.stream().map(o -> o.path("orderStatus").asInt(0)).toList()));
         d.setShipCountry(TemuRegions.country(parent.path("regionId").asLong(0), null));
         d.setNote(labels(parent));
+        for (JsonNode label : parent.path("parentOrderLabel")) {
+            String name = HttpJson.text(label, "name");
+            if (name != null && name.contains("cancel") && name.startsWith("pending_") && label.path("value").asInt(0) == 1) {
+                d.setCancelRequested(true);
+            }
+        }
         boolean cancelled = d.getStatus() == EcomOrderStatus.CANCELLED;
         boolean seller = false;
         boolean partlyCancelled = false;
@@ -327,28 +333,88 @@ public class TemuConnector implements ChannelConnector {
 
     // ---------------------------------------------------------------- 发货
 
-    /** 按订单行回传，支持一张订单分多个包裹部分发货（每个子订单的件数要一次发完，拆开的由平台报错） */
+    /** 按订单行回传，支持一张订单分多个包裹部分发货 */
     @Override
     public boolean partialShipment() {
         return true;
     }
 
+    /** 多张订单合并为一个包裹时必须一次提交，否则第二张订单会报运单号已使用 */
+    @Override
+    public boolean combinedShipment() {
+        return true;
+    }
+
+    /** 同一子订单的件数拆到多个包裹时必须一次提交全部运单号 */
+    @Override
+    public boolean wholeLineShipment() {
+        return true;
+    }
+
     @Override
     public ShipmentResult confirmShipment(ConnectorContext ctx, EcomOrder order, List<EcomOrderItem> items) {
-        if (order.getFulfillment() == FulfillmentType.PLATFORM) {
+        return confirmShipments(ctx, List.of(new ChannelShipment(order, items)));
+    }
+
+    /** 一次提交：每个运单号为一个包裹，包裹中列出各订单的行 */
+    @Override
+    public ShipmentResult confirmShipments(ConnectorContext ctx, List<ChannelShipment> all) {
+        List<ChannelShipment> shipments = all.stream().filter(s -> s.order().getFulfillment() != FulfillmentType.PLATFORM).toList();
+        if (shipments.isEmpty()) {
             return ShipmentResult.skipped("fulfilled by cooperative warehouse");
         }
+        Map<String, Map<String, Object>> packages = new LinkedHashMap<>();
+        Map<String, List<Map<String, Object>>> lines = new LinkedHashMap<>();
+        Set<String> orderNos = new java.util.LinkedHashSet<>();
+        String warehouseId = warehouseId(ctx);
+        for (ChannelShipment s : shipments) {
+            String trackingNo = tracking(s.order());
+            orderNos.add(s.order().getPlatformOrderNo());
+            if (!packages.containsKey(trackingNo)) {
+                Map<String, Object> req = new LinkedHashMap<>();
+                req.put("carrierId", carrierId(ctx, s.order()));
+                req.put("trackingNumber", trackingNo);
+                req.put("selfShippingWarehouseId", warehouseId);
+                req.put("orderSendInfoList", lines.computeIfAbsent(trackingNo, k -> new ArrayList<>()));
+                packages.put(trackingNo, req);
+            }
+            lines.get(trackingNo).addAll(sendLines(s));
+        }
+        Map<String, Object> biz = new LinkedHashMap<>();
+        // 0 整单一个包裹，1 一张订单分多个包裹，2 多张订单合并一个包裹（合并的同时又拆包，文档没有说明，需要真实账号核对）
+        biz.put("sendType", orderNos.size() > 1 ? 2 : packages.size() > 1 || shipments.get(0).order().getShipPackageRef() != null ? 1 : 0);
+        biz.put("sendRequestList", List.copyOf(packages.values()));
+        EcomOrder first = shipments.get(0).order();
+        ShipmentResult ok = ShipmentResult.confirmed(tracking(first), first.getCarrier());
+        try {
+            JsonNode result = TemuApi.call(ctx, "bg.logistics.shipment.v2.confirm", biz);
+            List<String> warnings = new ArrayList<>();
+            result.path("warningMessage").forEach(w -> warnings.add(w.asString()));
+            return warnings.isEmpty() ? ok : ok.withMessage(HttpJson.abbreviate(String.join("; ", warnings)));
+        } catch (BizException e) {
+            // 上次已经提交成功（超时、重复点击）时平台会报错：运单号都已在平台上就视为成功
+            if (shipments.stream().allMatch(s -> trackingOnPlatform(ctx, s.order(), s.items(), tracking(s.order())))) {
+                return ok;
+            }
+            throw e;
+        }
+    }
+
+    private static String tracking(EcomOrder order) {
         if (order.getTrackingNo() == null || order.getTrackingNo().isBlank()) {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "tracking number missing");
         }
-        String trackingNo = order.getTrackingNo().trim();
+        return order.getTrackingNo().trim();
+    }
+
+    private static List<Map<String, Object>> sendLines(ChannelShipment s) {
         List<Map<String, Object>> lines = new ArrayList<>();
-        for (EcomOrderItem it : items) {
+        for (EcomOrderItem it : s.items()) {
             if (it.getPlatformLineId() == null) {
-                throw new BizException("ecom.error.connectorLineIdMissing", order.getPlatformOrderNo());
+                throw new BizException("ecom.error.connectorLineIdMissing", s.order().getPlatformOrderNo());
             }
             Map<String, Object> line = new LinkedHashMap<>();
-            line.put("parentOrderSn", order.getPlatformOrderNo());
+            line.put("parentOrderSn", s.order().getPlatformOrderNo());
             line.put("orderSn", it.getPlatformLineId());
             String[] ids = splitItemId(it.getPlatformItemId());
             if (ids != null) {
@@ -358,28 +424,7 @@ public class TemuConnector implements ChannelConnector {
             line.put("quantity", it.getQty() == null ? 1 : Math.max(1, it.getQty().intValue()));
             lines.add(line);
         }
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("carrierId", carrierId(ctx, order));
-        req.put("trackingNumber", trackingNo);
-        req.put("selfShippingWarehouseId", warehouseId(ctx));
-        req.put("orderSendInfoList", lines);
-        Map<String, Object> biz = new LinkedHashMap<>();
-        // 0 整单一个包裹，1 一张订单分多个包裹
-        biz.put("sendType", order.getShipPackageRef() == null ? 0 : 1);
-        biz.put("sendRequestList", List.of(req));
-        ShipmentResult ok = ShipmentResult.confirmed(trackingNo, order.getCarrier());
-        try {
-            JsonNode result = TemuApi.call(ctx, "bg.logistics.shipment.v2.confirm", biz);
-            List<String> warnings = new ArrayList<>();
-            result.path("warningMessage").forEach(w -> warnings.add(w.asString()));
-            return warnings.isEmpty() ? ok : ok.withMessage(HttpJson.abbreviate(String.join("; ", warnings)));
-        } catch (BizException e) {
-            // 上次已经提交成功（超时、重复点击）时平台会报错：运单号已在平台上就视为成功
-            if (trackingOnPlatform(ctx, order, items, trackingNo)) {
-                return ok;
-            }
-            throw e;
-        }
+        return lines;
     }
 
     private static boolean trackingOnPlatform(ConnectorContext ctx, EcomOrder order, List<EcomOrderItem> items, String trackingNo) {

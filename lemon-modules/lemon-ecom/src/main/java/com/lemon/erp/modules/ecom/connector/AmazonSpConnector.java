@@ -84,8 +84,8 @@ public class AmazonSpConnector implements ChannelConnector {
     private static final int LISTING_PAGE_SIZE = 20;
     private static final int MAX_LISTING_PAGES = 250;
     private static final String ORDERS_PATH = "/orders/2026-01-01/orders";
-    /** 随订单返回的数据：买家、收件人（应用需要有对应的受限角色）、金额、配送 */
-    private static final String ORDER_DATA = "BUYER,RECIPIENT,PROCEEDS,FULFILLMENT";
+    /** 随订单返回的数据：买家、收件人（应用需要有对应的受限角色）、金额、配送、取消申请 */
+    private static final String ORDER_DATA = "BUYER,RECIPIENT,PROCEEDS,FULFILLMENT,CANCELLATION";
     private static final int ORDER_PAGE_SIZE = 100;
     private static final int MAX_ORDER_PAGES = 20;
     /** 本系统提交的多渠道配送单号前缀（sellerFulfillmentOrderId） */
@@ -192,6 +192,11 @@ public class AmazonSpConnector implements ChannelConnector {
         d.setBuyerEmail(HttpJson.text(o.path("buyer"), "buyerEmail"));
         for (JsonNode item : o.path("orderItems")) {
             d.getLines().add(toLine(item));
+            JsonNode request = item.path("cancellation").path("cancellationRequest");
+            if ("BUYER".equalsIgnoreCase(HttpJson.text(request, "requester"))) {
+                d.setCancelRequested(true);
+                d.setCancelRequestReason(ConnectorJson.firstNonBlank(d.getCancelRequestReason(), HttpJson.text(request, "cancelReason")));
+            }
         }
         return d;
     }
