@@ -437,7 +437,7 @@ export default {
     totalCost: 'Total Costs',
     totalQty: 'Total Qty',
     unitLanded: 'Landed Cost per Unit',
-    unitLandedHint: '(inbound freight + duty + other costs) ÷ total quantity (averaged per unit across materials). Calculated on shipping and recalculated when costs are updated; not added to stock cost (the transfer is received at the outgoing cost). When a platform-fulfilled order is shipped out, the latest shipment\'s landed cost per unit of each material in the store × quantity is charged to the order as inbound cost',
+    unitLandedHint: 'Inbound freight + duty + other costs, allocated to materials by the selected method (quantity, weight, volume or value) and divided by quantity. Calculated on shipping and recalculated when costs are updated; not added to stock cost (the transfer is received at the outgoing cost). When a platform-fulfilled order is shipped out, inbound cost is charged to the order from shipment batches on a first-in, first-out basis',
     transferDoc: 'Transfer Document',
     items: 'Shipment Lines',
     noItems: 'Please add line items',
