@@ -540,7 +540,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 沃尔玛 | MP_ITEM feed 发布（异步，定时查询 feed 结果）、PUT /v3/price 改价、DELETE /v3/items 下架；类目填商品类型 |
 | Lazada | category/tree、category/attributes；image/migrate → product/create；price_quantity/update 改价、product/deactivate 下架 |
 | 速卖通 | seller.category.tree.query 类目、product.schema.get 属性；solution.schema.product.instance.post 按同一份 Schema 发布（属性值换成平台值 ID，自定义规格值用 alias，之后平台审核）；batch.product.price.update 改价（带上原有折扣价）、postproduct.redefining.offlineaeproduct 下架 |
-| Temu | 半托管 / 本土店铺：bg.goods.cats.get / bg.goods.attrs.get；bg.goods.image.upload → bg.goods.add；bg.local.goods.sku.list.price.update 改价、bg.local.goods.sale.status.set 下架（全托管不适用） |
+| Temu | 本土店铺：bg.local.goods.cats.get / bg.local.goods.template.get（属性键为 refPid）；bg.local.goods.image.upload、bg.local.goods.spec.id.get（自定义规格值）→ bg.local.goods.add；bg.local.goods.priceorder.change.sku.price 改申报价（生成调价单）、bg.local.goods.sale.status.set 下架（全托管不适用） |
 | Ozon | description-category/tree（类目 > 商品类型，ID 为「类目 ID:类型 ID」）与 attribute；/v3/product/import 发布（异步，定时查询 /v1/product/import/info）；import/prices 改价、product/archive 下架 |
 | 美客多 | domain_discovery 搜索 / categories 浏览、categories/{id}/attributes；POST /items（多变体 variations）+ description 发布；PUT /items 改价、status = paused 下架 |
 | 其他 | 暂不支持从系统刊登与改价（提交时提示），竞品价格手工录入 / 导入 |
