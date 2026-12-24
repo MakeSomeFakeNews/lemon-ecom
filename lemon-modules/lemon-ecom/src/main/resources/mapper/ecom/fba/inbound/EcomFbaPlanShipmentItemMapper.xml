@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.fba.inbound.mapper.EcomFbaPlanShipmentItemMapper">
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_fba_plan_shipment_item (plan_id, shipment_id, seller_sku, fnsku, qty, received_qty, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.planId}, #{i.shipmentId}, #{i.sellerSku}, #{i.fnsku}, #{i.qty}, #{i.receivedQty}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+</mapper>

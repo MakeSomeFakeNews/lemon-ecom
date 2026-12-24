@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.fba.inbound.mapper.EcomFbaPlanItemMapper">
+
+    <select id="selectByPlanId" resultType="com.lemon.erp.modules.ecom.fba.inbound.entity.EcomFbaPlanItem">
+        SELECT i.*, l.title, l.fnsku, l.platform_item_id
+        FROM ecom_fba_plan_item i
+        LEFT JOIN ecom_listing l ON l.id = i.listing_id
+        WHERE i.plan_id = #{planId}
+        ORDER BY i.id
+    </select>
+
+    <insert id="insertBatch">
+        INSERT INTO ecom_fba_plan_item (plan_id, listing_id, seller_sku, qty, prep_owner, label_owner, expiration, lot_code, shipment_plan_item_id, create_time, update_time)
+        VALUES
+        <foreach collection="items" item="i" separator=",">
+            (#{i.planId}, #{i.listingId}, #{i.sellerSku}, #{i.qty}, #{i.prepOwner}, #{i.labelOwner}, #{i.expiration}, #{i.lotCode},
+             #{i.shipmentPlanItemId}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        </foreach>
+    </insert>
+
+</mapper>
