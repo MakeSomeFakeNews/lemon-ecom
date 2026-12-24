@@ -24,6 +24,7 @@
         <a-button v-perm="'ecom:inbound:add'" type="primary" @click="form.openCreate()">
           <template #icon><PlusOutlined /></template>{{ $t('ecomOrder.inbound.addTitle') }}
         </a-button>
+        <BatchActionBar v-if="selectedKeys.length" :count="selectedKeys.length" :actions="batchActions" @clear="selectedKeys = []" />
       </TableToolbar>
 
       <a-table
@@ -33,7 +34,8 @@
         :data-source="list"
         :loading="loading"
         :pagination="pagination"
-        :scroll="{ x: scrollX, y: '100%' }"
+        :row-selection="rowSelection"
+        :scroll="{ x: scrollX + 32, y: '100%' }"
         @change="onTableChange"
       >
         <template #bodyCell="{ column, record }">
@@ -71,15 +73,16 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import { message } from 'ant-design-vue'
-import { DollarOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons-vue'
+import { DollarOutlined, FileProtectOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import SearchForm from '@/components/SearchForm.vue'
 import TableToolbar from '@/components/TableToolbar.vue'
 import DictTag from '@/components/DictTag.vue'
 import StoreSelect from '@/components/ecom/StoreSelect.vue'
+import BatchActionBar from '@/components/ecom/BatchActionBar.vue'
 import DateConfirmModal from '@/components/ecom/DateConfirmModal.vue'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
@@ -159,7 +162,13 @@ const fetchPage = (p) => {
   ecomInboundStatusCounts({ storeId: query.storeId || undefined, keyword: query.keyword || undefined }).then((c) => (counts.value = c || {})).catch(() => {})
   return pageEcomInbound(p)
 }
-const { list, loading, size, pagination, load, search, onTableChange, exportAll } = useTable(fetchPage, query)
+const { list, loading, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll } = useTable(fetchPage, query)
+/** 勾选的货件合并生成一张报关单据（跳转到报关单据页，带上货件） */
+const router = useRouter()
+const batchActions = [
+  { key: 'customs', label: t('ecomCustoms.doc.createTitle'), icon: FileProtectOutlined, perm: 'ecom:customsDoc:add', primary: true,
+    run: () => router.push({ path: '/ecom/customs-doc', query: { inboundIds: selectedKeys.value.join(',') } }) }
+]
 
 /** 已发运未签收：按预计到达提示剩余 / 超期天数 */
 function etaHint(r) {

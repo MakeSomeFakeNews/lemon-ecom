@@ -73,7 +73,8 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CheckOutlined, DeleteOutlined, EditOutlined, RollbackOutlined, SendOutlined, StopOutlined } from '@ant-design/icons-vue'
+import { useRouter } from 'vue-router'
+import { AuditOutlined, CheckOutlined, DeleteOutlined, EditOutlined, RollbackOutlined, SendOutlined, StopOutlined } from '@ant-design/icons-vue'
 import SubPage from '@/components/SubPage.vue'
 import DictTag from '@/components/DictTag.vue'
 import GenerateModal from './GenerateModal.vue'
@@ -90,6 +91,7 @@ const emit = defineEmits(['changed', 'edit'])
 const { t } = useI18n()
 const userStore = useUserStore()
 const can = (perm) => userStore.hasPerm(perm)
+const router = useRouter()
 useDict('ecom_shipment_plan_status', 'ecom_inbound_status')
 
 const itemColumns = [
@@ -175,6 +177,7 @@ const actions = computed(() => {
   if (canCancel(d) && can('ecom:shipmentPlan:confirm')) list.push({ key: 'cancel', label: t('ecomCatalog.plan.cancel'), icon: StopOutlined, danger: true, run: () => cancel(d.id) })
   if (isDraft(d) && can('ecom:shipmentPlan:edit')) list.push({ key: 'edit', label: t('common.action.edit'), icon: EditOutlined, run: () => emit('edit', d) })
   if (isConfirmed(d) && noShipped(d) && can('ecom:shipmentPlan:confirm')) list.push({ key: 'unconfirm', label: t('ecomCatalog.plan.unconfirm'), icon: RollbackOutlined, run: () => unconfirm(d.id) })
+  if ((!noShipped(d) || isConfirmed(d)) && can('ecom:freightRfq:add')) list.push({ key: 'rfq', label: t('ecomRfq.rfq.add'), icon: AuditOutlined, run: () => router.push({ path: '/ecom/freight-rfq', query: { planId: d.id } }) })
   if (isDraft(d) && can('ecom:shipmentPlan:confirm')) list.push({ key: 'confirm', label: t('ecomCatalog.plan.confirm'), icon: CheckOutlined, primary: true, run: () => confirm(d.id) })
   if (isConfirmed(d) && can('ecom:shipmentPlan:generate')) list.push({ key: 'generate', label: t('ecomCatalog.plan.generate'), icon: SendOutlined, primary: true, run: () => generateRef.value.open(d) })
   return list

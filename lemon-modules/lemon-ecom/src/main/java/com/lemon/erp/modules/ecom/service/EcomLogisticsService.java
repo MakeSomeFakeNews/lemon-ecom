@@ -83,6 +83,13 @@ public class EcomLogisticsService {
         return c;
     }
 
+    /** 供应商名下名称相同的启用渠道，没有时为 null */
+    public Long findChannel(Long supplierId, String name) {
+        return channelMapper.selectList(Wrappers.<EcomLogisticsChannel>lambdaQuery().eq(EcomLogisticsChannel::getSupplierId, supplierId)
+                .eq(EcomLogisticsChannel::getName, name).eq(EcomLogisticsChannel::getStatus, EnableStatus.ENABLED)
+                .orderByAsc(EcomLogisticsChannel::getId)).stream().map(EcomLogisticsChannel::getId).findFirst().orElse(null);
+    }
+
     /** 启用的渠道（选择用） */
     public List<EcomLogisticsChannel> options() {
         return channelMapper.selectList(Wrappers.<EcomLogisticsChannel>lambdaQuery()

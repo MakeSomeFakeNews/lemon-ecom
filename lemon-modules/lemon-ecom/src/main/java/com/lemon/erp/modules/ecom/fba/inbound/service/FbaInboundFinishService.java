@@ -178,11 +178,11 @@ public class FbaInboundFinishService {
         });
         if (head == null) {
             return new InboundRequest(p.getStoreId(), s.getConfirmationId(), p.getFromWarehouseId(), p.getToWarehouseId(), null, null, null, null, null,
-                    null, null, null, null, null, null, null, lines, head.getCostAlloc());
+                    null, null, null, null, null, null, null, lines);
         }
         return new InboundRequest(head.getStoreId(), s.getConfirmationId(), head.getFromWarehouseId(), head.getToWarehouseId(), head.getChannelId(),
                 head.getCarrier(), head.getTrackingNo(), head.getShipDate(), head.getEtaDate(), null, null, null, head.getFreight(), head.getDuty(),
-                head.getOtherCost(), head.getRemark(), lines, head.getImportVat());
+                head.getOtherCost(), head.getRemark(), lines, head.getImportVat(), head.getCostAlloc());
     }
 
     private static EcomFbaPlanItem item(Map<String, EcomFbaPlanItem> items, String sku) {

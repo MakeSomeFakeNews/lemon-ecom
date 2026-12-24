@@ -97,7 +97,8 @@
 import { computed, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
-import { DeleteOutlined, DollarOutlined, EditOutlined, ImportOutlined, QuestionCircleOutlined, SendOutlined, StopOutlined } from '@ant-design/icons-vue'
+import { useRouter } from 'vue-router'
+import { AuditOutlined, DeleteOutlined, DollarOutlined, EditOutlined, FileProtectOutlined, ImportOutlined, QuestionCircleOutlined, SendOutlined, StopOutlined } from '@ant-design/icons-vue'
 import SubPage from '@/components/SubPage.vue'
 import DictTag from '@/components/DictTag.vue'
 import { cancelEcomInbound, deleteEcomInbound, getEcomInbound, submitEcomInbound } from '@/api/ecom/inbound'
@@ -117,6 +118,7 @@ const emit = defineEmits(['changed', 'edit', 'costs', 'receive'])
 const { t } = useI18n()
 const userStore = useUserStore()
 const can = (perm) => userStore.hasPerm(perm)
+const router = useRouter()
 
 const itemColumns = [
   { title: t('ecomOrder.common.material'), key: 'material', width: 260 },
@@ -202,6 +204,13 @@ const actions = computed(() => {
   }
   if (canEditCosts(d) && can('ecom:inbound:edit')) {
     list.push({ key: 'costs', label: t('ecomOrder.inbound.costs'), icon: DollarOutlined, run: () => emit('costs', d) })
+  }
+  if (d.status !== InboundStatus.CANCELLED && can('ecom:customsDoc:add')) {
+    list.push({ key: 'customs', label: t('ecomCustoms.doc.createTitle'), icon: FileProtectOutlined, run: () => router.push({ path: '/ecom/customs-doc', query: { inboundIds: d.id } }) })
+  }
+  // 报价可以写回草稿、已发运的货件
+  if ((isDraft(d) || canReceive(d)) && can('ecom:freightRfq:add')) {
+    list.push({ key: 'rfq', label: t('ecomRfq.rfq.add'), icon: AuditOutlined, run: () => router.push({ path: '/ecom/freight-rfq', query: { inboundId: d.id } }) })
   }
   if (isDraft(d) && can('ecom:inbound:ship')) {
     list.push({

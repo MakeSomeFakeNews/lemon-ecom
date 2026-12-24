@@ -422,7 +422,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 商品管理（19，`/product`） | 商品资料（本地商品 `/wms/material`、在线商品、SKU 配对）、刊登定价、产品开发 |
 | 订单管理（20，`/order`） | 订单处理（平台订单、包裹打单、扫描发货、物流跟踪）、售后客服（退货退款、售后工单、买家消息、评价管理、回复模板）、订单设置 |
 | 运营管理（23，`/ops`） | 店铺管理（平台店铺、渠道接入、店铺授权）、广告管理、运营监控（ASIN 监控、促销、运营目标与绩效）、数据分析（电商看板、利润分析、销量统计 / 预测、商品分析） |
-| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划）、FBA、海外仓 |
+| 物流管理（22，`/logistics`） | 头程物流（发货计划、头程货件、物流渠道、FBA 入库计划、物料报关信息、报关单据、出口退税测算、头程询价）、FBA、海外仓 |
 | 供应链（5，`/scm`） | 补货采购（补货建议、采购计划、采购订单 / 入库 / 退货）、1688 采购、批发销售、往来单位、进销存报表 |
 | 财务管理（7，`/fin`） | 平台结算（平台结算、回款对账、费用映射、税务）及原有财务分组 |
 
@@ -857,6 +857,30 @@ public void onOrderApproved(FlowFinishedEvent e) {
 **测试**：`EcomOverseasWarehouseTests`（本地 HTTP 服务模拟谷仓、万邑通、4PX：万邑通 / 4PX 签名由模拟服务重新计算核对、谷仓请求头、授权只写不读与缺少授权的提示；库存同步、差异、盘盈 / 盘亏调整、服务商已没有的 SKU；货件生成入库单、修改装箱、推送报文、部分收货与收货完成后 ERP 签收（定时任务以系统身份执行）；审单规则指定海外仓的订单不能本地打单、推送失败与重推、同步拿到运单号后自动发货回传、已推送的包裹不能直接取消、直接取消与截单；费用去重、计入订单物流成本与利润、未发货的待入账在发货时作为运费、仓租分摊到店铺 SKU 并出现在利润报表的仓储费中；关闭自动同步的账号被库存、出库定时任务跳过而手工同步照常；SKU 映射在库存识别、出库报文、入库明细中的转换与唯一性；退件推送、质检结果同步后 ERP 退货入库与不良品转入不良品仓；海外仓之间调拨的 B2B 出库报文、出库后在途、调入入库单收货后已收货，海外仓到本地仓确认收货，本地仓到海外仓直接在途，取消；入库单少收后按实收入库、差异出库、头程货件记实收、差异处理（确认损耗需原因、找回补收、不能重复处理）；退件少收时退货单按实收生成销售退货；调入本地仓按实收确认收货与调出方损耗；已推送入库单 / 退件单的接口取消、标记已作废、重新生成，已开始收货的不能取消，万邑通退件没有取消接口的提示）。
 
 说明：组合商品按组件物料出库 / 退件（海外仓按物料 SKU 管理库存）；入库单 / 调拨单的「按实收」在 ERP 中表现为「在途调拨整单收货 + 同时差异出入库」，在途存货金额与凭证保持一致。
+
+### 报关资料与货代询价
+
+代码在 `modules/ecom/customs`（报关）和 `modules/ecom/freight`（询价），各自有 `*MapperConfig` 登记 Mapper；前端 `views/ecom/customs-info`、`customs-doc`、`customs-refund`、`freight-rfq` 和免登录页 `views/freight-quote`；语言包 `ecomCustoms.js`、`ecomRfq.js`。单据编号：报关单据 `BGD`（`EcomCustomsDocNos`）、头程询价单 `XJ`（`EcomFreightDocNos`）。
+
+| 功能 | 说明 |
+| --- | --- |
+| 物料报关信息 | `ecom_material_customs`（每个物料一条，不改物料表）+ `ecom_material_customs_dest`（目的国 HS 编码与关税率）。申报单价按**报关单位**，`unit_ratio` 为 1 物料单位等于多少报关单位；净重、毛重按物料单位。可以只保存一部分，生成单据时再检查。Excel 导入按物料编码新增或更新，空单元格保留原值，目的国编码写成一列 `US:8504409550:25;DE:85044090:3.7`；列表导出的列与导入模板相同。有报关信息的物料不能删除 |
+| 报关单据 | `ecom_customs_doc` 及 `_inbound`（货件）、`_item`（商品行）、`_detail`（物料明细）、`_box`（装箱明细）。由一个或多个头程货件生成，计算在 `CustomsDocBuilder`（纯计算）：按 HS 编码 + 中文品名合并（报关单位、原产国不同时不能相加，分开列）；净重 = 数量 × 单件净重；毛重取各箱毛重，混装箱按箱内物料的重量占比分摊，箱数计入占比最大的一行；没有装完箱或有箱没填毛重时取货件表头并给出提示；申报币种不同的按当月记账汇率折算。`POST /ecom/customs-doc/preview` 返回缺少资料的物料和字段，缺少时不能生成。**保存的是快照**，之后修改资料、货件不影响，草稿可「重新取数」。一个货件只能在一张未取消的单据中。状态 `CustomsStatus`：草稿 → 已申报 → 已放行，已申报可退回草稿，草稿、已申报可取消 |
+| 打印与导出 | 报关草单 `ecom.customsDeclaration`、商业发票 `ecom.commercialInvoice`、出口装箱单 `ecom.exportPackingList`、申报要素表 `ecom.declareElements`，都由 `customs-doc/customsPrint.js` 从同一份快照组装；导出 Excel 为一个文件、每种单据一个工作表（`utils/excel.js` 的 `writeWorkbook`） |
+| 出口退税测算 | `GET /ecom/customs-doc/refund`：按申报日期统计已申报、已放行的单据，可退税额 = 数量 × 不含税采购单价 × 退税率（快照）。采购单价取申报日期前（最早到统计起始日前一年）已勾稽增值税专用发票的采购入库均价（`RefundBasis.INVOICE`），没有时用物料参考成本并标注（`REF_COST`）；缺成本或退税率的物料不计入。只供参考，不做申报 |
+| 货代询价 | `ecom_freight_rfq`（询价单）、`ecom_freight_rfq_supplier`（物流商与报价链接）、`ecom_freight_quote`（报价）。由头程货件 / 发货计划带出或手工填写，货物性质按物料的带电、带磁自动带出。状态 `FreightRfqStatus`：草稿 → 询价中（生成链接，货物信息不能再改，可以追加物流商、调整截止时间）→ 已选定；未选定前可取消 |
+| 比价与写回 | `EcomFreightQuoteService`：计费重按 `FreightChargeMode`（毛重；体积重与毛重取大；整票），总价 = 单价 × 计费重 + 附加费，按当月汇率折算本位币；没有汇率的报价排在最后、不能选定。选定时固定计费重、汇率、总价。写回调用 `EcomInboundService.applyFreight`：更新运费、承运商、物流渠道（不选时按供应商 + 渠道名匹配），草稿直接更新，已发运的按补录费用重新分摊单件头程成本；一张询价单只写回一个货件，写回后不能撤销选定 |
+
+**免登录报价接口** `/ecom/public/freight-quote`（GET 查看、PUT 提交，`SecurityConfig` 放行），改动时注意：
+
+- 令牌为 `SecureRandom` 32 字节，明文只在生成时返回一次，库中只存 SHA-256；页面地址为 `/freight-quote#令牌`，放在 `#` 之后、请求时走 `X-Quote-Token` 请求头，不进访问日志、Referer 和操作日志。链接在截止时间后 3 天失效，可撤销、重新生成（原链接失效）。
+- 格式不对、不存在、过期、撤销、租户停用一律返回 `ecom.error.freight.linkInvalid`。按哈希跨租户查找（只取租户与 ID）后，用 `TenantContext.callAs` 进入所属租户，再由 `EcomStoreScope.unrestricted` 排除访问者自己登录状态的影响。
+- 返回 `FreightViews.PublicRfq`：不含店铺、来源单据、内部备注、其他物流商和选定结果；内部代录的报价也不显示给物流商。新增字段时先确认可以对外。
+- `FreightPublicGuard`：每个 IP 每分钟 120 次请求、20 次提交（按实例计数），请求体不超过 64 KB；每个物流商最多 10 个渠道报价。保存时锁定询价单，与选定、取消互斥。
+
+数据权限：询价单按来源单据的店铺过滤，手工询价（没有店铺）都可见；报关单据可以跨店铺，包含不可见店铺的货件时整张不可见（`ecom_customs_doc_inbound.owner_store_id`）。
+
+权限：`ecom:customsInfo:list/add/edit/remove/import`、`ecom:customsDoc:list/add/edit/remove/declare`（申报、放行、退回、取消）、`ecom:customsRefund:list`、`ecom:freightRfq:list/add/edit/remove/invite/quote/award/apply`。测试 `EcomCustomsTests`、`EcomFreightRfqTests`。
 
 ### 演示数据
 

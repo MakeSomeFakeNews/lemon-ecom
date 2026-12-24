@@ -33,6 +33,13 @@ const constantRoutes = [
     meta: { title: t('route.imLogin') }
   },
   {
+    // 物流商填写头程报价：免登录，令牌在 # 之后（不会发送到服务器日志）
+    path: '/freight-quote',
+    name: 'FreightQuote',
+    component: () => import('@/views/freight-quote/index.vue'),
+    meta: { title: t('route.freightQuote') }
+  },
+  {
     path: '/',
     name: LAYOUT_NAME,
     component: BasicLayout,
@@ -109,10 +116,10 @@ function menusToRoutes(menus, parentPath = '', routes = []) {
   return routes
 }
 
-/** 免登录的页面：登录页、钉钉 / 企业微信 / 飞书的授权回调页和免登入口 */
-const WHITE_LIST = ['/login', '/im-callback', '/im-login']
-/** 已登录时也不加载菜单和路由的页面：回调页、免登入口自行处理登录（令牌可能已过期） */
-const BARE_PAGES = ['/im-callback', '/im-login']
+/** 免登录的页面：登录页、钉钉 / 企业微信 / 飞书的授权回调页和免登入口、物流商报价页 */
+const WHITE_LIST = ['/login', '/im-callback', '/im-login', '/freight-quote']
+/** 已登录时也不加载菜单和路由的页面：回调页、免登入口自行处理登录（令牌可能已过期），报价页不使用登录状态 */
+const BARE_PAGES = ['/im-callback', '/im-login', '/freight-quote']
 
 router.beforeEach(async (to) => {
   const userStore = useUserStore()

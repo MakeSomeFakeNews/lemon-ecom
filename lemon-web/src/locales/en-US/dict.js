@@ -1426,4 +1426,73 @@ export default {
     'SHIPMENT_PLAN': 'Shipment Plan', // 发货计划
     'INBOUND': 'First-leg Shipment', // 头程货件
   },
+  // 报关单据状态
+  ecom_customs_status: {
+    'DRAFT': 'Draft', // 草稿
+    'DECLARED': 'Declared', // 已申报
+    'RELEASED': 'Released', // 已放行
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 报关品牌类型
+  ecom_customs_brand_type: {
+    'NONE': 'No Brand', // 无品牌
+    'DOMESTIC_OWN': 'Own Domestic Brand', // 境内自主品牌
+    'DOMESTIC_ACQUIRED': 'Acquired Domestic Brand', // 境内收购品牌
+    'OVERSEAS_OEM': 'Overseas Brand (OEM)', // 境外品牌（贴牌生产）
+    'OVERSEAS_OTHER': 'Overseas Brand (Other)', // 境外品牌（其他）
+  },
+  // 出口享惠情况
+  ecom_export_preference: {
+    'NO': 'No Preference', // 不享惠
+    'YES': 'Preference Applied', // 享惠
+    'UNCERTAIN': 'Uncertain', // 不能确定
+    'NOT_APPLICABLE': 'Not Applicable', // 不适用
+  },
+  // 贸易方式
+  ecom_trade_mode: {
+    '0110': 'General Trade 0110', // 一般贸易 0110
+    '9710': 'Cross-border B2B 9710', // 跨境电商 B2B 直接出口 9710
+    '9810': 'Overseas Warehouse 9810', // 跨境电商出口海外仓 9810
+    '9610': 'Cross-border Retail 9610', // 跨境贸易电子商务 9610
+    '1039': 'Market Procurement 1039', // 市场采购 1039
+  },
+  // 成交方式
+  ecom_deal_term: {
+    'FOB': 'FOB', // FOB
+    'CIF': 'CIF', // CIF
+    'CFR': 'C&F', // C&F
+    'EXW': 'EXW', // EXW
+  },
+  // 货物性质
+  ecom_cargo_nature: {
+    'GENERAL': 'General Cargo', // 普货
+    'BATTERY': 'With Battery', // 带电
+    'MAGNETIC': 'Magnetic', // 带磁
+    'LIQUID': 'Liquid / Powder / Paste', // 液体 / 粉末 / 膏体
+    'SENSITIVE': 'Sensitive', // 敏感货
+  },
+  // 头程询价状态
+  ecom_freight_rfq_status: {
+    'DRAFT': 'Draft', // 草稿
+    'INQUIRING': 'Inquiring', // 询价中
+    'AWARDED': 'Awarded', // 已选定
+    'CANCELLED': 'Cancelled', // 已取消
+  },
+  // 物流商报价状态
+  ecom_freight_rfq_supplier_status: {
+    'PENDING': 'Not Sent', // 未发出
+    'INVITED': 'Awaiting Quote', // 待报价
+    'QUOTED': 'Quoted', // 已报价
+  },
+  // 头程计费方式
+  ecom_freight_charge_mode: {
+    'PER_KG': 'Per kg (Gross)', // 按毛重 kg
+    'PER_VOLUME_KG': 'Volumetric (Greater of Gross)', // 按体积重（与毛重取大）
+    'PER_SHIPMENT': 'Per Shipment', // 整票
+  },
+  // 报价来源
+  ecom_freight_quote_source: {
+    'PORTAL': 'Forwarder', // 物流商填写
+    'INTERNAL': 'Entered Internally', // 内部代录
+  },
 }
