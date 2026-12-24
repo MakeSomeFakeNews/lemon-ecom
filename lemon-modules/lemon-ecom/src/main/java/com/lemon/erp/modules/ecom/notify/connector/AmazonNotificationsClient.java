@@ -25,7 +25,7 @@ import java.util.Map;
  * <p>
  * 按亚马逊公开模型与文档实现，尚未用真实账号联调。需要真实账号核对：
  * <ul>
- *   <li>REPORT_PROCESSING_FINISHED 的 payloadVersion：文档标注为 1.0，报文示例中为 2020-09-04，这里订阅用 1.0</li>
+ *   <li>REPORT_PROCESSING_FINISHED、FEED_PROCESSING_FINISHED 的 payloadVersion：文档标注为 1.0，报文示例中为 2020-09-04，这里订阅用 1.0</li>
  *   <li>FULFILLMENT_ORDER_STATUS（报文 2026-07-04 版）对经 Fulfillment Outbound 2020-07-01 版创建的配送单是否同样推送，order.orderId 是否为提交的订单号</li>
  *   <li>createDestination 要求队列的访问策略已允许亚马逊的主体 437568002678 发送消息（sqs:SendMessage、sqs:GetQueueAttributes），没有时的报错内容</li>
  * </ul>

@@ -1311,6 +1311,7 @@ export default {
     'FBA_INVENTORY_AVAILABILITY_CHANGES': 'FBA Inventory Changed', // FBA 库存变化
     'LISTINGS_ITEM_STATUS_CHANGE': 'Listing Status Changed', // 商品状态变化
     'FULFILLMENT_ORDER_STATUS': 'Fulfillment Status Changed', // 配送状态变化
+    'FEED_PROCESSING_FINISHED': 'Feed Processed', // 文件处理完成
   },
   // 通知处理状态
   ecom_amz_notification_status: {
@@ -1334,5 +1335,18 @@ export default {
     'STANDARD': 'Standard', // 标准
     'EXPEDITED': 'Expedited', // 加急
     'PRIORITY': 'Priority', // 优先
+  },
+  // VAT 发票类型
+  ecom_vat_invoice_type: {
+    'INVOICE': 'Invoice', // 发票
+    'CREDIT_NOTE': 'Credit Note', // 贷项发票
+  },
+  // VAT 发票上传状态
+  ecom_vat_upload_status: {
+    'NONE': 'Not Uploaded', // 未上传
+    'PENDING': 'Queued', // 待上传
+    'SUBMITTED': 'Processing', // 处理中
+    'DONE': 'Uploaded', // 已上传
+    'FAILED': 'Failed', // 失败
   },
 }

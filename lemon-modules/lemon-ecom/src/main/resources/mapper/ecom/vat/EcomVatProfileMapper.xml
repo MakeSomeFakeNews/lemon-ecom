@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.vat.mapper.EcomVatProfileMapper">
+
+    <select id="selectViews" resultType="com.lemon.erp.modules.ecom.vat.entity.EcomVatProfile">
+        SELECT p.*, s.name AS store_name
+        FROM ecom_vat_profile p
+        LEFT JOIN ecom_store s ON s.id = p.store_id
+        ORDER BY p.marketplace, p.id
+    </select>
+
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.ecom.vat.entity.EcomVatProfile">
+        SELECT * FROM ecom_vat_profile WHERE id = #{id} FOR UPDATE
+    </select>
+
+</mapper>

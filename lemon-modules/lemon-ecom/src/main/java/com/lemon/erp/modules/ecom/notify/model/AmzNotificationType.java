@@ -15,6 +15,8 @@ public enum AmzNotificationType {
     ANY_OFFER_CHANGED("1.0", false, true),
     /** 报告完成：立即取回报告 */
     REPORT_PROCESSING_FINISHED("1.0", false, false),
+    /** Feed 处理完成：立即取回 VAT 发票上传等的结果 */
+    FEED_PROCESSING_FINISHED("1.0", false, false),
     /** FBA 库存变化：更新平台仓库存快照 */
     FBA_INVENTORY_AVAILABILITY_CHANGES("1.0", false, true),
     /** 在线商品状态变化：亚马逊只投递到 EventBridge，需要在 AWS 中建规则转发到队列 */

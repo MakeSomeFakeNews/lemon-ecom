@@ -879,6 +879,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | ORDER_CHANGE | `EcomSyncService.sync` 增量同步：同一批每个店铺只同步一次，距离上次同步不到 3 分钟时推迟（searchOrders 限速），事件之后已同步过的不再同步 |
 | ANY_OFFER_CHANGED | 写竞品价格快照（`EcomCompetitorPriceService.saveApi`），更新 ASIN 监控的卖家数、售价，卖家数增加时按跟卖预警 |
 | REPORT_PROCESSING_FINISHED | 立即 `AmzReportService.poll`，非本系统创建的报告忽略 |
+| FEED_PROCESSING_FINISHED | 立即查询 VAT 发票上传的结果，非本系统提交的忽略 |
 | FBA_INVENTORY_AVAILABILITY_CHANGES | 按站点更新平台仓库存快照和 FBA 库存健康的数量 |
 | LISTINGS_ITEM_STATUS_CHANGE | 更新在线商品状态 |
 | FULFILLMENT_ORDER_STATUS | 立即同步对应的多渠道配送单 |
@@ -895,6 +896,16 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - **库存与费用**：库存只在包裹发货时从平台仓扣减一次，待打单的包裹占用平台仓的空闲库存。亚马逊把配送单也列为一张订单（销售渠道 NON_AMAZON），提交的订单号带前缀 `LMCF-`，`AmazonSpConnector` 拉取订单时按卖家订单号识别并跳过，不会再次导入出库。预估费用折算本位币后作为包裹运费计入订单物流成本；亚马逊结算中的实际配送费记在亚马逊店铺名下，不会自动冲减预估数。
 - **拦截**：`McfPackageGuard` 在打单、填写运单号、取消、合并、拆分、改发货仓前检查，已提交的包裹要先取消配送单。订单被买家或本地取消、包裹随之取消时，下次同步自动请求亚马逊取消。
 - **同步**：定时任务 `ecom.mcfSync` 每 15 分钟，或收到 `FULFILLMENT_ORDER_STATUS` 通知时。亚马逊拆成多个包裹时，包裹用第一个运单号，全部运单号记在配送单上；只配送了一部分（CompletePartialled）的为「需人工处理」，可按整单发货或结束配送单。
+
+### VAT 发票
+
+代码在 `ecom/vat`，接口 `/ecom/vat-invoice`，页面 `views/ecom/vat-invoice`（菜单「财务管理 → 平台结算 → VAT 发票」，权限 `ecom:vatInvoice:*`），语言包 `ecomVat.js`。
+
+- **卖家税号**（`ecom_vat_profile`）：按站点维护税号、开票名称地址和发票号前缀，店铺主体不同时可为店铺单独维护（优先于站点通用的）。发票号 = 前缀 + 6 位流水，在开票事务中对税号行加锁取号，回滚时流水一起回退，保证连续；流水号只能改大，前缀不能与其他税号信息相同。
+- **开票**（`VatInvoiceService`）：订单已发货、税种为 VAT / GST、不是平台代扣代缴（代扣代缴的由平台开票）。税率、税额取订单上的税务字段，口径同 `EcomOrderTax`、不扣退款；明细按各行（商品 + 运费 + 税 − 优惠）的比例分摊，尾差放在最后一行。一张订单只开一张发票，买卖双方、金额、明细存快照，开票后不能修改、删除；退款开贷项发票，合计不超过发票金额。
+- **PDF**（`VatInvoicePdf`）：内容固定为英文，第一次生成后存到附件目录，下载、上传用同一份。服务端生成 PDF 用契约 `framework/print/PdfPrinter`（system 模块的 `JasperPdfPrinter` 实现，走 `PrintService` 的默认版式，平台可为模板标识 `ecom.vatInvoice` 上传 JRXML）；PDF 字体没有多数带变音符号的欧洲字母，会替换为拉丁转写（ä → ae、ł → l）。发票不经过前端组装，因此不在 `PRINT_TYPES` 中登记，「打印模板」的字段、列设置对它不生效。
+- **上传**（`VatUploadService`，定时任务 `ecom.vatUpload` 每 2 分钟）：只有亚马逊欧洲站可用，应用需要「税务发票」受限角色。Feed 类型 `UPLOAD_VAT_INVOICE`，发票信息放在 `feedOptions`（`metadata:OrderId`、`metadata:InvoiceNumber`、`metadata:DocumentType`，贷项发票另需 `metadata:TransactionId`，取自 VAT 发票数据报告的 transaction-id 列，需人工填写）；不传金额，避免与亚马逊的计算差一分被拒绝。每张间隔 3 秒，轮询处理报告后记录结果，收到 `FEED_PROCESSING_FINISHED` 通知时立即查询。
+- **通用 Feeds 客户端**：`ecom/feed/AmazonFeedsClient`（Feeds API 2021-06-30），提交内容、查询状态、下载处理报告，其他 Feed 类型直接使用。
 
 ## 财务管理
 

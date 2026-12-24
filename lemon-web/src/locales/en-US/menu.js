@@ -691,4 +691,9 @@ export default {
   631: 'Multi-Channel Fulfillment', // 多渠道配送
   6310: 'Submit / Sync Fulfillment', // 提交 / 同步配送
   6311: 'Cancel / Handle Exceptions', // 取消 / 处理异常
+  // VAT 发票
+  632: 'VAT Invoices', // VAT 发票
+  6320: 'Issue Invoices / Credit Notes', // 开票 / 贷项发票
+  6321: 'Upload to Amazon', // 上传到亚马逊
+  6322: 'Manage Seller VAT Numbers', // 维护卖家税号
 }

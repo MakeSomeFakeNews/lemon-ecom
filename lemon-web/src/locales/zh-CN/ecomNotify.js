@@ -44,6 +44,7 @@ export default {
     ORDER_CHANGE: '自动增量同步订单，同一店铺的多条合并、间隔至少 3 分钟',
     ANY_OFFER_CHANGED: '更新竞品价格，并在卖家数增加时提醒跟卖（每 5 分钟最多一条）',
     REPORT_PROCESSING_FINISHED: '报告生成后立即取回，不用等待轮询',
+    FEED_PROCESSING_FINISHED: '上传 VAT 发票等处理完成后立即取回结果',
     FBA_INVENTORY_AVAILABILITY_CHANGES: '更新平台仓库存和 FBA 库存健康的数量',
     LISTINGS_ITEM_STATUS_CHANGE: '更新在线商品的在售、下架状态',
     FULFILLMENT_ORDER_STATUS: '多渠道配送的状态变化时立即同步，取回运单号'

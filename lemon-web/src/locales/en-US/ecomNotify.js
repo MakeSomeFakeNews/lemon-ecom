@@ -44,6 +44,7 @@ export default {
     ORDER_CHANGE: 'Runs an incremental order sync; changes of a store are merged, at least 3 minutes apart',
     ANY_OFFER_CHANGED: 'Updates competitor prices and alerts when a new seller joins (at most one per 5 minutes)',
     REPORT_PROCESSING_FINISHED: 'Downloads a report as soon as it is ready',
+    FEED_PROCESSING_FINISHED: 'Retrieves the result of uploads such as VAT invoices as soon as they are processed',
     FBA_INVENTORY_AVAILABILITY_CHANGES: 'Updates platform stock and FBA inventory health quantities',
     LISTINGS_ITEM_STATUS_CHANGE: 'Updates whether a listing is active or inactive',
     FULFILLMENT_ORDER_STATUS: 'Syncs a multi-channel fulfillment order as soon as its status changes'

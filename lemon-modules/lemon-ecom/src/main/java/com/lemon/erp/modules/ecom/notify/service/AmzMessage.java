@@ -64,6 +64,10 @@ public record AmzMessage(String notificationId, AmzNotificationType type, String
                 p = pick(p, "ReportProcessingFinishedNotification");
                 key = text(p, "ReportId");
             }
+            case FEED_PROCESSING_FINISHED -> {
+                p = pick(p, "FeedProcessingFinishedNotification");
+                key = text(p, "FeedId");
+            }
             case FBA_INVENTORY_AVAILABILITY_CHANGES -> key = text(p, "SKU");
             case LISTINGS_ITEM_STATUS_CHANGE -> {
                 marketplace = text(p, "MarketplaceId");

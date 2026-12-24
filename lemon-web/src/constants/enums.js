@@ -205,6 +205,7 @@ export const AmzNotificationType = Object.freeze({
   ORDER_CHANGE: 'ORDER_CHANGE', // 订单变化
   ANY_OFFER_CHANGED: 'ANY_OFFER_CHANGED', // 报价变化
   REPORT_PROCESSING_FINISHED: 'REPORT_PROCESSING_FINISHED', // 报告完成
+  FEED_PROCESSING_FINISHED: 'FEED_PROCESSING_FINISHED', // Feed 处理完成
   FBA_INVENTORY_AVAILABILITY_CHANGES: 'FBA_INVENTORY_AVAILABILITY_CHANGES', // FBA 库存变化
   LISTINGS_ITEM_STATUS_CHANGE: 'LISTINGS_ITEM_STATUS_CHANGE', // 在线商品状态变化
   FULFILLMENT_ORDER_STATUS: 'FULFILLMENT_ORDER_STATUS', // 多渠道配送状态变化
@@ -2117,6 +2118,21 @@ export const TradeKind = Object.freeze({
   PURCHASE_RETURN: 'PURCHASE_RETURN',
   SALES_OUT: 'SALES_OUT',
   SALES_RETURN: 'SALES_RETURN',
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatInvoiceType（字典 ecom_vat_invoice_type） */
+export const VatInvoiceType = Object.freeze({
+  INVOICE: 'INVOICE', // 发票
+  CREDIT_NOTE: 'CREDIT_NOTE', // 贷项发票
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatUploadStatus（字典 ecom_vat_upload_status） */
+export const VatUploadStatus = Object.freeze({
+  NONE: 'NONE', // 未上传
+  PENDING: 'PENDING', // 待上传
+  SUBMITTED: 'SUBMITTED', // 处理中
+  DONE: 'DONE', // 已上传
+  FAILED: 'FAILED', // 上传失败
 })
 
 /** com.lemon.erp.modules.fin.model.VoucherSource（字典 fin_voucher_source） */
