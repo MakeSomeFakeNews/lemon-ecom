@@ -64,8 +64,14 @@ public final class Ali1688Models {
      *
      * @param totalAmount 订单总额（元，含运费）
      * @param postFee     运费（元）
+     * @param failed      没有下单成功的商品（其余商品已经下单）
+     * @param otherOrderIds 1688 把一次下单拆成多笔时，其余的订单号
      */
-    public record CreatedOrder(String orderId, BigDecimal totalAmount, BigDecimal postFee) {
+    public record CreatedOrder(String orderId, BigDecimal totalAmount, BigDecimal postFee, List<FailedCargo> failed, List<String> otherOrderIds) {
+    }
+
+    /** 下单失败的商品与原因 */
+    public record FailedCargo(String offerId, String specId, String message) {
     }
 
     /** 物流单 */

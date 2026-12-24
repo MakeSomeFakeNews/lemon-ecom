@@ -13,7 +13,7 @@ import java.util.Set;
  * 店铺的渠道接口授权（JSON 对象，键值随平台不同）。
  * <ul>
  *   <li>亚马逊 SP-API：region（NA / EU / FE）、marketplaceId、clientId、clientSecret、refreshToken</li>
- *   <li>速卖通开放平台：appKey、appSecret、accessToken</li>
+ *   <li>速卖通开放平台：appKey、appSecret，accessToken、refreshToken 由授权写入</li>
  * </ul>
  */
 public record StoreCredentials(Map<String, String> values) {

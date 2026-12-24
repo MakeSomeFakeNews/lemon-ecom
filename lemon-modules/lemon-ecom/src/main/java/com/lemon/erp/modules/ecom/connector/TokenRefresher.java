@@ -2,6 +2,7 @@ package com.lemon.erp.modules.ecom.connector;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -51,7 +52,8 @@ final class TokenRefresher {
                     }
                 }
                 Map<String, String> fields = refresh.get();
-                DONE.put(key, new Refreshed(Map.copyOf(fields), Instant.now()));
+                // 字段值可能为空（清除旧值），不能用 Map.copyOf
+                DONE.put(key, new Refreshed(new HashMap<>(fields), Instant.now()));
                 ctx.updateCredentials(fields);
                 return;
             }
