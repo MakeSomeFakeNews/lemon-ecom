@@ -129,7 +129,10 @@ public class EcomSyncService {
                 ChannelConnector connector = connector(store);
                 OAuthResult result = connector.exchangeCode(storeService.context(store), params, p.redirectUri());
                 storeService.markAuthorized(store.getId(), result.credentials(), result.sellerId());
-                writeLog(store.getId(), SyncType.AUTH, MANUAL, start, true, 0, 0, 0, null);
+                // 刷新令牌只能用一次的平台，两个店铺授权同一账号会互相作废
+                List<String> same = storeService.sameSeller(store, result.sellerId());
+                writeLog(store.getId(), SyncType.AUTH, MANUAL, start, true, 0, 0, 0, same.isEmpty() ? null
+                        : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.sameSeller", String.join(", ", same)));
                 return store;
             } catch (BizException e) {
                 writeLog(store.getId(), SyncType.AUTH, MANUAL, start, false, 0, 0, 0, e.getMessage());

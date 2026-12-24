@@ -237,6 +237,13 @@ public class EcomStoreService {
                 .set(sellerId != null, EcomStore::getSellerId, sellerId).eq(EcomStore::getId, id));
     }
 
+    /** 同一平台中授权了同一个卖家账号的其他启用店铺（名称） */
+    public List<String> sameSeller(EcomStore store, String sellerId) {
+        return !StringUtils.hasText(sellerId) ? List.of() : EcomStoreScope.unrestricted(() -> storeMapper.selectList(Wrappers.<EcomStore>lambdaQuery()
+                .select(EcomStore::getName).eq(EcomStore::getPlatform, store.getPlatform()).eq(EcomStore::getSellerId, sellerId)
+                .eq(EcomStore::getStatus, EnableStatus.ENABLED).ne(EcomStore::getId, store.getId()))).stream().map(EcomStore::getName).toList();
+    }
+
     /** 记录最近一次同步失败的原因（成功时清空） */
     public void markSyncMessage(Long id, String message) {
         String m = message == null || message.length() <= 500 ? message : message.substring(0, 500);

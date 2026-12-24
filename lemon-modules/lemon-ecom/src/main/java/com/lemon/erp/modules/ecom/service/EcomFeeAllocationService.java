@@ -3,6 +3,7 @@ package com.lemon.erp.modules.ecom.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.common.util.Decimals;
+import com.lemon.erp.modules.ecom.connector.AmazonSpConnector;
 import com.lemon.erp.modules.ecom.entity.EcomFeeAllocation;
 import com.lemon.erp.modules.ecom.entity.EcomSettlement;
 import com.lemon.erp.modules.ecom.entity.EcomSettlementItem;
@@ -54,7 +55,9 @@ public class EcomFeeAllocationService {
         }
         deleteBySettlement(s.getId());
         List<EcomSettlementItem> items = itemMapper.selectUnlinked(s.getId()).stream()
-                .filter(i -> i.getItemType() != null && i.getItemType().allocatable() && Decimals.nz(i.getAmount()).signum() != 0).toList();
+                .filter(i -> i.getItemType() != null && i.getItemType().allocatable() && Decimals.nz(i.getAmount()).signum() != 0)
+                // 多渠道配送费已按预估费用计入原订单的物流成本，再分摊到亚马逊店铺会重复计算
+                .filter(i -> i.getPlatformOrderNo() == null || !i.getPlatformOrderNo().startsWith(AmazonSpConnector.MCF_ORDER_PREFIX)).toList();
         if (items.isEmpty()) {
             return 0;
         }

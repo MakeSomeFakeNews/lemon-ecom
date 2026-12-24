@@ -105,6 +105,13 @@
                 autocomplete="new-password"
                 :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined"
               />
+              <a-select
+                v-else-if="f.options?.length"
+                v-model:value="form.fields[f.key]"
+                :options="f.options"
+                allow-clear
+                :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined"
+              />
               <a-input v-else v-model:value="form.fields[f.key]" :placeholder="credentialKeys.includes(f.key) ? $t('ecom.hub.form.keepPh') : undefined">
                 <template v-if="credentialKeys.includes(f.key)" #suffix>
                   <span class="sub-text">{{ $t('ecom.hub.form.fieldSet') }}</span>

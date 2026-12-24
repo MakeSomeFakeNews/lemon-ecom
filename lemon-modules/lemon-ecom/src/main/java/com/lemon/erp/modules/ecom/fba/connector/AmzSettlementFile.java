@@ -32,9 +32,9 @@ public record AmzSettlementFile(String settlementId, LocalDate startDate, LocalD
     private static final Pattern SLASHED = Pattern.compile("^(\\d{1,2})[/-](\\d{1,2})[/-](\\d{4})(?:\\D.*)?$");
     private static final String[] DATE_COLUMNS = {"settlement-start-date", "settlement-end-date", "deposit-date", "posted-date", "posted-date-time"};
 
-    /** 一笔明细，line 为文件行号 */
+    /** 一笔明细，line 为文件行号；merchantOrderId 为卖家提交的订单号（多渠道配送单） */
     public record Line(int line, String transactionType, String orderId, String marketplace, String amountType, String description,
-                       BigDecimal amount, LocalDate postedDate, String sku) {
+                       BigDecimal amount, LocalDate postedDate, String sku, String merchantOrderId) {
     }
 
     public BigDecimal lineTotal() {
@@ -68,7 +68,7 @@ public record AmzSettlementFile(String settlementId, LocalDate startDate, LocalD
             }
             LocalDate posted = date(r.text("posted-date"), dayFirst);
             lines.add(new Line(r.line(), r.text("transaction-type"), r.text("order-id"), r.text("marketplace-name"), r.text("amount-type"),
-                    r.text("amount-description"), amount, posted == null ? date(r.text("posted-date-time"), dayFirst) : posted, r.text("sku")));
+                    r.text("amount-description"), amount, posted == null ? date(r.text("posted-date-time"), dayFirst) : posted, r.text("sku"), r.text("merchant-order-id")));
         }
         return new AmzSettlementFile(head.text("settlement-id"), start, end, date(head.text("deposit-date"), dayFirst), total,
                 head.text("currency"), lines);

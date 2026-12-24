@@ -7,6 +7,7 @@ import com.lemon.erp.modules.ecom.connector.ConnectorJson;
 import com.lemon.erp.modules.ecom.connector.ConnectorSigns;
 import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.connector.MercadoLibreConnector;
+import com.lemon.erp.modules.ecom.connector.MercadoLibreGlobal;
 import com.lemon.erp.modules.ecom.model.EcomPlatform;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -35,6 +36,8 @@ import java.util.Set;
  *   <li>改价：PUT /items/{id}（price）；有变体时提交 variations，必须列出全部变体 ID，没有列出的会被平台删除，且同一刊登的各变体价格必须相同
  *       （不同时平台返回错误）。开启了价格自动化的商品不能改价；下架：PUT /items/{id}（status = paused）</li>
  * </ul>
+ * 跨境店铺（Global Selling，授权信息 site = CBT）的发布、改价、下架走另一套接口，见 {@link MercadoLibreGlobalPublish}；类目、属性接口相同（站点 CBT），
+ * 关键字搜索用 GET /marketplace/domain_discovery/search?q=。以下说明只针对本地店铺：
  * 刊登类型取其他参数 listingTypeId（默认 gold_special），运费模式取其他参数 shippingMode（如 me2）。
  * <p>
  * 说明：按公开文档实现，尚未用真实账号联调。需要真实账号联调确认：
@@ -61,11 +64,17 @@ public class MercadoLibrePublishConnector implements PublishConnector {
     }
 
     @Override
+    public String note() {
+        return "ecom.text.pub.note.mercadoLibre";
+    }
+
+    @Override
     public List<PlatformCategory> categories(ConnectorContext ctx, String parentId, String keyword) {
         String site = ctx.credentials().require("site").toUpperCase(Locale.ROOT);
         List<PlatformCategory> out = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
-            for (JsonNode c : get(ctx, "/sites/" + site + "/domain_discovery/search?limit=8&q=" + ConnectorSigns.enc(keyword.trim()))) {
+            for (JsonNode c : get(ctx, (MercadoLibreGlobal.is(ctx) ? "/marketplace/domain_discovery/search?q="
+                    : "/sites/" + site + "/domain_discovery/search?limit=8&q=") + ConnectorSigns.enc(keyword.trim()))) {
                 out.add(new PlatformCategory(HttpJson.text(c, "category_id"), HttpJson.text(c, "category_name"), null, true, HttpJson.text(c, "domain_name")));
             }
         } else if (parentId == null || parentId.isBlank()) {
@@ -91,20 +100,24 @@ public class MercadoLibrePublishConnector implements PublishConnector {
 
     @Override
     public List<PlatformAttribute> attributes(ConnectorContext ctx, String categoryId) {
+        boolean global = MercadoLibreGlobal.is(ctx);
         List<PlatformAttribute> req = new ArrayList<>();
         List<PlatformAttribute> opt = new ArrayList<>();
         for (JsonNode a : get(ctx, "/categories/" + ConnectorSigns.enc(categoryId) + "/attributes")) {
             JsonNode tags = a.path("tags");
-            if (tags.path("read_only").asBoolean(false) || tags.path("hidden").asBoolean(false)) {
+            String id = HttpJson.text(a, "id");
+            if (tags.path("read_only").asBoolean(false)
+                    || tags.path("hidden").asBoolean(false) && !(global && MercadoLibreGlobalPublish.shownWhenHidden(id))) {
                 continue;
             }
             List<String> options = new ArrayList<>();
             for (JsonNode v : a.path("values")) {
                 options.add(HttpJson.text(v, "name"));
             }
-            boolean required = tags.path("required").asBoolean(false) || tags.path("catalog_required").asBoolean(false);
+            boolean required = tags.path("required").asBoolean(false) || tags.path("catalog_required").asBoolean(false)
+                    || global && (tags.path("new_required").asBoolean(false) || MercadoLibreGlobalPublish.packageAttribute(id));
             String type = String.valueOf(HttpJson.text(a, "value_type"));
-            PlatformAttribute pa = new PlatformAttribute(HttpJson.text(a, "id"), HttpJson.text(a, "name"), required,
+            PlatformAttribute pa = new PlatformAttribute(id, HttpJson.text(a, "name"), required,
                     tags.path("multivalued").asBoolean(false) ? PlatformAttribute.MULTI : !options.isEmpty() ? PlatformAttribute.SELECT
                             : "number".equals(type) || "number_unit".equals(type) ? PlatformAttribute.NUMBER : PlatformAttribute.TEXT,
                     options, HttpJson.text(a, "hint"));
@@ -118,6 +131,9 @@ public class MercadoLibrePublishConnector implements PublishConnector {
     public PublishResult publish(ConnectorContext ctx, PublishPayload p) {
         if (p.categoryId() == null) {
             throw new BizException("ecom.error.pub.categoryRequired");
+        }
+        if (MercadoLibreGlobal.is(ctx)) {
+            return new MercadoLibreGlobalPublish(ctx).publish(p);
         }
         JsonNode user = user(ctx);
         String userId = user == null ? null : HttpJson.text(user, "id");
@@ -194,13 +210,7 @@ public class MercadoLibrePublishConnector implements PublishConnector {
 
     /** 按规格定价的新模式：每个规格一个刊登。中途失败时已创建的保留，重新发布时按 SKU 关联 */
     private static PublishResult publishSeparately(ConnectorContext ctx, PublishPayload p, Map<String, JsonNode> existing) {
-        Map<String, String> attributeIds = new LinkedHashMap<>();
-        if (p.skus().stream().anyMatch(s -> !s.variantAttrs().isEmpty())) {
-            for (JsonNode a : get(ctx, "/categories/" + ConnectorSigns.enc(p.categoryId()) + "/attributes")) {
-                attributeIds.put(String.valueOf(HttpJson.text(a, "name")).toLowerCase(Locale.ROOT), HttpJson.text(a, "id"));
-                attributeIds.put(String.valueOf(HttpJson.text(a, "id")).toLowerCase(Locale.ROOT), HttpJson.text(a, "id"));
-            }
-        }
+        Map<String, String> attributeIds = attributeIds(ctx, p);
         Map<String, String> skuIds = new LinkedHashMap<>();
         String url = null;
         List<String> messages = new ArrayList<>();
@@ -229,6 +239,18 @@ public class MercadoLibrePublishConnector implements PublishConnector {
         // 多规格时各规格是独立的刊登，没有共同的父 ID
         return PublishResult.success(p.multiVariant() ? null : skuIds.values().iterator().next(), url, skuIds, Map.of(),
                 messages.isEmpty() ? null : String.join("; ", messages));
+    }
+
+    /** 类目属性的名称、ID（小写）→ ID；没有规格属性时不查 */
+    static Map<String, String> attributeIds(ConnectorContext ctx, PublishPayload p) {
+        Map<String, String> attributeIds = new LinkedHashMap<>();
+        if (p.skus().stream().anyMatch(s -> !s.variantAttrs().isEmpty())) {
+            for (JsonNode a : get(ctx, "/categories/" + ConnectorSigns.enc(p.categoryId()) + "/attributes")) {
+                attributeIds.put(String.valueOf(HttpJson.text(a, "name")).toLowerCase(Locale.ROOT), HttpJson.text(a, "id"));
+                attributeIds.put(String.valueOf(HttpJson.text(a, "id")).toLowerCase(Locale.ROOT), HttpJson.text(a, "id"));
+            }
+        }
+        return attributeIds;
     }
 
     private static JsonNode create(ConnectorContext ctx, Map<String, Object> item) {
@@ -287,7 +309,7 @@ public class MercadoLibrePublishConnector implements PublishConnector {
     }
 
     /** SKU 与条码 */
-    private static List<Map<String, Object>> identity(PublishPayload p, PublishSku s) {
+    static List<Map<String, Object>> identity(PublishPayload p, PublishSku s) {
         List<Map<String, Object>> attrs = new ArrayList<>();
         attrs.add(Map.of("id", "SELLER_SKU", "value_name", s.sellerSku()));
         if (!p.upcExempt() && s.barcode() != null && !s.barcode().isBlank()) {
@@ -297,7 +319,7 @@ public class MercadoLibrePublishConnector implements PublishConnector {
     }
 
     /** 规格属性：类目中有的用属性 ID，没有的为自定义属性（name） */
-    private static List<Map<String, Object>> variantAttributes(PublishSku s, Map<String, String> attributeIds) {
+    static List<Map<String, Object>> variantAttributes(PublishSku s, Map<String, String> attributeIds) {
         Map<String, String> attrs = s.variantAttrs().isEmpty() ? Map.of("Option", ConnectorJson.firstNonBlank(s.variantText(), s.sellerSku())) : s.variantAttrs();
         return attrs.entrySet().stream().map(e -> {
             String id = attributeIds.get(e.getKey().toLowerCase(Locale.ROOT));
@@ -342,7 +364,7 @@ public class MercadoLibrePublishConnector implements PublishConnector {
         return null;
     }
 
-    private static String description(PublishPayload p) {
+    static String description(PublishPayload p) {
         StringBuilder sb = new StringBuilder();
         p.bullets().stream().filter(b -> b != null && !b.isBlank()).forEach(b -> sb.append("- ").append(b.trim()).append('\n'));
         if (p.description() != null) {
@@ -353,12 +375,19 @@ public class MercadoLibrePublishConnector implements PublishConnector {
 
     @Override
     public void offline(ConnectorContext ctx, PublishPayload payload, List<ListingRef> refs) {
+        if (MercadoLibreGlobal.is(ctx)) {
+            new MercadoLibreGlobalPublish(ctx).offline(refs);
+            return;
+        }
         refs.stream().map(ListingRef::productId).filter(id -> id != null && !id.isBlank()).distinct()
                 .forEach(id -> HttpJson.putJson(base(ctx) + "/items/" + ConnectorSigns.enc(id), headers(ctx), Map.of("status", "paused"), PLATFORM));
     }
 
     @Override
     public List<PriceResult> updatePrices(ConnectorContext ctx, List<PriceUpdate> updates) {
+        if (MercadoLibreGlobal.is(ctx)) {
+            return new MercadoLibreGlobalPublish(ctx).updatePrices(updates);
+        }
         List<PriceResult> out = new ArrayList<>();
         Map<String, List<PriceUpdate>> byItem = new LinkedHashMap<>();
         for (PriceUpdate u : updates) {
@@ -399,11 +428,11 @@ public class MercadoLibrePublishConnector implements PublishConnector {
         return HttpJson.get(base(ctx) + path, headers(ctx), PLATFORM);
     }
 
-    private static String base(ConnectorContext ctx) {
+    static String base(ConnectorContext ctx) {
         return PublishSupport.baseUrl(ctx, API, null);
     }
 
-    private static Map<String, String> headers(ConnectorContext ctx) {
+    static Map<String, String> headers(ConnectorContext ctx) {
         return Map.of("Authorization", "Bearer " + ctx.credentials().require("accessToken"), "Accept", "application/json");
     }
 }

@@ -140,7 +140,7 @@ public class EcomListingSyncService {
         for (int i = 0; i < skus.size(); i += QUERY_BATCH) {
             List<String> chunk = skus.subList(i, Math.min(skus.size(), i + QUERY_BATCH));
             listingMapper.selectList(Wrappers.<EcomListing>lambdaQuery()
-                            .select(EcomListing::getId, EcomListing::getSellerSku, EcomListing::getPlatformExtra)
+                            .select(EcomListing::getId, EcomListing::getSellerSku, EcomListing::getPlatformItemId, EcomListing::getPlatformExtra)
                             .eq(EcomListing::getStoreId, store.getId()).in(EcomListing::getSellerSku, chunk))
                     .forEach(l -> existing.put(l.getSellerSku(), l));
         }
@@ -175,9 +175,11 @@ public class EcomListingSyncService {
                 apply(l, d);
                 // 平台附加 ID 与已保存的合并（同名键覆盖），平台这次没有返回时保留原值
                 l.setPlatformExtra(d.extra().isEmpty() ? null : extraJson(mergeExtra(parseExtra(old.getPlatformExtra()), d.extra())));
+                // 平台商品 ID 变了（如平台把多规格商品拆成独立商品）：平台没有返回父商品时清掉原来的，否则会拼出错误的 ID
+                boolean itemChanged = l.getPlatformItemId() != null && !l.getPlatformItemId().equals(old.getPlatformItemId());
                 listingMapper.update(Wrappers.<EcomListing>lambdaUpdate()
                         .set(l.getPlatformItemId() != null, EcomListing::getPlatformItemId, l.getPlatformItemId())
-                        .set(l.getParentItemId() != null, EcomListing::getParentItemId, l.getParentItemId())
+                        .set(l.getParentItemId() != null || itemChanged, EcomListing::getParentItemId, l.getParentItemId())
                         .set(l.getTitle() != null, EcomListing::getTitle, l.getTitle())
                         .set(l.getVariant() != null, EcomListing::getVariant, l.getVariant())
                         .set(l.getPrice() != null, EcomListing::getPrice, l.getPrice())

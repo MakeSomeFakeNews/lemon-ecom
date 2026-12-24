@@ -10,6 +10,7 @@ import com.lemon.erp.framework.excel.ImportRow;
 import com.lemon.erp.modules.ecom.dto.SettlementImportRow;
 import com.lemon.erp.modules.ecom.entity.EcomSettlement;
 import com.lemon.erp.modules.ecom.entity.EcomStore;
+import com.lemon.erp.modules.ecom.connector.AmazonSpConnector;
 import com.lemon.erp.modules.ecom.fba.connector.AmzSettlementFile;
 import com.lemon.erp.modules.ecom.fba.dto.FbaRequests;
 import com.lemon.erp.modules.ecom.fba.entity.EcomAmzReport;
@@ -101,7 +102,9 @@ public class AmzSettlementService implements AmzReportHandler {
             r.setPostedDate(l.postedDate());
             r.setItemType(t.type());
             r.setRawType(t.rawType());
-            r.setPlatformOrderNo(l.orderId());
+            // 本系统提交的多渠道配送：用配送单号，便于对账；费用已计入原订单的物流成本，不再分摊（见 EcomFeeAllocationService）
+            r.setPlatformOrderNo(l.merchantOrderId() != null && l.merchantOrderId().startsWith(AmazonSpConnector.MCF_ORDER_PREFIX)
+                    ? l.merchantOrderId() : l.orderId());
             r.setSellerSku(l.sku());
             r.setAmount(Decimals.money(l.amount()));
             r.setDescription(description(l));
