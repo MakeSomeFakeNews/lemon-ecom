@@ -1016,6 +1016,7 @@ export const EcomPlatform = Object.freeze({
   WALMART: 'WALMART', // 沃尔玛
   OZON: 'OZON', // Ozon
   MERCADO_LIBRE: 'MERCADO_LIBRE', // 美客多 Mercado Libre
+  WILDBERRIES: 'WILDBERRIES', // 野莓 Wildberries
   OTHER: 'OTHER', // 其他
 })
 

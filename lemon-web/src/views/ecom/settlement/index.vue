@@ -27,11 +27,14 @@
           <template #icon><ImportOutlined /></template>{{ $t('ecomReport.settlement.import') }}
         </a-button>
         <a-dropdown v-if="can('ecom:settlement:import')">
-          <a-button :loading="pulling"><template #icon><CloudSyncOutlined /></template>{{ $t('ecomTraffic.settlement.pull') }} <DownOutlined /></a-button>
+          <a-button :loading="pulling"><template #icon><CloudSyncOutlined /></template>{{ $t('ecomWb.settlement.platformPull') }} <DownOutlined /></a-button>
           <template #overlay>
-            <a-menu @click="onAmazonMenu">
+            <a-menu @click="onPullMenu">
               <a-menu-item key="pull" :disabled="!amazonStore" :title="$t(amazonStore ? 'ecomTraffic.settlement.pullTip' : 'ecomFba.common.pickStoreFirst')">
                 <CloudSyncOutlined /> {{ $t('ecomTraffic.settlement.pull') }}
+              </a-menu-item>
+              <a-menu-item key="wb" :disabled="!wbStore" :title="$t(wbStore ? 'ecomWb.settlement.pullTip' : 'ecomWb.supply.pickStore')">
+                <CloudSyncOutlined /> {{ $t('ecomWb.settlement.pull') }}
               </a-menu-item>
               <a-menu-item key="upload"><UploadOutlined /> {{ $t('ecomTraffic.settlement.upload') }}</a-menu-item>
             </a-menu>
@@ -104,6 +107,7 @@ import StoreSelect, { useStores } from '@/components/ecom/StoreSelect.vue'
 import SettlementDetail from './SettlementDetail.vue'
 import SettlementConfirmModal from './SettlementConfirmModal.vue'
 import { deleteSettlement, importSettlements, pageSettlement, pullAmzSettlements, uploadAmzSettlement } from '@/api/ecom/settlement'
+import { pullWbSettlements } from '@/api/ecom/wb'
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -196,13 +200,19 @@ function onConfirmed() {
   detailRef.value?.reload()
 }
 
-// ---------------------------------------------------------------- 亚马逊结算报告：从接口拉取、上传文件
+// ---------------------------------------------------------------- 亚马逊结算报告、野莓销售报告：从接口拉取，亚马逊可上传文件
 const can = useCan()
 const stores = useStores()
-const amazonStore = computed(() => stores.value.some((s) => s.id === query.storeId && s.platform === EcomPlatform.AMAZON))
+const isStoreOf = (platform) => stores.value.some((s) => s.id === query.storeId && s.platform === platform)
+const amazonStore = computed(() => isStoreOf(EcomPlatform.AMAZON))
+const wbStore = computed(() => isStoreOf(EcomPlatform.WILDBERRIES))
 const uploadRef = ref()
 const pulling = ref(false)
-const onAmazonMenu = ({ key }) => (key === 'pull' ? pull() : uploadRef.value.open(amazonStore.value ? query.storeId : undefined))
+const onPullMenu = ({ key }) => {
+  if (key === 'wb') pullWb()
+  else if (key === 'pull') pull()
+  else uploadRef.value.open(amazonStore.value ? query.storeId : undefined)
+}
 
 async function pull() {
   pulling.value = true
@@ -210,6 +220,21 @@ async function pull() {
     const r = await pullAmzSettlements(query.storeId)
     if (r.failed) message.warning(t('ecomTraffic.settlement.pulledPartly', { processed: r.processed, failed: r.failed, error: r.firstError }), 8)
     else message.success(t('ecomTraffic.settlement.pulled', r))
+    load()
+  } finally {
+    pulling.value = false
+  }
+}
+
+/** 野莓每周销售报告：一次最多 2 份，有需要核对的问题时提示 */
+async function pullWb() {
+  pulling.value = true
+  try {
+    const r = await pullWbSettlements(query.storeId)
+    if (r.failed) message.warning(t('ecomWb.settlement.failed', { processed: r.processed, failed: r.failed, error: r.firstError }), 8)
+    else if (r.remaining) message.info(t('ecomWb.settlement.remaining', r), 8)
+    else message.success(t(r.processed ? 'ecomWb.settlement.pulled' : 'ecomWb.settlement.none', r))
+    if (r.notes?.length) message.warning(r.notes.join('；'), 10)
     load()
   } finally {
     pulling.value = false

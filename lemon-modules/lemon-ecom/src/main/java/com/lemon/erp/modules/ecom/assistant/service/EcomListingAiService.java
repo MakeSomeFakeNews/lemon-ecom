@@ -74,7 +74,7 @@ public class EcomListingAiService {
         }
         return switch (p) {
             case EBAY -> 80;
-            case MERCADO_LIBRE -> 60;
+            case MERCADO_LIBRE, WILDBERRIES -> 60;
             case WALMART -> 75;
             case SHOPEE -> 120;
             case ALIEXPRESS -> 128;

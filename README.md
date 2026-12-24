@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>一套系统，管好全球店铺。开源、免费、可私有化部署的跨境电商 ERP</b><br />
-  亚马逊、速卖通、虾皮、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛、Ozon、美客多多平台多店铺统一管理，<br />
+  亚马逊、速卖通、虾皮、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛、Ozon、美客多、野莓多平台多店铺统一管理，<br />
   选品采购、刊登定价、订单发货、FBA 与海外仓、广告、售后、结算回款到利润核算全流程打通
 </p>
 
@@ -41,7 +41,7 @@
 
 <table>
   <tr>
-    <td align="center" width="16%"><b>11</b><br />电商平台连接器</td>
+    <td align="center" width="16%"><b>12</b><br />电商平台连接器</td>
     <td align="center" width="16%"><b>3 + 3</b><br />海外仓 / 物流商对接</td>
     <td align="center" width="16%"><b>业财一体</b><br />订单到凭证自动生成</td>
     <td align="center" width="16%"><b>19 × 12</b><br />自动化触发事件 × 动作</td>
@@ -54,7 +54,7 @@
 
 | 你遇到的问题 | 柠檬跨境ERP 的做法 |
 | --- | --- |
-| 店铺开了十几个，每天在各平台后台来回切换处理订单？ | 11 个平台统一授权、自动拉单、回传发货和库存；审单规则自动分仓、选物流、打标签、挂起风险订单，批量取号打面单、扫描发货 |
+| 店铺开了十几个，每天在各平台后台来回切换处理订单？ | 12 个平台统一授权、自动拉单、回传发货和库存；审单规则自动分仓、选物流、打标签、挂起风险订单，批量取号打面单、扫描发货 |
 | 每月看着流水在涨，算下来却不知道赚没赚钱？ | 结算报告回写真实佣金和配送费，仓储费、广告费、头程、VAT 分摊到订单和 SKU；订单口径与结算口径两套利润报表，全部折算本位币 |
 | FBA 一断货排名就掉，一压货仓储费就涨？ | 按加权日均销量与在途库存算补货建议，FBA 库存健康展示超龄、冗余库存和预估仓储费并给出处理建议；多个站点共用平台仓时按销量分摊库存；FBA 入库计划在系统内完成装箱、分仓、选运输和打印箱标 |
 | 广告越投越多，ACoS 一直降不下来？ | Amazon Ads 数据按活动 / 搜索词 / SKU 拆到 TACOS，广告规则自动调竞价、否词，分时策略按时段调价 |
@@ -101,7 +101,7 @@ flowchart LR
 <table>
   <tr><th width="120">模块</th><th>主要功能</th></tr>
   <tr><td><b>商品管理</b></td><td><b>商品资料</b>：本地商品（多规格、辅助单位与条码、图片、参考成本）、在线商品（店铺 × 平台 SKU 映射本地物料与多件装、组合商品、SPU / 变体视图、FNSKU 标签）、SKU 配对（推荐物料、批量导入）、亚马逊透明计划（透明码导入、分配打印、余量预警）；<b>刊登定价</b>：刊登中心（一份草稿刊登到多个店铺，接口选类目与属性，后台队列发布）、刊登模板、价格模板、自动调价（跟随最低价 / 购物车价、目标利润率、按库存销量）、竞品价格、改价记录、亚马逊 A+ 页面；<b>产品开发</b>：开发项目（调研、样品、审批后生成商品）、开发看板、利润试算（佣金、FBA 配送费估算、头程、VAT、广告与退货）</td></tr>
-  <tr><td><b>订单管理</b></td><td><b>订单处理</b>：平台订单（同步 / 导入 / 手工建单 / 补发，按状态分页签，审核、缺货检查、挂起、合并拆分）、包裹打单（批量取号、合并打印面单与拣货单、批量发货）、扫描发货、物流跟踪（轨迹归一与超时预警）；<b>售后客服</b>：退货退款（仅退款 / 退货入库，冲减成本、重算利润）、售后工单、买家消息、评价管理（AI 草拟回复与翻译）、回复模板；<b>订单设置</b>：订单规则、订单标签、买家黑名单、偏远地区</td></tr>
+  <tr><td><b>订单管理</b></td><td><b>订单处理</b>：平台订单（同步 / 导入 / 手工建单 / 补发，按状态分页签，审核、缺货检查、挂起、合并拆分）、包裹打单（批量取号、合并打印面单与拣货单、批量发货）、扫描发货、物流跟踪、野莓供货单（轨迹归一与超时预警）；<b>售后客服</b>：退货退款（仅退款 / 退货入库，冲减成本、重算利润）、售后工单、买家消息、评价管理（AI 草拟回复与翻译）、回复模板；<b>订单设置</b>：订单规则、订单标签、买家黑名单、偏远地区</td></tr>
   <tr><td><b>运营管理</b></td><td><b>店铺管理</b>：平台店铺（站点、币种、时区、发货仓与平台仓、佣金率、渠道授权）、渠道接入（各店铺授权状态与同步结果）、店铺授权（运营只看负责和被授权的店铺）、亚马逊通知（订单、报价变化实时处理）；<b>广告管理</b>：广告数据（概览、活动层级、搜索词、SKU 与 TACOS、分时策略、广告授权）、广告规则；<b>运营监控</b>：ASIN 监控、促销管理、运营目标、运营绩效；<b>数据分析</b>：电商看板、利润分析（多维、两种口径）、销量统计、销量预测、商品分析（ABC、滞销、库龄）、流量转化（访客、转化率、自然流量占比）；<b>智能运营</b>：AI 运营日报（每日自动生成并推送钉钉 / 企业微信 / 飞书）、违禁词库与 AI 写 Listing、自动化规则中心（19 种触发事件 + 条件 + 12 种动作，执行日志、试运行、规则模板）、待办提醒；AI 问数内置电商数据工具（利润下滑归因、广告、退货差评、断货风险等）</td></tr>
   <tr><td><b>物流管理</b></td><td><b>头程物流</b>：发货计划、头程货件（装箱、装箱单与箱唛、在途调拨、头程费用按数量 / 重量 / 体积 / 货值分摊、可接入审批）、FBA 入库计划（装箱、分仓、运输、箱标）、报关资料与出口退税测算、货代询价比价、物流渠道（目的国 × 重量段费率、运费试算、对接物流商取号）；<b>FBA</b>：平台仓库存比对、FBA 库存健康、移除订单、FBA 索赔、FBA 费用核查、亚马逊报告、多渠道配送（用 FBA 库存发其他平台的订单）；<b>海外仓</b>：账号与仓库 / SKU 映射、库存同步与差异调整、入库、一件代发出库、费用入账、退件质检、调拨、收货差异</td></tr>
   <tr><td><b>供应链</b></td><td><b>补货采购</b>：补货建议（平台仓补货 / 本地仓采购，加权日均与断货日排除）、采购计划、采购订单、采购入库、采购退货、安全库存补货；<b>1688 采购</b>：1688 账号、货源（价格库存同步与调价提醒）、一键下单与采购单跟踪；<b>批发销售</b>：销售订单、销售出库、销售退货、商品速查；<b>往来单位</b>：供应商（含物流公司）、客户、资料合并；<b>进销存报表</b>：销售、进货、经营状况、资产状况、商品分析、客户分析</td></tr>
@@ -119,7 +119,7 @@ flowchart LR
 
 | 类别 | 对接 | 能力 |
 | --- | --- | --- |
-| 电商平台 | 亚马逊、速卖通、虾皮 Shopee、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛 Walmart（美国站）、Ozon、美客多 Mercado Libre（本地店铺与跨境店铺） | 授权（OAuth 或密钥）、拉取订单、回传发货（亚马逊、eBay、Shopify、TikTok Shop、沃尔玛、Temu 支持按包裹部分回传，失败自动重试）、回传库存、同步在线商品、刊登 / 改价 / 下架 |
+| 电商平台 | 亚马逊、速卖通、虾皮 Shopee、Lazada、TikTok Shop、Temu、eBay、Shopify、沃尔玛 Walmart（美国站）、Ozon、美客多 Mercado Libre（本地店铺与跨境店铺）、野莓 Wildberries | 授权（OAuth 或密钥）、拉取订单、回传发货（亚马逊、eBay、Shopify、TikTok Shop、沃尔玛、Temu 支持按包裹部分回传，失败自动重试）、回传库存、同步在线商品、刊登 / 改价 / 下架 |
 | 亚马逊专项 | Reports、Fulfillment Inbound、Fulfillment Outbound、Notifications（SQS）、Feeds、A+ Content | 结算与流量报告、FBA 入库计划、多渠道配送、消息通知、VAT 发票上传、A+ 页面 |
 | 广告 | Amazon Ads（SP / SB / SD） | OAuth 授权、同步结构与报告、修改竞价 / 预算 / 状态、否定关键词 |
 | 客服 | 虾皮聊天、TikTok Shop 客服、亚马逊请求评价 | 同步会话与评价、回复、请求评价 |
@@ -286,9 +286,9 @@ lemon-ecom
 
 ## English
 
-**Run all your global stores in one system.** Lemon Ecom ERP is an open-source, self-hosted ERP for cross-border e-commerce sellers, built with **Spring Boot 4 + Vue 3 + Ant Design Vue 4**. It manages multiple stores on Amazon, AliExpress, Shopee, Lazada, TikTok Shop, Temu, eBay, Shopify, Walmart (US), Ozon and Mercado Libre (local and Global Selling), and covers the whole seller workflow: product development, 1688 sourcing, first-mile shipping, listing and repricing, order fulfillment, FBA and overseas warehouses, advertising, after-sales, settlements, payouts and profit, all on top of real inventory, cost and accounting. Unlike subscription ERPs priced by store or order volume, it is fully open source with no paid edition and no limits on stores, users or orders, and your data stays on your own server.
+**Run all your global stores in one system.** Lemon Ecom ERP is an open-source, self-hosted ERP for cross-border e-commerce sellers, built with **Spring Boot 4 + Vue 3 + Ant Design Vue 4**. It manages multiple stores on Amazon, AliExpress, Shopee, Lazada, TikTok Shop, Temu, eBay, Shopify, Walmart (US), Ozon, Mercado Libre (local and Global Selling) and Wildberries, and covers the whole seller workflow: product development, 1688 sourcing, first-mile shipping, listing and repricing, order fulfillment, FBA and overseas warehouses, advertising, after-sales, settlements, payouts and profit, all on top of real inventory, cost and accounting. Unlike subscription ERPs priced by store or order volume, it is fully open source with no paid edition and no limits on stores, users or orders, and your data stays on your own server.
 
-- **Multi-platform stores**: 11 channel connectors for authorization (OAuth or keys), order sync, shipment confirmation (per-package partial shipment where supported, automatic retries), inventory push, listing sync, publishing and repricing; stores without an API can import orders, settlements, ad reports and inventory reports from Excel
+- **Multi-platform stores**: 12 channel connectors for authorization (OAuth or keys), order sync, shipment confirmation (per-package partial shipment where supported, automatic retries), inventory push, listing sync, publishing and repricing; stores without an API can import orders, settlements, ad reports and inventory reports from Excel
 - **Order fulfillment**: order rules assign warehouses, shipping channels and tags or hold risky orders; merge / split packages, batch labels and pick lists, scan-to-ship, address validation, buyer blacklist, tracking with delay alerts; returns, after-sales tickets, buyer messages and reviews
 - **FBA and overseas warehouses**: marketplace and 3PL warehouses are regular warehouses, inbound shipments are in-transit transfers with landed cost allocated by quantity, weight, volume or value; FBA inbound plans (packing, placement, transportation, box labels), multi-channel fulfillment, freight quotes from forwarders, customs documents and export tax refund estimates; FBA inventory health, removals, reimbursement claims and fee audits; Goodcang, WINIT and 4PX warehouse inbound, fulfillment, returns, transfers and fees
 - **Profit you can trust**: Amazon settlement reports are downloaded automatically and others are imported; they write actual fees back to orders, storage and other unlinked fees are allocated to SKUs, VAT is separated, ads are deducted by store / SKU; multi-dimensional profit reports on order basis and settlement basis, in the base currency with monthly exchange rates

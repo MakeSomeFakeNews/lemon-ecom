@@ -13,7 +13,8 @@ export const PLATFORM_BRAND = {
   [EcomPlatform.TEMU]: { color: '#fb7701', text: 'T' },
   [EcomPlatform.WALMART]: { color: '#0071ce', text: 'W' },
   [EcomPlatform.OZON]: { color: '#005bff', text: 'O' },
-  [EcomPlatform.MERCADO_LIBRE]: { color: '#2d3277', text: 'ML' }
+  [EcomPlatform.MERCADO_LIBRE]: { color: '#2d3277', text: 'ML' },
+  [EcomPlatform.WILDBERRIES]: { color: '#a5168e', text: 'WB' }
 }
 export const platformBrand = (p) => PLATFORM_BRAND[p] || { color: '#8c8c8c', text: (p || '?').slice(0, 1) }
 

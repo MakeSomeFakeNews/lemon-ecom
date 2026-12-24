@@ -742,4 +742,6 @@ export default {
   634: 'A+ Content', // A+ 页面
   6340: 'Edit / Sync', // 编辑 / 同步
   6341: 'Save to Amazon / Submit', // 保存到亚马逊 / 提交审核
+  6510: 'Wildberries Supplies', // 野莓供货单
+  6511: 'Deliver Supply', // 交付供货单
 }

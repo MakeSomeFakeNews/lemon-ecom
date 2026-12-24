@@ -26,6 +26,8 @@ public enum EcomPlatform {
     OZON,
     /** 美客多 Mercado Libre */
     MERCADO_LIBRE,
+    /** 野莓 Wildberries */
+    WILDBERRIES,
     /** 其他 */
     OTHER
 }

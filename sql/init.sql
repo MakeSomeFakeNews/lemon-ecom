@@ -10265,6 +10265,44 @@ CREATE TABLE ecom_ship_retry (
     KEY idx_ecom_ship_retry_time (next_time)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发货回传自动重试（成功或停止重试后删除）';
 
+-- ===== 野莓 Wildberries：平台、站点、币种、佣金费率、费用映射、供货单页面 =====
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES ('ecom_platform', '野莓', 'WILDBERRIES', 'magenta', 13, 1, 1, NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES ('ecom_marketplace', '俄罗斯', 'RU', 'default', 30, 1, 0, NOW(), NOW());
+INSERT INTO fin_currency (code, name, symbol, is_base, status, sort, create_time, update_time) VALUES ('RUB', '俄罗斯卢布', '₽', 0, 1, 18, NOW(), NOW());
+INSERT INTO ecom_commission_rate (platform, marketplace, category, rate, min_fee, fixed_fee, currency, vat_rate, builtin, status, remark, create_time, update_time) VALUES ('WILDBERRIES', '', '', 20.00, NULL, NULL, NULL, NULL, 1, 1, '各类目差别较大，请按野莓后台公布的佣金表维护', NOW(), NOW());
+-- 费用映射：销售报告中的付款原因与收费列
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('WILDBERRIES', 'Продажа', 'продажа', 'ORDER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Возврат', 'возврат', 'REFUND', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Вознаграждение Вайлдберриз (ВВ)', 'вознаграждение вайлдберриз (вв)', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Услуги по доставке товара покупателю', 'услуги по доставке товара покупателю', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Логистика', 'логистика', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Доставка', 'доставка', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Услуги по доставке товара (возврат)', 'услуги по доставке товара (возврат)', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Хранение', 'хранение', 'STORAGE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Операции на приемке', 'операции на приемке', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Платная приемка', 'платная приемка', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Обработка товара', 'обработка товара', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Общая сумма штрафов', 'общая сумма штрафов', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Штраф', 'штраф', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Удержания', 'удержания', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Удержание', 'удержание', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'ВБ.Продвижение', 'вб.продвижение', 'AD', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Корректировка Вознаграждения Вайлдберриз (ВВ)', 'корректировка вознаграждения вайлдберриз (вв)', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Коррекция продаж', 'коррекция продаж', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Корректировка эквайринга', 'корректировка эквайринга', 'COMMISSION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Компенсация скидки по программе лояльности', 'компенсация скидки по программе лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Стоимость участия в программе лояльности', 'стоимость участия в программе лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Сумма удержанная за начисленные баллы программы лояльности', 'сумма удержанная за начисленные баллы программы лояльности', 'PROMOTION', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Разовое изменение срока перечисления денежных средств', 'разовое изменение срока перечисления денежных средств', 'OTHER', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Компенсация ущерба', 'компенсация ущерба', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('WILDBERRIES', 'Добровольная компенсация при возврате', 'добровольная компенсация при возврате', 'REIMBURSEMENT', 1, 1, NOW(), NOW());
+-- 菜单：订单处理下的「野莓供货单」
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(6510, 982, '野莓供货单', 'C', '/ecom/wb-supply', 'ecom/wb-supply/index', 'ecom:wbSupply:list', 'ContainerOutlined', 8, 1, 1, NOW(), NOW()),
+(6511, 6510, '交付供货单', 'F', NULL, NULL, 'ecom:wbSupply:deliver', NULL, 1, 1, 1, NOW(), NOW());
+INSERT INTO sys_role_menu (role_id, menu_id) VALUES (1, 6510), (1, 6511), (5, 6510), (5, 6511), (3, 6510);
+
 -- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
 CREATE TABLE sys_schema_upgrade (
     script       VARCHAR(128) NOT NULL COMMENT '脚本文件名',
@@ -10283,3 +10321,4 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_06_vat_i
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_07_transparency.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_07_wildberries.sql', NOW());
