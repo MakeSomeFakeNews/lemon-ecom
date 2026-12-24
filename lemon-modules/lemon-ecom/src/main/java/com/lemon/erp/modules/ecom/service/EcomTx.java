@@ -15,10 +15,22 @@ import java.util.function.Supplier;
 public class EcomTx {
 
     private final TransactionTemplate template;
+    private final TransactionTemplate newTemplate;
 
     public EcomTx(PlatformTransactionManager transactionManager) {
         this.template = new TransactionTemplate(transactionManager);
         this.template.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.newTemplate = new TransactionTemplate(transactionManager);
+        this.newTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.newTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    /**
+     * 独立的短事务（挂起外层事务）：提交后立即对其他线程、实例可见。发货回传在事务提交后的回调中执行，
+     * 那时原事务的连接还没有释放，加入它的读写会沿用旧快照、推迟提交
+     */
+    public <T> T callNew(Supplier<T> action) {
+        return newTemplate.execute(status -> action.get());
     }
 
     public <T> T call(Supplier<T> action) {

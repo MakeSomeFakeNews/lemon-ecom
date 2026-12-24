@@ -1991,6 +1991,7 @@ export const ShipmentResultStatus = Object.freeze({
   CONFIRMED: 'CONFIRMED', // 已把承运商、运单号回传平台
   PLATFORM_MANAGED: 'PLATFORM_MANAGED', // 平台物流托管
   SKIPPED: 'SKIPPED', // 跳过
+  RETRY_LATER: 'RETRY_LATER', // 平台还在处理
 })
 
 /** com.lemon.erp.modules.fin.model.StatementStatus（字典 fin_statement_status） */

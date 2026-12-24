@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.lemon.erp.common.enums.EnableStatus;
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.framework.tenant.TenantContext;
+import com.lemon.erp.modules.ecom.service.EcomTokenLock;
 import com.lemon.erp.modules.ecom.connector.CredentialCipher;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Client;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Context;
@@ -45,6 +46,7 @@ public class Ali1688AccountService {
     private final Ecom1688OrderMapper orderMapper;
     private final CredentialCipher cipher;
     private final Ali1688Client client;
+    private final EcomTokenLock tokenLock;
 
     public List<Ecom1688Account> list() {
         List<Ecom1688Account> list = accountMapper.selectList(Wrappers.<Ecom1688Account>lambdaQuery()
@@ -187,6 +189,16 @@ public class Ali1688AccountService {
 
     /** 手动刷新令牌（同时用于测试授权是否有效） */
     public void refresh(Long id) {
+        tokenLock.run("ALI1688:" + id, () -> doRefresh(id));
+    }
+
+    private static boolean expiring(Ecom1688Account a) {
+        return a.getTokenExpire() != null && a.getTokenExpire().isBefore(LocalDateTime.now().plusMinutes(REFRESH_AHEAD_MINUTES))
+                && StringUtils.hasText(a.getRefreshToken());
+    }
+
+    /** 独占后读取最新的刷新令牌再请求 */
+    private void doRefresh(Long id) {
         Ecom1688Account a = get(id);
         String refresh = cipher.decrypt(a.getRefreshToken());
         if (!StringUtils.hasText(refresh)) {
@@ -245,9 +257,13 @@ public class Ali1688AccountService {
         if (!StringUtils.hasText(token)) {
             throw new BizException("ecom.error.dev.ali1688NotAuthorized");
         }
-        if (a.getTokenExpire() != null && a.getTokenExpire().isBefore(LocalDateTime.now().plusMinutes(REFRESH_AHEAD_MINUTES))
-                && StringUtils.hasText(a.getRefreshToken())) {
-            refresh(a.getId());
+        if (expiring(a)) {
+            // 等待期间别的线程或实例可能已经刷新过
+            tokenLock.run("ALI1688:" + a.getId(), () -> {
+                if (expiring(get(a.getId()))) {
+                    doRefresh(a.getId());
+                }
+            });
             token = cipher.decrypt(accountMapper.selectById(a.getId()).getAccessToken());
         }
         return new Ali1688Context(gateway(a), a.getAppKey(), cipher.decrypt(a.getAppSecret()), token);

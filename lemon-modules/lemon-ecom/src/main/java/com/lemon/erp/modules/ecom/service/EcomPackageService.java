@@ -7,6 +7,8 @@ import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.common.util.Decimals;
 import com.lemon.erp.framework.file.FileStorageService;
+import com.lemon.erp.modules.ecom.connector.ShipmentResult;
+import com.lemon.erp.modules.ecom.connector.ShipmentResultStatus;
 import com.lemon.erp.modules.ecom.carrier.CarrierConnector;
 import com.lemon.erp.modules.ecom.carrier.CarrierContext;
 import com.lemon.erp.modules.ecom.carrier.CarrierHttp;
@@ -709,28 +711,56 @@ public class EcomPackageService {
     }
 
     /**
-     * 平台分配的运单号回写到订单的包裹（渠道接入回传发货后，平台物流托管的订单由平台生成运单号）：
-     * 只写未取消、还没有运单号的包裹，承运商为空时一并写入；不改变包裹状态
+     * 平台分配的运单号回写到订单的包裹（回传发货后，平台物流托管的订单由平台生成运单号），不改变包裹状态：
+     * 还没有运单号的包裹写入；平台托管时，已发货的包裹以平台的运单号为准，替换发货时手工填写的（已在物流商下单的、合并了多个订单的不替换）。
+     * 平台拆成多个包裹时按平台订单行对应，对应不上的按顺序
      *
+     * @param packageId 只处理这个包裹（按包裹回传时），为空处理订单的全部包裹
      * @return 写入的包裹数
      */
     @Transactional
-    public int fillPlatformTracking(Long orderId, String carrier, String trackingNo) {
-        if (orderId == null || !StringUtils.hasText(trackingNo)) {
+    public int fillPlatformTracking(Long orderId, Long packageId, ShipmentResult result) {
+        if (orderId == null || !result.hasTracking()) {
             return 0;
         }
+        boolean managed = result.status() == ShipmentResultStatus.PLATFORM_MANAGED;
+        List<EcomPackage> packages = packageMapper.selectByOrderId(orderId).stream().filter(p -> p.getStatus() != EcomPackageStatus.CANCELLED
+                && (packageId == null || packageId.equals(p.getId()))).toList();
         int n = 0;
-        for (EcomPackage p : packageMapper.selectByOrderId(orderId)) {
-            if (p.getStatus() == EcomPackageStatus.CANCELLED || StringUtils.hasText(p.getTrackingNo())) {
+        for (int i = 0; i < packages.size(); i++) {
+            EcomPackage p = packages.get(i);
+            ShipmentResult.Parcel parcel = parcelOf(p.getId(), orderId, result, i);
+            String no = cutTracking(parcel.trackingNo());
+            boolean empty = !StringUtils.hasText(p.getTrackingNo());
+            boolean replace = managed && p.getStatus() == EcomPackageStatus.SHIPPED && p.getCarrierOrderNo() == null && packageOrderIds(p.getId()).size() == 1;
+            if (no.equals(p.getTrackingNo()) || !empty && !replace) {
                 continue;
             }
-            packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getTrackingNo, trackingNo.trim())
-                    .set(!StringUtils.hasText(p.getCarrierName()) && StringUtils.hasText(carrier), EcomPackage::getCarrierName,
-                            carrier == null ? null : carrier.trim())
+            String carrier = cutTracking(parcel.carrier());
+            packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getTrackingNo, no)
+                    .set(carrier != null && (replace || !StringUtils.hasText(p.getCarrierName())), EcomPackage::getCarrierName, carrier)
                     .eq(EcomPackage::getId, p.getId()));
             n++;
         }
         return n;
+    }
+
+    private ShipmentResult.Parcel parcelOf(Long packageId, Long orderId, ShipmentResult r, int index) {
+        if (r.parcels().size() > 1) {
+            Set<Long> itemIds = packageItemMapper.selectByPackageIds(List.of(packageId)).stream().map(EcomPackageItem::getOrderItemId).collect(Collectors.toSet());
+            Set<String> lineIds = orderItemMapper.selectByOrderId(orderId).stream().filter(i -> itemIds.contains(i.getId()))
+                    .map(EcomOrderItem::getPlatformLineId).filter(Objects::nonNull).collect(Collectors.toSet());
+            return r.parcels().stream().filter(x -> x.platformLineIds().stream().anyMatch(lineIds::contains)).findFirst()
+                    .orElseGet(() -> r.parcels().get(Math.min(index, r.parcels().size() - 1)));
+        }
+        return new ShipmentResult.Parcel(r.trackingNo(), r.carrier(), null);
+    }
+
+    private static String cutTracking(String v) {
+        if (!StringUtils.hasText(v)) {
+            return null;
+        }
+        return v.trim().length() <= 64 ? v.trim() : v.trim().substring(0, 64);
     }
 
     /** 修改包裹：渠道只能在打单前改，重量、运费、备注在发货前都可以改 */
@@ -1027,16 +1057,21 @@ public class EcomPackageService {
                 .set(EcomPackage::getShippingCost, freight).set(EcomPackage::getErrorMsg, null).eq(EcomPackage::getId, id));
         logService.log(orderIds(orders), EcomOrderLogAction.SHIP, EcomOrderLogService.text("ecom.log.packageShipped", p.getPackageNo(),
                 Objects.toString(p.getCarrierName(), "-"), p.getTrackingNo()));
+        List<EcomPartialShipService.PackageShippedEvent> confirms = new ArrayList<>();
         for (EcomOrder o : orders) {
             EcomLocalStatus st = recomputeOrder(o.getId());
             EcomOrder fresh = orderMapper.selectById(o.getId());
             orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getProfit, EcomOrderService.profitOf(fresh)).eq(EcomOrder::getId, o.getId()));
-            if (activeOf(o.getId()).size() > 1) {
-                // 多包裹订单：按包裹回传（平台支持部分发货时每个包裹回传一次，否则全部发完后整单回传）
-                eventPublisher.publishEvent(new EcomPartialShipService.PackageShippedEvent(o.getId(), id, st == EcomLocalStatus.SHIPPED));
-            } else if (st == EcomLocalStatus.SHIPPED) {
-                eventPublisher.publishEvent(new EcomOrderService.OrderShippedEvent(o.getId()));
-            }
+            // 多包裹订单（或还有件数没有分配包裹）：按包裹回传（平台支持部分发货时每个包裹回传一次，否则全部发完后整单回传）
+            boolean byPackage = activeOf(o.getId()).size() > 1 || st != EcomLocalStatus.SHIPPED;
+            confirms.add(new EcomPartialShipService.PackageShippedEvent(o.getId(), id, st == EcomLocalStatus.SHIPPED, byPackage));
+        }
+        if (confirms.size() > 1) {
+            // 合并的包裹：由回传服务决定一次提交全部订单还是逐单回传
+            eventPublisher.publishEvent(new EcomPartialShipService.MergedPackageShippedEvent(id, List.copyOf(confirms)));
+        } else {
+            EcomPartialShipService.PackageShippedEvent e = confirms.get(0);
+            eventPublisher.publishEvent(e.byPackage() ? e : new EcomOrderService.OrderShippedEvent(e.orderId()));
         }
     }
 

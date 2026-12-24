@@ -84,6 +84,7 @@ public class EcomSyncService {
     private final EcomChannelMapper channelMapper;
     private final TransactionTemplate transactionTemplate;
     private final EcomTx tx;
+    private final EcomShipRetryService shipRetryService;
     private final EcomOrderLogService orderLogService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
@@ -127,9 +128,7 @@ public class EcomSyncService {
                 }
                 ChannelConnector connector = connector(store);
                 OAuthResult result = connector.exchangeCode(storeService.context(store), params, p.redirectUri());
-                Map<String, String> merged = new HashMap<>(storeService.credentials(store).values());
-                merged.putAll(result.credentials());
-                storeService.markAuthorized(store.getId(), merged, result.sellerId());
+                storeService.markAuthorized(store.getId(), result.credentials(), result.sellerId());
                 writeLog(store.getId(), SyncType.AUTH, MANUAL, start, true, 0, 0, 0, null);
                 return store;
             } catch (BizException e) {
@@ -232,8 +231,12 @@ public class EcomSyncService {
             LocalDateTime start = LocalDateTime.now();
             boolean wasFailed = Boolean.FALSE.equals(lastAuth.get(store.getId()));
             try {
-                connector.ensureToken(ctx);
+                ctx.exclusive(() -> connector.ensureToken(ctx));
             } catch (RuntimeException e) {
+                if (EcomTokenLock.BUSY.equals(e instanceof BizException b ? b.getMessageKey() : null)) {
+                    // 别的任务正在刷新，不是授权失效
+                    continue;
+                }
                 if (!(e instanceof BizException)) {
                     log.warn("Token refresh failed for store {}", store.getCode(), e);
                 }
@@ -347,7 +350,7 @@ public class EcomSyncService {
             return h.statusCode() == 429 || h.statusCode() == 401 || h.statusCode() == 403 || h.statusCode() >= 500;
         }
         return e instanceof BizException b
-                && ("ecom.error.connectorIoError".equals(b.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(b.getMessageKey()));
+                && (EcomTokenLock.BUSY.equals(b.getMessageKey()) || "ecom.error.connectorIoError".equals(b.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(b.getMessageKey()));
     }
 
     private static final class SaveStat {
@@ -479,6 +482,7 @@ public class EcomSyncService {
             if (strict) {
                 throw ex;
             }
+            shipRetryService.failed(store.getId(), orderId, null, List.of(orderId), ex, ex.getMessage());
             log.warn("Shipment confirmation failed for order {} of store {}: {}", order.getPlatformOrderNo(), store.getCode(), ex.getMessage());
             return;
         }
@@ -486,7 +490,7 @@ public class EcomSyncService {
             result = ShipmentResult.confirmed();
         }
         boolean written = false;
-        if (result.hasTracking() && !result.trackingNo().equals(order.getTrackingNo())) {
+        if (result.hasTracking() && (!result.trackingNo().equals(order.getTrackingNo()) || result.parcels().size() > 1)) {
             try {
                 written = writeBackTracking(order, result);
             } catch (RuntimeException ex) {
@@ -495,8 +499,14 @@ public class EcomSyncService {
             }
         }
         String message = shipmentMessage(order, result, written);
-        writeLog(store.getId(), SyncType.SHIP_CONFIRM, trigger, start, true, 1, 0, result.status() == ShipmentResultStatus.SKIPPED ? 0 : 1, message);
+        writeLog(store.getId(), SyncType.SHIP_CONFIRM, trigger, start, true, 1, 0,
+                result.status() == ShipmentResultStatus.SKIPPED || result.status() == ShipmentResultStatus.RETRY_LATER ? 0 : 1, message);
         orderLogService.log(orderId, EcomOrderLogAction.SHIP_CONFIRM, message);
+        if (result.status() == ShipmentResultStatus.RETRY_LATER) {
+            shipRetryService.failed(store.getId(), orderId, null, List.of(orderId), null, message);
+        } else {
+            shipRetryService.succeeded(orderId, null, List.of(orderId));
+        }
     }
 
     /**
@@ -511,7 +521,7 @@ public class EcomSyncService {
             orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getTrackingNo, tracking)
                     .set(carrier != null, EcomOrder::getCarrier, carrier)
                     .eq(EcomOrder::getId, order.getId()));
-            packageService.fillPlatformTracking(order.getId(), carrier, tracking);
+            packageService.fillPlatformTracking(order.getId(), null, result);
             return true;
         });
         return Boolean.TRUE.equals(done);
@@ -521,15 +531,22 @@ public class EcomSyncService {
     private static String shipmentMessage(EcomOrder order, ShipmentResult r, boolean written) {
         String no = order.getPlatformOrderNo();
         String msg = switch (r.status()) {
-            case PLATFORM_MANAGED -> Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipPlatformManaged", no,
-                    r.trackingNo() == null ? "-" : r.trackingNo());
+            case PLATFORM_MANAGED -> withNote(Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipPlatformManaged", no,
+                    r.trackingNo() == null ? "-" : r.trackingText()), r);
+            case RETRY_LATER -> withNote(Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipRetryLater", no), r);
             case SKIPPED -> Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipSkipped", no, r.message() == null ? "-" : r.message());
-            default -> r.trackingNo() == null ? no : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipConfirmedTracking", no, r.trackingNo());
+            default -> withNote(r.trackingNo() == null ? no
+                    : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.shipConfirmedTracking", no, r.trackingText()), r);
         };
         if (written) {
             msg = msg + Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.trackingWrittenBack");
         }
         return msg;
+    }
+
+    /** 附上连接器的补充说明 */
+    private static String withNote(String msg, ShipmentResult r) {
+        return r.message() == null || r.message().isBlank() ? msg : msg + " (" + r.message().trim() + ")";
     }
 
     private static String cut(String v, int max) {

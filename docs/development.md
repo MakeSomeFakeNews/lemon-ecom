@@ -491,6 +491,10 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - **合并付款**：行 ID 在平台内唯一的平台（`EcomOrderService.GLOBAL_LINE_ID`，目前为 eBay），新订单包含旧待付款订单的全部行时关闭旧订单。
 - **超长内容**：姓名、电话、地址、标题等按列长度截断并记日志，订单号、SKU、行 ID 不截断。
 - **库存回传失败**：连接器覆盖 `ChannelConnector.pushInventoryBatch` 返回失败的 SKU（`InventoryPushResult`），其余记水位；没有覆盖、整批抛异常的由框架对半拆分重试。授权失效、限流、网络错误仍抛异常，停止本店铺的回传。
+- **配送方式**：未处理的订单按平台更新 `fulfillment` 并重新执行审单规则，已生成包裹的改为平台仓配送时挂起；在本系统人工改过的不覆盖（按处理记录识别）。
+- **接口令牌**：连接器在 `ensureToken` 中用 `ctx.refreshToken(valid, refresh)` 刷新：先占用数据库锁（`ecom_token_lock`，带到期时间，不占用事务），再读取数据库最新授权，已被别人刷新的直接使用。`updateCredentials` 只传变化的字段，在独立短事务中锁定店铺行、合并保存（`EcomCredentialStores`）；手里的刷新令牌已不是最新的不保存。广告授权、1688 授权同样处理。
+- **回传发货的扩展**：`combinedShipment()` 为 true 时合并包裹中的全部订单一次提交，`wholeLineShipment()` 为 true 时同一行拆到多个包裹的订单等全部发完一次提交，都调用 `confirmShipments(ctx, List<ChannelShipment>)`；默认逐单、逐包裹。平台拆成多个包裹时返回 `ShipmentResult.platformManaged(List<Parcel>)`，运单号按订单行写回包裹。
+- **回传发货的重试**（`EcomShipRetryService`，任务 `ecom.shipRetry`）：网络错误、限流、平台故障和 `ShipmentResult.retryLater` 按 5 分钟到 8 小时退避重试 5 次；授权失效、平台明确拒绝的不重试。停止重试时在订单上提示人工处理。
 - **没有登录用户**：定时任务写入时 `SecurityUtils.getLoginUser()` 会抛出异常，先用 `getUserIdOrNull()` 判断。
 
 ### 订单增强

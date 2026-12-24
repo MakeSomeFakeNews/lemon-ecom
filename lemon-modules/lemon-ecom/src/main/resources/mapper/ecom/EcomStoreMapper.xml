@@ -33,6 +33,10 @@
         ORDER BY s.status DESC, s.id
     </select>
 
+    <select id="selectCredentialsForUpdate" resultType="com.lemon.erp.modules.ecom.entity.EcomStore">
+        SELECT s.id, s.credentials, s.ads_credentials FROM ecom_store s WHERE s.id = #{id} FOR UPDATE
+    </select>
+
     <select id="selectDetail" resultType="com.lemon.erp.modules.ecom.entity.EcomStore">
         SELECT <include refid="columns"/>
         <include refid="joins"/>

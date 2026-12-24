@@ -585,10 +585,21 @@ public class EcomOrderService {
         EcomOrder o = orderMapper.selectById(id);
         if (!REFRESH_ALLOWED.contains(o.getLocalStatus()) || packageService.hasActive(id)) {
             warnLinesChanged(o, d);
+            warnFulfillmentChanged(o, d);
             return false;
         }
         List<String> changes = new ArrayList<>();
         BigDecimal before = Decimals.nz(o.getTotalAmount());
+        if (fulfillmentChanged(o, d)) {
+            changes.add(EcomOrderLogService.text("ecom.log.refreshFulfillment", fulfillmentName(o.getFulfillment()), fulfillmentName(d.getFulfillment())));
+            o.setFulfillment(d.getFulfillment());
+            if (o.getLocalStatus() == EcomLocalStatus.OUT_OF_STOCK) {
+                // 缺货是按原来的发货仓判断的
+                o.setLocalStatus(EcomLocalStatus.PENDING);
+                orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, null).eq(EcomOrder::getId, id));
+                o.setException(null);
+            }
+        }
         if (refreshAmounts(o, d)) {
             changes.add(EcomOrderLogService.text("ecom.log.refreshAmount", before.toPlainString(), o.getTotalAmount().toPlainString()));
             o.setPlatformFee(estimateCommission(store, o.getTotalAmount()));
@@ -708,6 +719,31 @@ public class EcomOrderService {
         String content = cut(EcomOrderLogService.text("ecom.log.platformLinesChanged", text), EXCEPTION_MAX);
         if (!logService.hasContent(o.getId(), content)) {
             stopShipping(o, content);
+        }
+    }
+
+    /**
+     * 平台上的配送方式变了（如待付款时按自发货写入，付款后由平台仓配送）：人工改过配送方式的以人工为准。
+     * 人工修改按处理记录识别
+     */
+    private boolean fulfillmentChanged(EcomOrder o, OrderDraft d) {
+        return d.getFulfillment() != null && d.getFulfillment() != o.getFulfillment()
+                && !logService.lastStartsWith(o.getId(), EcomOrderLogService.text("ecom.log.manualFulfillment"), "\u0000");
+    }
+
+    private String fulfillmentName(FulfillmentType type) {
+        return type == null ? "-" : dictLookup.options("ecom_fulfillment").getOrDefault(type.name(), type.name());
+    }
+
+    /** 已生成包裹的自发货订单，平台改为平台仓配送：继续发货会重复，挂起由人工取消包裹 */
+    private void warnFulfillmentChanged(EcomOrder o, OrderDraft d) {
+        EcomLocalStatus st = orderMapper.selectById(o.getId()).getLocalStatus();
+        if (d.getFulfillment() != FulfillmentType.PLATFORM || st == EcomLocalStatus.SHIPPED || st == EcomLocalStatus.CLOSED || !fulfillmentChanged(o, d)) {
+            return;
+        }
+        String content = EcomOrderLogService.text("ecom.log.platformFulfillmentChanged");
+        if (!logService.hasContent(o.getId(), content)) {
+            stopShipping(orderMapper.selectById(o.getId()), content);
         }
     }
 
@@ -1194,7 +1230,9 @@ public class EcomOrderService {
         o.setShipPostcode(req.shipPostcode());
         o.setShipAddress(req.shipAddress());
         o.setRemark(req.remark());
-        if (req.fulfillment() != null) {
+        if (req.fulfillment() != null && req.fulfillment() != o.getFulfillment()) {
+            // 以这条记录识别人工修改，之后同步不再覆盖
+            logService.log(id, EcomOrderLogAction.EDIT, EcomOrderLogService.text("ecom.log.manualFulfillment") + " " + fulfillmentName(req.fulfillment()));
             o.setFulfillment(req.fulfillment());
         }
         // 收件国家可能变化：重新匹配税率并重算利润

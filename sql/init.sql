@@ -6,6 +6,8 @@
 SET NAMES utf8mb4;
 
 DROP TABLE IF EXISTS sys_schema_upgrade;
+DROP TABLE IF EXISTS ecom_token_lock;
+DROP TABLE IF EXISTS ecom_ship_retry;
 DROP TABLE IF EXISTS ecom_platform_stock;
 DROP TABLE IF EXISTS ecom_return_item;
 DROP TABLE IF EXISTS ecom_return;
@@ -9065,6 +9067,34 @@ INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, s
 ('OZON', 'OperationDefectiveWriteOff', 'operationdefectivewriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
 ('OZON', 'OperationLackWriteOff', 'operationlackwriteoff', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
 ('OZON', 'OperationClaim', 'operationclaim', 'REIMBURSEMENT', 1, 1, NOW(), NOW());
+
+-- ---------------------------------------------------------------- 跨境电商：接口令牌刷新互斥
+
+CREATE TABLE ecom_token_lock (
+    lock_key   VARCHAR(64) NOT NULL COMMENT '锁：授权类型 + ID，如 STORE:12',
+    tenant_id  BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    lock_owner VARCHAR(64)          DEFAULT NULL COMMENT '持有者（每次占用随机生成），空闲时为空',
+    lock_until DATETIME             DEFAULT NULL COMMENT '到期时间，持有者异常退出后到期自动失效',
+    PRIMARY KEY (lock_key, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '接口令牌刷新的互斥锁（多线程、多实例同时刷新会互相作废）';
+
+-- ---------------------------------------------------------------- 跨境电商：发货回传自动重试
+
+CREATE TABLE ecom_ship_retry (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id   BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id    BIGINT       NOT NULL COMMENT '店铺',
+    order_id    BIGINT       NOT NULL DEFAULT 0 COMMENT '平台订单，合包一次提交的为 0',
+    package_id  BIGINT       NOT NULL DEFAULT 0 COMMENT '包裹，整单回传的为 0',
+    tries       INT          NOT NULL DEFAULT 0 COMMENT '已自动重试的次数',
+    next_time   DATETIME     NOT NULL COMMENT '下次重试时间',
+    message     VARCHAR(255)          DEFAULT NULL COMMENT '最近一次失败的原因',
+    create_time DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_ship_retry (order_id, package_id, tenant_id),
+    KEY idx_ecom_ship_retry_time (next_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '发货回传自动重试（成功或停止重试后删除）';
 
 -- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
 CREATE TABLE sys_schema_upgrade (
