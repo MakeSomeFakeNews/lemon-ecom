@@ -221,7 +221,7 @@ public class EcomSettlementService {
     /**
      * 确认：按平台订单号把佣金、配送费、退款回写到订单；传入收款账户时按结算净额生成收款单，
      * 平台费用（订单收入 − 退款 − 净额）按凭证科目设置生成红字应收（借 费用 / 贷 应收账款，日期为结算周期结束日，见 EcomSettlementFees）并在收款单中冲抵，
-     * 先到期的应收先核销；净额超过未核销应收的部分转预收
+     * 先到期的应收先核销；净额超过未核销应收的部分转预收。净额不是正数时不收款，只确认平台费用
      *
      * @param accountId 收款账户（现金 / 银行末级科目），为空只回写费用不生成收款
      */
@@ -245,7 +245,15 @@ public class EcomSettlementService {
         fees.forEach((no, f) -> orderService.applySettlementFees(s.getStoreId(), no, f.get(SettlementItemType.OrderFee.COMMISSION),
                 f.get(SettlementItemType.OrderFee.FULFILLMENT), f.get(SettlementItemType.OrderFee.REFUND), f.get(SettlementItemType.OrderFee.RETURN_FEE),
                 f.get(SettlementItemType.OrderFee.OTHER)));
-        Long finId = accountId == null ? null : receipt(s, accountId);
+        // 净额不是正数时没有收款：平台费用照常入账，应收余额留待以后的回款冲抵
+        boolean collectible = s.getNetBase().signum() > 0;
+        Long finId = accountId == null || !collectible ? null : receipt(s, accountId);
+        if (!collectible) {
+            EcomStore store = storeService.get(s.getStoreId());
+            if (store.getCustomerId() != null && billService.listBySource(BillSource.PLATFORM_FEE, s.getId()).isEmpty()) {
+                settlementFees.createFeeBills(s, store, feeBase(s));
+            }
+        }
         StatusTransitions.change(settlementMapper, EcomSettlement::getId, id, EcomSettlement::getStatus, SettlementStatus.IMPORTED, SettlementStatus.CONFIRMED,
                 w -> w.set(EcomSettlement::getFinSettlementId, finId), "ecom.error.settlementConfirmed", s.getSettlementNo());
         if (finId != null) {
@@ -284,10 +292,9 @@ public class EcomSettlementService {
         if (s.getNetBase().signum() <= 0) {
             throw new BizException("ecom.error.settlementNetNotPositive", s.getSettlementNo());
         }
-        BigDecimal rate = Decimals.nz(s.getExchangeRate());
-        BigDecimal grossBase = Decimals.money(Decimals.nz(s.getSalesAmount()).add(Decimals.nz(s.getRefundAmount())).multiply(rate));
         List<FinBill> bills = billService.unsettled(BillKind.AR, store.getCustomerId()).stream()
                 .filter(b -> Decimals.nz(b.getAmount()).signum() > 0)
+                .filter(b -> b.getSourceType() != BillSource.PLATFORM_FEE || !s.getId().equals(b.getSourceId()))
                 .sorted(Comparator.comparing(FinBill::getBillDate, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(FinBill::getId))
                 .toList();
         if (bills.isEmpty()) {
@@ -298,14 +305,14 @@ public class EcomSettlementService {
         // 重新生成收款单（原收款单已删除）时沿用之前生成、没能随收款单删除的平台费用应收（已生成凭证等），只冲抵其未核销部分
         List<FinBill> feeBills = billService.listBySource(BillSource.PLATFORM_FEE, s.getId());
         if (feeBills.isEmpty()) {
-            feeBills = settlementFees.createFeeBills(s, store, grossBase.subtract(s.getNetBase()).max(BigDecimal.ZERO));
+            feeBills = settlementFees.createFeeBills(s, store, feeBase(s));
         }
-        feeBills = feeBills.stream().filter(b -> openOf(b).signum() < 0).toList();
+        feeBills = feeBills.stream().filter(b -> openOf(b).signum() != 0).toList();
         BigDecimal feeTotal = Decimals.sum(feeBills, b -> openOf(b).negate());
         List<SettlementItemRequest> items = new ArrayList<>();
         BigDecimal remaining = s.getNetBase();
         // 应收不够冲抵时（如应收已在别处核销）费用红字应收留待以后的收款冲抵
-        if (feeTotal.signum() > 0 && blueOpen.compareTo(remaining.add(feeTotal)) >= 0) {
+        if (!feeBills.isEmpty() && remaining.add(feeTotal).signum() >= 0 && blueOpen.compareTo(remaining.add(feeTotal)) >= 0) {
             feeBills.forEach(b -> items.add(new SettlementItemRequest(b.getId(), openOf(b))));
             remaining = remaining.add(feeTotal);
         }
@@ -329,6 +336,12 @@ public class EcomSettlementService {
                 Messages.get("ecom.text.settlementReceiptRemark", store.getName(), s.getSettlementNo()), items, null,
                 toAdvance ? s.getNetBase() : null, toAdvance ? Boolean.TRUE : null, null, Boolean.TRUE);
         return finSettlementService.create(req);
+    }
+
+    /** 平台费用合计（本位币）= （订单收入 + 退款）− 结算净额 */
+    private static BigDecimal feeBase(EcomSettlement s) {
+        BigDecimal gross = Decimals.nz(s.getSalesAmount()).add(Decimals.nz(s.getRefundAmount()));
+        return Decimals.money(gross.multiply(Decimals.nz(s.getExchangeRate()))).subtract(s.getNetBase());
     }
 
     /** 单据的未核销余额（红字单据为负数） */

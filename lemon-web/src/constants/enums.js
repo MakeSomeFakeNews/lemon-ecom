@@ -1219,6 +1219,14 @@ export const ImPlatform = Object.freeze({
   FEISHU: 'FEISHU',
 })
 
+/** com.lemon.erp.modules.ecom.model.InboundCostAlloc（字典 ecom_inbound_cost_alloc） */
+export const InboundCostAlloc = Object.freeze({
+  QTY: 'QTY', // 按数量
+  WEIGHT: 'WEIGHT', // 按重量
+  VOLUME: 'VOLUME', // 按体积
+  VALUE: 'VALUE', // 按货值
+})
+
 /** com.lemon.erp.modules.ecom.model.InboundStatus（字典 ecom_inbound_status） */
 export const InboundStatus = Object.freeze({
   DRAFT: 'DRAFT', // 草稿

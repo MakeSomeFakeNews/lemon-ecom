@@ -569,6 +569,12 @@ export default {
     'REFUNDED': 'Refunded', // 已退款
   },
   // 货件状态
+  ecom_inbound_cost_alloc: {
+    QTY: 'By quantity',
+    WEIGHT: 'By weight',
+    VOLUME: 'By volume',
+    VALUE: 'By value'
+  },
   ecom_inbound_status: {
     'DRAFT': 'Draft', // 草稿
     'APPROVING': 'Approving', // 审批中

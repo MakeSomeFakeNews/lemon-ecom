@@ -56,6 +56,10 @@ lemon:
     # 后端外网地址（含 /api，如 https://erp.example.com/api）：OAuth 回调地址、刊登时把系统内图片（/api/files/...）转为平台能访问的公网地址；
     # 为空时回调地址按请求推算，刊登页面提示图片无法被平台访问
     public-url: ${LEMON_ECOM_PUBLIC_URL:}
+    credential:
+      # 加密保存店铺、广告、物流、海外仓等平台授权的密钥，为空时使用 lemon.jwt.secret；更换密钥时把原来的密钥填在 old-keys（逗号分隔）
+      key: ${LEMON_CREDENTIAL_KEY:}
+      old-keys: ${LEMON_CREDENTIAL_OLD_KEYS:}
   # 以下登录、密码相关配置是「系统管理 - 参数设置」中对应参数的默认值，在页面中修改后以页面为准
   jwt:
     expire-hours: 12

@@ -57,7 +57,8 @@ public enum AccountRole {
      * 电商平台费用（平台结算确认时按费用类型生成费用确认：借 该科目 / 贷 应收账款-店铺客户，日期为结算周期结束日）：
      * 按结算明细类型（佣金、配送费、仓储费、广告费、退货处理费等）分别设置，默认销售费用
      */
-    PLATFORM_FEE("fin.label.revenueExpenses", "fin.label.platformFee", "6601", Dimension.PLATFORM_FEE_TYPE),
+    PLATFORM_FEE("fin.label.revenueExpenses", "fin.label.platformFee", "6601", Dimension.PLATFORM_FEE_TYPE,
+            Map.of("RESERVE", "1221", "MARKETPLACE_TAX", "2241")),
 
     INPUT_VAT("fin.label.taxes", "fin.label.inputVat", "222101"),
     OUTPUT_VAT("fin.label.taxes", "fin.label.outputVat", "222102"),

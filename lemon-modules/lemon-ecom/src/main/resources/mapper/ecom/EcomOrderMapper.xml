@@ -91,4 +91,13 @@
         <foreach collection="orderNos" item="no" open="(" separator="," close=")">#{no}</foreach>
     </select>
 
+    <select id="selectFirstOrderTime" resultType="java.time.LocalDateTime">
+        SELECT MIN(order_time) FROM ecom_order WHERE store_id = #{storeId}
+    </select>
+
+    <update id="shiftStoreTime">
+        UPDATE ecom_order SET store_time = TIMESTAMPADD(SECOND, #{g.seconds}, order_time)
+        WHERE store_id = #{storeId} AND order_time &gt;= #{g.begin} AND order_time &lt; #{g.end}
+    </update>
+
 </mapper>

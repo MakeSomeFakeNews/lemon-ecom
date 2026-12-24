@@ -21,6 +21,26 @@
         </foreach>
     </insert>
 
+    <!-- 物料在仓库的现有库存（只读引用仓库管理的表） -->
+    <select id="selectOnHand" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(qty), 0) FROM wms_stock WHERE warehouse_id = #{warehouseId} AND material_id = #{materialId}
+    </select>
+
+    <resultMap id="landedLayer" type="com.lemon.erp.modules.ecom.service.LandedCost$Layer">
+        <constructor>
+            <arg column="qty" javaType="java.math.BigDecimal" name="qty"/>
+            <arg column="unit_landed" javaType="java.math.BigDecimal" name="unit"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectLandedLayers" resultMap="landedLayer">
+        SELECT it.received_qty AS qty, it.unit_landed
+        FROM ecom_inbound_item it
+        JOIN ecom_inbound i ON i.id = it.inbound_id
+        WHERE i.to_warehouse_id = #{warehouseId} AND it.material_id = #{materialId} AND i.status = 'RECEIVED' AND it.received_qty &gt; 0
+        ORDER BY i.receive_date DESC, i.id DESC, it.id DESC
+    </select>
+
     <select id="selectLatestUnitLanded" resultType="java.math.BigDecimal">
         SELECT it.unit_landed
         FROM ecom_inbound_item it

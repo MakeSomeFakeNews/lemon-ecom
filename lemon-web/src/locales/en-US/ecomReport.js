@@ -59,7 +59,7 @@ export default {
     sampleItemType: 'ORDER',
     sampleDescription: 'Order payment',
     confirmTitle: 'Confirm settlement {no}',
-    confirmTip: 'Confirming writes commission, fulfillment fees and refunds back to the orders by platform order No. and recalculates their profit. If a receiving account is selected, a receipt is generated for the net amount to settle the receivables of the store customer, with platform fees as discounts; without an account only the orders are updated. A confirmed settlement cannot be deleted.',
+    confirmTip: 'Confirming writes commission, fulfillment fees and refunds back to the orders by platform order No. and recalculates their profit. If a receiving account is selected, a receipt is generated for the net amount to settle the receivables of the store customer, and platform fees are posted by account and offset against the receivables; without an account only the orders are updated. If the net amount is zero or negative, no receipt is created and only the platform fees are posted. A confirmed settlement cannot be deleted.',
     account: 'Receiving Account',
     accountPlaceholder: 'Do not generate a receipt',
     accountExtra: 'Cash / bank leaf accounts',

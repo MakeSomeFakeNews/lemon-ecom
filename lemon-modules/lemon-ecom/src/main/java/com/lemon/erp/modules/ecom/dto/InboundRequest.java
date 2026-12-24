@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.dto;
 
+import com.lemon.erp.modules.ecom.model.InboundCostAlloc;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -40,14 +41,15 @@ public record InboundRequest(
         @Size(max = 255, message = "{ecom.valid.remarkCannotExceedCharacters}") String remark,
         @NotEmpty(message = "{ecom.valid.addLineItems}") @Size(max = 500, message = "{ecom.valid.lineItemsCannotExceed}") List<@Valid @NotNull Item> items,
         @DecimalMin(value = "0", message = "{ecom.valid.feeCannotNegative}")
-        @Digits(integer = 16, fraction = 2, message = "{ecom.valid.amountDecimals}") BigDecimal importVat) {
+        @Digits(integer = 16, fraction = 2, message = "{ecom.valid.amountDecimals}") BigDecimal importVat,
+        InboundCostAlloc costAlloc) {
 
-    /** 不带进口增值税（发货计划生成货件等） */
+    /** 不带进口增值税、分摊方式（发货计划生成货件等） */
     public InboundRequest(Long storeId, String shipmentId, Long fromWarehouseId, Long toWarehouseId, Long channelId, String carrier, String trackingNo,
                           LocalDate shipDate, LocalDate etaDate, Integer boxCount, BigDecimal weight, BigDecimal volume, BigDecimal freight, BigDecimal duty,
                           BigDecimal otherCost, String remark, List<Item> items) {
         this(storeId, shipmentId, fromWarehouseId, toWarehouseId, channelId, carrier, trackingNo, shipDate, etaDate, boxCount, weight, volume, freight, duty,
-                otherCost, remark, items, null);
+                otherCost, remark, items, null, null);
     }
 
     /**

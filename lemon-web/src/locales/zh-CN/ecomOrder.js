@@ -425,6 +425,13 @@ export default {
     volume: '体积（m³）',
     freight: '头程运费',
     duty: '关税',
+    costAlloc: '费用分摊方式',
+    costAllocExtra: {
+      QTY: '按件数平摊',
+      WEIGHT: '按商品尺寸重量中的单件重量分摊',
+      VOLUME: '按商品尺寸重量中的单件体积分摊',
+      VALUE: '按物料参考成本分摊，适合关税为主的货件'
+    },
     otherCost: '其他费用',
     costBase: '（本位币）',
     totalCost: '费用合计',

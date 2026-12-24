@@ -295,6 +295,7 @@ public class EcomOrderService {
         o.setStoreId(store.getId());
         o.setPlatformOrderNo(d.getPlatformOrderNo());
         o.setOrderTime(d.getOrderTime() == null ? LocalDateTime.now() : d.getOrderTime());
+        o.setStoreTime(StoreTimes.of(store, o.getOrderTime()));
         o.setPaidTime(d.getPaidTime());
         o.setStatus(d.getStatus() == null ? EcomOrderStatus.UNSHIPPED : d.getStatus());
         o.setFulfillment(d.getFulfillment() == null ? FulfillmentType.SELLER : d.getFulfillment());
@@ -662,7 +663,7 @@ public class EcomOrderService {
             itemMapper.updateById(it);
         }
         EcomOutboundSupport.costByPart(lines, r).forEach(outboundSupport::addPartCost);
-        BigDecimal shippingCost = o.getFulfillment() == FulfillmentType.PLATFORM ? landedCost(store.getId(), items) : Decimals.nz(o.getShippingCost());
+        BigDecimal shippingCost = o.getFulfillment() == FulfillmentType.PLATFORM ? landedCost(store.getId(), wh, items) : Decimals.nz(o.getShippingCost());
         o.setTradeDocId(r.docId());
         o.setTradeDocNo(r.docNo());
         o.setWarehouseId(wh);
@@ -679,15 +680,23 @@ public class EcomOrderService {
         logService.log(id, EcomOrderLogAction.OUTBOUND, EcomOrderLogService.text("ecom.log.outbound", r.docNo()));
     }
 
-    /** 平台配送订单的头程分摊：各物料最近一次货件的单件头程成本 × 数量 */
-    private BigDecimal landedCost(Long storeId, List<EcomOrderItem> items) {
-        BigDecimal total = BigDecimal.ZERO;
+    /**
+     * 平台配送订单的头程分摊（出库之后计算）：按先进先出，从仓库现有库存对应的货件批次取单件头程成本（{@link LandedCost}）；
+     * 该仓库没有签收过货件时取店铺最近一次货件的单件头程成本
+     */
+    private BigDecimal landedCost(Long storeId, Long warehouseId, List<EcomOrderItem> items) {
+        Map<Long, BigDecimal> qty = new LinkedHashMap<>();
         for (EcomOrderItem it : items) {
-            for (EcomOutboundSupport.Line l : EcomOutboundSupport.Line.wholeExpanded(it)) {
-                BigDecimal unit = inboundItemMapper.selectLatestUnitLanded(storeId, l.materialId());
-                if (unit != null) {
-                    total = total.add(unit.multiply(l.materialQty()));
-                }
+            EcomOutboundSupport.Line.wholeExpanded(it).forEach(l -> qty.merge(l.materialId(), l.materialQty(), BigDecimal::add));
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        for (Map.Entry<Long, BigDecimal> e : qty.entrySet()) {
+            List<LandedCost.Layer> layers = inboundItemMapper.selectLandedLayers(warehouseId, e.getKey());
+            if (layers.isEmpty()) {
+                BigDecimal unit = inboundItemMapper.selectLatestUnitLanded(storeId, e.getKey());
+                total = total.add(Decimals.nz(unit).multiply(e.getValue()));
+            } else {
+                total = total.add(LandedCost.fifo(layers, Decimals.nz(inboundItemMapper.selectOnHand(warehouseId, e.getKey())), e.getValue()));
             }
         }
         return Decimals.money(total);

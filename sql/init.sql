@@ -2750,6 +2750,7 @@ CREATE TABLE ecom_store (
     sandbox       TINYINT        NOT NULL DEFAULT 0 COMMENT '渠道接口环境 1沙箱 / 测试 0正式',
     api_base_url  VARCHAR(255)            DEFAULT NULL COMMENT '自定义接口地址（私有网关、测试用模拟服务器），为空按环境取默认地址',
     order_sync    TINYINT        NOT NULL DEFAULT 1 COMMENT '自动同步订单 1是 0否',
+    auto_outbound TINYINT        NOT NULL DEFAULT 0 COMMENT '平台配送订单平台发货后自动从平台仓出库 1是 0否',
     inventory_sync TINYINT       NOT NULL DEFAULT 0 COMMENT '自动回传可售库存（自发货） 1是 0否',
     inventory_buffer DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '回传库存时保留的安全数量（件），回传数 = 可用库存 ÷ 多件装 − 保留',
     authorized_time DATETIME              DEFAULT NULL COMMENT '最近一次授权（OAuth 回调）时间',
@@ -2828,6 +2829,7 @@ CREATE TABLE ecom_order (
     store_id          BIGINT         NOT NULL COMMENT '店铺',
     platform_order_no VARCHAR(64)    NOT NULL COMMENT '平台订单号',
     order_time        DATETIME       NOT NULL COMMENT '下单时间',
+    store_time        DATETIME                DEFAULT NULL COMMENT '下单时间（店铺时区），利润与销量统计按它归日归月',
     paid_time         DATETIME                DEFAULT NULL COMMENT '付款时间',
     status            VARCHAR(16)    NOT NULL DEFAULT 'UNSHIPPED' COMMENT '平台状态(字典 ecom_order_status) PENDING待付款 UNSHIPPED待发货 SHIPPED已发货 CANCELLED已取消 REFUNDED已退款',
     fulfillment       VARCHAR(16)    NOT NULL DEFAULT 'SELLER' COMMENT '配送方式(字典 ecom_fulfillment)',
@@ -2876,6 +2878,7 @@ CREATE TABLE ecom_order (
     PRIMARY KEY (id),
     UNIQUE KEY uk_ecom_order_no (store_id, platform_order_no, tenant_id),
     KEY idx_ecom_order_time (order_time),
+    KEY idx_ecom_order_store_time (store_time),
     KEY idx_ecom_order_local (local_status),
     KEY idx_ecom_order_tracking (tracking_no),
     KEY idx_ecom_order_dept (dept_id)
@@ -2926,6 +2929,7 @@ CREATE TABLE ecom_inbound (
     freight           DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '头程运费（本位币）',
     duty              DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '关税（本位币）',
     other_cost        DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '其他费用（本位币）',
+    cost_alloc        VARCHAR(16)    NOT NULL DEFAULT 'QTY' COMMENT '头程费用分摊方式(字典 ecom_inbound_cost_alloc) QTY数量 WEIGHT重量 VOLUME体积 VALUE货值',
     total_qty         DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '数量合计',
     status            VARCHAR(16)    NOT NULL DEFAULT 'DRAFT' COMMENT '状态(字典 ecom_inbound_status) DRAFT草稿 APPROVING审批中 SHIPPED已发运 RECEIVED已签收 CANCELLED已取消',
     transfer_doc_id   BIGINT                  DEFAULT NULL COMMENT '生成的在途调拨单(wms_stock_doc)',
@@ -8941,6 +8945,23 @@ SELECT 'scm_order_change', '订单变更审批', 'PURCHASE', 3, 1, '{"form": [],
        '内置流程（未发布）：部门主管 → 变更后金额增加 ≥ 1 万元时总经理。发布后已审核的采购 / 销售订单变更改为提交审批，审批通过后生效；可在流程设计中调整审批人后发布', NOW(), NOW()
 FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM wf_model WHERE model_key = 'scm_order_change');
 
+-- ===== 头程费用分摊方式 =====
+INSERT INTO sys_dict_type (id, name, type, kind, status, remark, create_time, update_time)
+SELECT 396, '头程费用分摊方式', 'ecom_inbound_cost_alloc', 'SYSTEM', 1, '头程运费、关税分摊到各明细的方式', NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_type WHERE type = 'ecom_inbound_cost_alloc');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按数量', 'QTY', 'default', 1, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'QTY');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按重量', 'WEIGHT', 'default', 2, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'WEIGHT');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按体积', 'VOLUME', 'default', 3, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'VOLUME');
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
+SELECT 'ecom_inbound_cost_alloc', '按货值', 'VALUE', 'default', 4, 1, 1, NOW(), NOW()
+FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'VALUE');
+
 -- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
 CREATE TABLE sys_schema_upgrade (
     script       VARCHAR(128) NOT NULL COMMENT '脚本文件名',
@@ -8949,3 +8970,4 @@ CREATE TABLE sys_schema_upgrade (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '数据库升级记录';
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_01_order_sync.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_02_job_lock.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_03_settlement_landed_timezone.sql', NOW());

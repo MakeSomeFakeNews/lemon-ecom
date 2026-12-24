@@ -21,7 +21,7 @@
     <select id="selectOrderTotals" resultType="java.util.Map">
         SELECT o.store_id AS "storeId", COUNT(*) AS "orders", COALESCE(SUM(o.total_base), 0) AS "sales", COALESCE(SUM(<include refid="com.lemon.erp.modules.ecom.mapper.EcomReportMapper.orderProfit"/>), 0) AS "profit"
         FROM ecom_order o
-        WHERE o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         GROUP BY o.store_id
     </select>
 
@@ -50,7 +50,7 @@
         SELECT oi.seller_sku AS "sellerSku", MAX(oi.platform_item_id) AS "platformItemId", MAX(oi.title) AS "title", SUM(oi.qty) AS "qty"
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
-        WHERE o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.store_id = #{storeId} AND o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         GROUP BY oi.seller_sku
         ORDER BY SUM(oi.qty) DESC, oi.seller_sku
         LIMIT #{limit}

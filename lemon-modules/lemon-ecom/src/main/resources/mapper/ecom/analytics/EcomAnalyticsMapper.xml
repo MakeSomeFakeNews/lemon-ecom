@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<!-- 数据分析的只读统计：平台订单（不含已取消）按下单时间区间取数（order_time 有索引，不对它套函数，按天聚合用 CAST(... AS DATE)）；
+<!-- 数据分析的只读统计：平台订单（不含已取消）按下单时间区间取数（store_time 店铺当地时间；销量预测、断货按服务器时间 order_time，与库存快照一致；都有索引，不对它套函数，按天聚合用 CAST(... AS DATE)）；
      销售额 = 行实付（商品 + 运费 + 税 − 优惠）× 订单汇率，与利润分析一致；只读关联仓库模块的库存、批次、流水、成本 -->
 <mapper namespace="com.lemon.erp.modules.ecom.analytics.mapper.EcomAnalyticsMapper">
 
@@ -10,7 +10,7 @@
     <sql id="lineShare">CASE WHEN o.total_amount &gt; 0 THEN <include refid="lineFc"/> / o.total_amount ELSE 0 END</sql>
 
     <sql id="orderRange">
-        o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         <if test="storeId != null">AND o.store_id = #{storeId}</if>
     </sql>
 
@@ -23,13 +23,13 @@
 
     <!-- 订单行按物料展开：单品行取映射的物料与物料数量，组合行取展开的组件（金额按分摊比例） -->
     <sql id="materialLines">
-        SELECT o.id AS order_id, o.store_id, o.order_time, o.ship_country, oi.material_id, oi.material_qty AS qty,
+        SELECT o.id AS order_id, o.store_id, o.store_time, o.ship_country, oi.material_id, oi.material_qty AS qty,
                <include refid="lineFc"/> * o.exchange_rate AS amount
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         WHERE <include refid="orderRange"/> AND oi.material_id IS NOT NULL AND COALESCE(oi.bundle, 0) = 0
         UNION ALL
-        SELECT o.id AS order_id, o.store_id, o.order_time, o.ship_country, p.material_id, p.material_qty AS qty,
+        SELECT o.id AS order_id, o.store_id, o.store_time, o.ship_country, p.material_id, p.material_qty AS qty,
                <include refid="lineFc"/> * o.exchange_rate * p.share AS amount
         FROM ecom_order_item_part p
         JOIN ecom_order_item oi ON oi.id = p.order_item_id
@@ -42,7 +42,7 @@
         <choose>
             <when test="dimension.name() == 'MATERIAL'">
                 SELECT x.material_id, MAX(m.code) AS material_code, MAX(m.name) AS material_name, MAX(m.spec) AS material_spec,
-                       <if test="byDay">CAST(x.order_time AS DATE) AS sale_day,</if>
+                       <if test="byDay">CAST(x.store_time AS DATE) AS sale_day,</if>
                        COUNT(DISTINCT x.order_id) AS orders, SUM(x.qty) AS qty, SUM(x.amount) AS amount
                 FROM (<include refid="materialLines"/>) x
                 JOIN ecom_store s ON s.id = x.store_id
@@ -53,7 +53,7 @@
                         AND (m.code LIKE CONCAT('%', #{keyword}, '%') OR m.name LIKE CONCAT('%', #{keyword}, '%'))
                     </if>
                 </where>
-                GROUP BY x.material_id<if test="byDay">, CAST(x.order_time AS DATE)</if>
+                GROUP BY x.material_id<if test="byDay">, CAST(x.store_time AS DATE)</if>
             </when>
             <otherwise>
                 SELECT
@@ -76,7 +76,7 @@
                         COALESCE(o.ship_country, '') AS country,
                     </otherwise>
                 </choose>
-                <if test="byDay">CAST(o.order_time AS DATE) AS sale_day,</if>
+                <if test="byDay">CAST(o.store_time AS DATE) AS sale_day,</if>
                 COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty, SUM(<include refid="lineFc"/> * o.exchange_rate) AS amount
                 FROM ecom_order_item oi
                 JOIN ecom_order o ON o.id = oi.order_id
@@ -94,19 +94,19 @@
                     <when test="dimension.name() == 'PLATFORM'">s.platform</when>
                     <otherwise>COALESCE(o.ship_country, '')</otherwise>
                 </choose>
-                <if test="byDay">, CAST(o.order_time AS DATE)</if>
+                <if test="byDay">, CAST(o.store_time AS DATE)</if>
             </otherwise>
         </choose>
     </select>
 
     <!-- 单个 SKU 每天的件数与销售额 -->
     <select id="selectSkuDaily" resultType="com.lemon.erp.modules.ecom.analytics.dto.AnalyticsRows$SalesCell">
-        SELECT CAST(o.order_time AS DATE) AS sale_day, COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty,
+        SELECT CAST(o.store_time AS DATE) AS sale_day, COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty,
                SUM(<include refid="lineFc"/> * o.exchange_rate) AS amount
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         WHERE <include refid="orderRange"/> AND oi.seller_sku = #{sellerSku}
-        GROUP BY CAST(o.order_time AS DATE)
+        GROUP BY CAST(o.store_time AS DATE)
     </select>
 
     <!-- 多个 SKU（在线商品）每天的件数：预测的历史数据 -->
@@ -311,29 +311,29 @@
     <!-- 新品：首单（全部历史中最早的下单时间）落在 [begin, end) 的 SKU -->
     <select id="selectFirstSales" resultType="com.lemon.erp.modules.ecom.analytics.dto.AnalyticsRows$FirstSale">
         SELECT o.store_id, MAX(s.name) AS store_name, oi.seller_sku, MAX(l.id) AS listing_id, MAX(COALESCE(l.title, oi.title)) AS title,
-               MAX(m.code) AS material_code, MAX(m.name) AS material_name, MIN(o.order_time) AS first_time
+               MAX(m.code) AS material_code, MAX(m.name) AS material_name, MIN(o.store_time) AS first_time
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
         JOIN ecom_store s ON s.id = o.store_id
         LEFT JOIN ecom_listing l ON l.store_id = o.store_id AND l.seller_sku = oi.seller_sku
         LEFT JOIN wms_material m ON m.id = COALESCE(l.material_id, oi.material_id)
-        WHERE o.status &lt;&gt; 'CANCELLED' AND o.order_time &lt; #{end}
+        WHERE o.status &lt;&gt; 'CANCELLED' AND o.store_time &lt; #{end}
         <if test="storeId != null">AND o.store_id = #{storeId}</if>
         <include refid="skuKeyword"/>
         GROUP BY o.store_id, oi.seller_sku
-        HAVING MIN(o.order_time) &gt;= #{begin}
+        HAVING MIN(o.store_time) &gt;= #{begin}
     </select>
 
     <!-- 指定店铺、SKU 在区间内每天的件数、订单数与销售额（新品首单 30 天） -->
     <select id="selectSkusDaily" resultType="com.lemon.erp.modules.ecom.analytics.dto.AnalyticsRows$SalesCell">
-        SELECT o.store_id, oi.seller_sku, CAST(o.order_time AS DATE) AS sale_day, COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty,
+        SELECT o.store_id, oi.seller_sku, CAST(o.store_time AS DATE) AS sale_day, COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty,
                SUM(<include refid="lineFc"/> * o.exchange_rate) AS amount
         FROM ecom_order_item oi
         JOIN ecom_order o ON o.id = oi.order_id
-        WHERE o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
           AND o.store_id IN <foreach collection="storeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
           AND oi.seller_sku IN <foreach collection="skus" item="s" open="(" separator="," close=")">#{s}</foreach>
-        GROUP BY o.store_id, oi.seller_sku, CAST(o.order_time AS DATE)
+        GROUP BY o.store_id, oi.seller_sku, CAST(o.store_time AS DATE)
     </select>
 
     <!-- 在线商品（标题、店铺、物料）：预测详情、走势图的表头 -->

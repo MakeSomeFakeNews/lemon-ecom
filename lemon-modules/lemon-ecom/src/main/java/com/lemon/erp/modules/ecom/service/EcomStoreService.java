@@ -148,6 +148,9 @@ public class EcomStoreService {
         if (s.getPlatformWarehouseId() == null && old.getPlatformWarehouseId() != null) {
             storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getPlatformWarehouseId, null).eq(EcomStore::getId, id));
         }
+        if (!StoreTimes.zone(old).equals(StoreTimes.zone(s))) {
+            shiftStoreTime(id, StoreTimes.zone(s));
+        }
         if (!Objects.equals(old.getName(), s.getName()) && old.getCustomerId() != null) {
             ScmCustomer c = customerService.get(old.getCustomerId());
             c.setName(s.getName());
@@ -250,6 +253,23 @@ public class EcomStoreService {
     /** 开启了自动回传库存、有授权的启用店铺 */
     public List<EcomStore> inventorySyncable() {
         return syncable().stream().filter(s -> Integer.valueOf(1).equals(s.getInventorySync())).toList();
+    }
+
+    /** 店铺修改时区后，按新时区重算已有订单的店铺时间（利润、销量统计的归日） */
+    private void shiftStoreTime(Long storeId, java.time.ZoneId zone) {
+        LocalDateTime begin = orderMapper.selectFirstOrderTime(storeId);
+        if (begin == null) {
+            return;
+        }
+        for (StoreTimes.Segment g : StoreTimes.segments(java.time.ZoneId.systemDefault(), zone, begin, LocalDateTime.now().plusDays(1))) {
+            orderMapper.shiftStoreTime(storeId, g);
+        }
+    }
+
+    /** 开启了平台配送订单自动出库的启用店铺（定时任务） */
+    public List<EcomStore> autoOutbound() {
+        return storeMapper.selectList(Wrappers.<EcomStore>lambdaQuery().eq(EcomStore::getStatus, EnableStatus.ENABLED)
+                .eq(EcomStore::getAutoOutbound, 1).isNotNull(EcomStore::getPlatformWarehouseId).orderByAsc(EcomStore::getId));
     }
 
     /** JSON 序列化（避免本类直接依赖 Jackson 的版本差异） */

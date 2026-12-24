@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lemon.erp.common.base.BaseEntity;
+import com.lemon.erp.modules.ecom.model.InboundCostAlloc;
 import com.lemon.erp.modules.ecom.model.InboundStatus;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -47,6 +48,8 @@ public class EcomInbound extends BaseEntity {
     private BigDecimal importVat;
     /** 其他费用（本位币） */
     private BigDecimal otherCost;
+    /** 头程费用的分摊方式，为空按数量 */
+    private InboundCostAlloc costAlloc;
     private BigDecimal totalQty;
     private InboundStatus status;
     /** 生成的调拨单 */

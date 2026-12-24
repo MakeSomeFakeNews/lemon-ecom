@@ -116,6 +116,9 @@ public class EcomStore extends BaseEntity {
     /** 自动同步订单 1 是 0 否 */
     private Integer orderSync;
 
+    /** 平台配送（FBA）订单平台发货后自动从平台仓出库 1 是 0 否 */
+    private Integer autoOutbound;
+
     /** 自动回传可售库存（自发货）1 是 0 否 */
     private Integer inventorySync;
 

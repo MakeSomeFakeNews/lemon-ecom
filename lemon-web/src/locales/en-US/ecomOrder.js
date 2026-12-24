@@ -425,6 +425,13 @@ export default {
     volume: 'Volume (m³)',
     freight: 'Inbound Freight',
     duty: 'Duty',
+    costAlloc: 'Cost allocation',
+    costAllocExtra: {
+      QTY: 'Split evenly by quantity',
+      WEIGHT: 'Split by unit weight in item dimensions',
+      VOLUME: 'Split by unit volume in item dimensions',
+      VALUE: 'Split by reference cost; suits shipments where duty dominates'
+    },
     otherCost: 'Other Costs',
     costBase: '(base currency)',
     totalCost: 'Total Costs',

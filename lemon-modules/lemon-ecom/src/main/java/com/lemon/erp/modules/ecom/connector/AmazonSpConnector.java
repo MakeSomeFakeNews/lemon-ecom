@@ -108,6 +108,13 @@ public class AmazonSpConnector implements ChannelConnector {
         return INFO;
     }
 
+    /** 测试授权：只取 1 单，不占用订单接口很低的限额 */
+    @Override
+    public void test(ConnectorContext ctx) {
+        HttpJson.get(endpoint(ctx) + ORDERS_PATH + "?marketplaceIds=" + enc(ctx.credentials().require("marketplaceId"))
+                + "&lastUpdatedAfter=" + enc(ConnectorJson.toUtcIso(LocalDateTime.now().minusDays(1))) + "&maxResultsPerPage=1", headers(ctx), PLATFORM);
+    }
+
     /**
      * 拉取订单：每页最多 100 单、明细随订单返回。达到 {@value #MAX_ORDER_PAGES} 页或已取到一部分后被限流时，
      * 记下分页令牌，下次同步从这里继续（令牌 24 小时内有效）

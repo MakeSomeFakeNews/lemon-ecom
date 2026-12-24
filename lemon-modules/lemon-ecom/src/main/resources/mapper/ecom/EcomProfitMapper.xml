@@ -21,7 +21,7 @@
     <!-- 订单口径：下单时间在期间内、未取消的订单 -->
     <select id="selectOrderCells" resultType="com.lemon.erp.modules.ecom.dto.EcomProfitViews$Cell">
         SELECT o.store_id, oi.seller_sku, COALESCE(o.ship_country, '') AS country,
-               YEAR(o.order_time) * 100 + MONTH(o.order_time) AS period,
+               YEAR(o.store_time) * 100 + MONTH(o.store_time) AS period,
                MAX(oi.material_id) AS material_id,
                COUNT(DISTINCT o.id) AS orders, SUM(x.head) AS order_heads, SUM(oi.qty) AS qty,
                SUM(x.share * o.total_base) AS sales_gross,
@@ -40,12 +40,12 @@
         JOIN (<include refid="shareSelect"/>
               JOIN (<include refid="shareGroup"/>
                     JOIN ecom_order o3 ON o3.id = oi3.order_id
-                    WHERE o3.order_time &gt;= #{begin} AND o3.order_time &lt; #{end}
+                    WHERE o3.store_time &gt;= #{begin} AND o3.store_time &lt; #{end}
                     <if test="storeId != null">AND o3.store_id = #{storeId}</if>
                     GROUP BY oi3.order_id) t ON t.order_id = oi2.order_id) x ON x.item_id = oi.id
-        WHERE o.status &lt;&gt; 'CANCELLED' AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.status &lt;&gt; 'CANCELLED' AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         <if test="storeId != null">AND o.store_id = #{storeId}</if>
-        GROUP BY o.store_id, oi.seller_sku, COALESCE(o.ship_country, ''), YEAR(o.order_time) * 100 + MONTH(o.order_time)
+        GROUP BY o.store_id, oi.seller_sku, COALESCE(o.ship_country, ''), YEAR(o.store_time) * 100 + MONTH(o.store_time)
     </select>
 
     <!-- 结算明细的入账日期：没有时为结算周期结束日 -->
@@ -156,16 +156,16 @@
 
     <!-- VAT 汇总：应申报销售额 = 实付 − 退款 − 税额（不含税、扣除退款） -->
     <select id="selectVatSales" resultType="com.lemon.erp.modules.ecom.dto.EcomProfitViews$VatRow">
-        SELECT COALESCE(o.ship_country, '') AS country, YEAR(o.order_time) * 100 + MONTH(o.order_time) AS period,
+        SELECT COALESCE(o.ship_country, '') AS country, YEAR(o.store_time) * 100 + MONTH(o.store_time) AS period,
                o.tax_type, o.tax_facilitator AS facilitator, o.currency, COUNT(*) AS orders,
                SUM(o.total_amount - o.refund_amount - o.vat_amount - o.withheld_tax) AS taxable_fc,
                SUM((o.total_amount - o.refund_amount - o.vat_amount - o.withheld_tax) * o.exchange_rate) AS taxable_base,
                SUM(o.vat_amount) AS vat_fc, SUM(o.vat_amount * o.exchange_rate) AS vat_base,
                SUM(o.withheld_tax) AS withheld_fc, SUM(o.withheld_tax * o.exchange_rate) AS withheld_base
         FROM ecom_order o
-        WHERE o.status &lt;&gt; 'CANCELLED' AND o.tax_type IS NOT NULL AND o.order_time &gt;= #{begin} AND o.order_time &lt; #{end}
+        WHERE o.status &lt;&gt; 'CANCELLED' AND o.tax_type IS NOT NULL AND o.store_time &gt;= #{begin} AND o.store_time &lt; #{end}
         <if test="storeId != null">AND o.store_id = #{storeId}</if>
-        GROUP BY COALESCE(o.ship_country, ''), YEAR(o.order_time) * 100 + MONTH(o.order_time), o.tax_type, o.tax_facilitator, o.currency
+        GROUP BY COALESCE(o.ship_country, ''), YEAR(o.store_time) * 100 + MONTH(o.store_time), o.tax_type, o.tax_facilitator, o.currency
         ORDER BY country, period, o.currency
     </select>
 
