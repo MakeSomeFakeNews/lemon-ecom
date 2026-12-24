@@ -168,7 +168,7 @@ public class ShopifyConnector implements ChannelConnector {
         Api api = api(ctx);
         String filter = "updated_at:>='" + ConnectorJson.toUtcIso(since) + "'";
         List<OrderDraft> drafts = new ArrayList<>();
-        String after = null;
+        String after = ctx.orderCursor();
         int pages = 0;
         do {
             Map<String, Object> vars = new HashMap<>();
@@ -202,6 +202,7 @@ public class ShopifyConnector implements ChannelConnector {
         } while (after != null && pages < MAX_PAGES);
         if (after != null) {
             ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+            ctx.continueOrdersAt(after);
         }
         return drafts;
     }

@@ -211,9 +211,22 @@ public class ShopeeConnector implements ChannelConnector {
         long from = ConnectorJson.toUnixSeconds(since == null ? LocalDateTime.now().minusDays(3) : since);
         Set<String> orderSns = new LinkedHashSet<>();
         int pages = 0;
-        for (long start = from; start < now && pages < MAX_PAGES; start += WINDOW_SECONDS) {
+        // 续拉位置：时间窗口起点（秒）|窗口内游标
+        String resume = ctx.orderCursor();
+        String resumeCursor = "";
+        if (resume != null) {
+            from = ConnectorJson.parseLong(resume.substring(0, resume.indexOf('|')), from);
+            resumeCursor = resume.substring(resume.indexOf('|') + 1);
+        }
+        String next = null;
+        for (long start = from; start < now && next == null; start += WINDOW_SECONDS) {
+            if (pages >= MAX_PAGES) {
+                next = start + "|";
+                break;
+            }
             long end = Math.min(start + WINDOW_SECONDS, now);
-            String cursor = "";
+            String cursor = resumeCursor;
+            resumeCursor = "";
             boolean more;
             do {
                 Map<String, String> q = new LinkedHashMap<>();
@@ -234,9 +247,13 @@ public class ShopeeConnector implements ChannelConnector {
                 cursor = HttpJson.text(resp, "next_cursor");
                 pages++;
             } while (more && cursor != null && !cursor.isEmpty() && pages < MAX_PAGES);
+            if (more && cursor != null && !cursor.isEmpty()) {
+                next = start + "|" + cursor;
+            }
         }
-        if (pages >= MAX_PAGES) {
+        if (next != null) {
             ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+            ctx.continueOrdersAt(next);
         }
         List<OrderDraft> drafts = new ArrayList<>();
         List<String> all = new ArrayList<>(orderSns);

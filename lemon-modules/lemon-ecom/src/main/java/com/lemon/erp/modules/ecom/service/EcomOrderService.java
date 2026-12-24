@@ -81,6 +81,10 @@ public class EcomOrderService {
     private static final Set<EcomLocalStatus> EDIT_DENIED = EnumSet.of(EcomLocalStatus.SHIPPED, EcomLocalStatus.CLOSED, EcomLocalStatus.PARTIAL,
             EcomLocalStatus.LABELED);
 
+    /** 平台可以补充信息的处理状态：还没有审核、没有出库 */
+    private static final Set<EcomLocalStatus> REFRESH_ALLOWED = EnumSet.of(EcomLocalStatus.PENDING, EcomLocalStatus.ON_HOLD,
+            EcomLocalStatus.EXCEPTION, EcomLocalStatus.OUT_OF_STOCK);
+
     private final EcomOrderMapper orderMapper;
     private final EcomOrderItemMapper itemMapper;
     private final EcomInboundItemMapper inboundItemMapper;
@@ -267,7 +271,7 @@ public class EcomOrderService {
     /**
      * 写入一张订单：店铺中已有同号订单时不重复写入（同步时平台状态变化则更新状态，取消的订单关闭）
      *
-     * @param updateExisting 已存在时是否更新平台状态（渠道同步 true，Excel 导入 false）
+     * @param updateExisting 已存在时是否更新平台状态、补充金额与收件信息（渠道同步 true，Excel 导入 false）
      * @return 是否新增
      */
     @Transactional
@@ -276,8 +280,11 @@ public class EcomOrderService {
         EcomOrder existing = orderMapper.selectOne(Wrappers.<EcomOrder>lambdaQuery().eq(EcomOrder::getStoreId, store.getId())
                 .eq(EcomOrder::getPlatformOrderNo, d.getPlatformOrderNo()));
         if (existing != null) {
-            if (updateExisting && d.getStatus() != null && d.getStatus() != existing.getStatus()) {
-                syncStatus(existing, d.getStatus());
+            if (updateExisting) {
+                if (d.getStatus() != null && d.getStatus() != existing.getStatus()) {
+                    syncStatus(existing, d.getStatus());
+                }
+                refresh(existing.getId(), store, d);
             }
             return false;
         }
@@ -409,6 +416,132 @@ public class EcomOrderService {
         if (o.getStatus() != EcomOrderStatus.SHIPPED && o.getStatus() != EcomOrderStatus.REFUNDED) {
             orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getStatus, status).eq(EcomOrder::getId, o.getId()));
         }
+    }
+
+    /**
+     * 渠道同步再次取到已有的订单：待付款的订单平台往往不给金额和收件信息，付款后才有。
+     * 未处理的订单按平台更新行件数、金额；收件信息只补空的，不覆盖已填写（可能是人工修改）的
+     */
+    private void refresh(Long id, EcomStore store, OrderDraft d) {
+        EcomOrder o = orderMapper.selectById(id);
+        if (!REFRESH_ALLOWED.contains(o.getLocalStatus()) || packageService.hasActive(id)) {
+            return;
+        }
+        List<String> changes = new ArrayList<>();
+        BigDecimal before = Decimals.nz(o.getTotalAmount());
+        if (refreshAmounts(o, d)) {
+            changes.add(EcomOrderLogService.text("ecom.log.refreshAmount", before.toPlainString(), o.getTotalAmount().toPlainString()));
+            o.setPlatformFee(estimateCommission(store, o.getTotalAmount()));
+        }
+        boolean address = !StringUtils.hasText(o.getShipAddress()) && StringUtils.hasText(d.getShipAddress())
+                || !StringUtils.hasText(o.getShipCountry()) && StringUtils.hasText(d.getShipCountry());
+        if (address) {
+            changes.add(EcomOrderLogService.text("ecom.log.refreshAddress"));
+            o.setShipCountry(fill(o.getShipCountry(), d.getShipCountry() == null ? null : d.getShipCountry().trim().toUpperCase()));
+            EcomOrderTax.assign(o, taxService.resolve(store.getMarketplace(), o.getShipCountry()));
+        }
+        o.setShipName(fill(o.getShipName(), d.getShipName()));
+        o.setShipPhone(fill(o.getShipPhone(), d.getShipPhone()));
+        o.setShipState(fill(o.getShipState(), d.getShipState()));
+        o.setShipCity(fill(o.getShipCity(), d.getShipCity()));
+        o.setShipPostcode(fill(o.getShipPostcode(), d.getShipPostcode()));
+        o.setShipAddress(fill(o.getShipAddress(), d.getShipAddress()));
+        o.setBuyerName(fill(o.getBuyerName(), d.getBuyerName()));
+        o.setBuyerEmail(fill(o.getBuyerEmail(), d.getBuyerEmail()));
+        o.setPaidTime(o.getPaidTime() == null ? d.getPaidTime() : o.getPaidTime());
+        o.setShipBy(d.getShipBy() == null ? o.getShipBy() : d.getShipBy());
+        o.setDeliverBy(d.getDeliverBy() == null ? o.getDeliverBy() : d.getDeliverBy());
+        o.setProfit(profitOf(o));
+        orderMapper.updateById(o);
+        if (!changes.isEmpty()) {
+            logService.log(id, EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.platformRefresh", String.join(", ", changes)));
+            eventPublisher.publishEvent(new OrderRefreshedEvent(id));
+        }
+        if (address) {
+            eventPublisher.publishEvent(new EcomOrderCheckService.AddressChangedEvent(id));
+        }
+    }
+
+    /** 平台补充了金额或收件信息后重新执行审单规则（EcomOrderOpsService 同步处理） */
+    public record OrderRefreshedEvent(Long orderId) {
+    }
+
+    private static String fill(String current, String value) {
+        return StringUtils.hasText(current) ? current : value;
+    }
+
+    /** 按平台更新订单行的件数与金额并重算订单金额；平台这次没有给金额、行对应不上时不改。返回是否有变化 */
+    private boolean refreshAmounts(EcomOrder o, OrderDraft d) {
+        if (d.getLines().stream().allMatch(l -> lineAmount(l).signum() == 0)) {
+            return false;
+        }
+        List<EcomOrderItem> items = itemMapper.selectByOrderId(o.getId());
+        Map<Long, OrderDraft.Line> pairs = new LinkedHashMap<>();
+        for (OrderDraft.Line l : d.getLines()) {
+            EcomOrderItem it = items.stream().filter(i -> !pairs.containsKey(i.getId()) && (l.getPlatformLineId() != null
+                    ? l.getPlatformLineId().equals(i.getPlatformLineId()) : same(l.getSellerSku(), i.getSellerSku()))).findFirst().orElse(null);
+            if (it == null) {
+                return false;
+            }
+            pairs.put(it.getId(), l);
+        }
+        if (pairs.size() != items.size()) {
+            return false;
+        }
+        BigDecimal item = BigDecimal.ZERO, shipping = BigDecimal.ZERO, tax = BigDecimal.ZERO, discount = BigDecimal.ZERO;
+        boolean changed = false;
+        boolean qtyChanged = false;
+        for (EcomOrderItem it : items) {
+            OrderDraft.Line l = pairs.get(it.getId());
+            BigDecimal qty = Decimals.qty(l.getQty());
+            BigDecimal amount = lineAmount(l);
+            BigDecimal ship = Decimals.money(Decimals.nz(l.getShipping()));
+            BigDecimal lineTax = Decimals.money(Decimals.nz(l.getTax()));
+            BigDecimal off = Decimals.money(Decimals.nz(l.getDiscount()));
+            boolean qtyDiff = qty.compareTo(Decimals.nz(it.getQty())) != 0;
+            if (qtyDiff || amount.compareTo(Decimals.nz(it.getAmount())) != 0 || ship.compareTo(Decimals.nz(it.getShipping())) != 0
+                    || lineTax.compareTo(Decimals.nz(it.getTax())) != 0 || off.compareTo(Decimals.nz(it.getDiscount())) != 0) {
+                it.setQty(qty);
+                it.setPrice(Decimals.nz(l.getPrice()));
+                it.setAmount(amount);
+                it.setShipping(ship);
+                it.setTax(lineTax);
+                it.setDiscount(off);
+                itemMapper.updateById(it);
+                changed = true;
+                qtyChanged |= qtyDiff;
+            }
+            item = item.add(amount);
+            shipping = shipping.add(ship);
+            tax = tax.add(lineTax);
+            discount = discount.add(off);
+        }
+        // 平台只给订单级运费 / 税时用订单级金额
+        shipping = d.getShippingAmount() == null ? shipping : Decimals.money(d.getShippingAmount());
+        tax = d.getTaxAmount() == null ? tax : Decimals.money(d.getTaxAmount());
+        BigDecimal total = item.add(shipping).add(tax).subtract(discount);
+        if (!changed && total.compareTo(Decimals.nz(o.getTotalAmount())) == 0) {
+            return false;
+        }
+        if (qtyChanged) {
+            outboundSupport.matchAndSave(o.getStoreId(), items);
+        }
+        String currency = StringUtils.hasText(d.getCurrency()) ? d.getCurrency().trim().toUpperCase() : o.getCurrency();
+        if (!currency.equals(o.getCurrency())) {
+            o.setCurrency(currency);
+            o.setExchangeRate(rateOf(currency, o.getOrderTime().toLocalDate()));
+        }
+        o.setItemAmount(item);
+        o.setShippingAmount(shipping);
+        o.setTaxAmount(tax);
+        o.setDiscountAmount(discount);
+        o.setTotalAmount(total);
+        o.setTotalBase(Decimals.money(total.multiply(o.getExchangeRate())));
+        return true;
+    }
+
+    private static BigDecimal lineAmount(OrderDraft.Line l) {
+        return Decimals.money(l.getAmount() != null ? l.getAmount() : Decimals.nz(l.getQty()).multiply(Decimals.nz(l.getPrice())));
     }
 
     private BigDecimal rateOf(String currency, LocalDate date) {

@@ -86,11 +86,16 @@ public class OzonConnector implements ChannelConnector {
         String to = utc(LocalDateTime.now().plusMinutes(1));
         List<OrderDraft> drafts = new ArrayList<>();
         // FBS / rFBS：result.postings + has_next
-        int offset = 0;
-        for (int page = 0; ; page++) {
+        // 续拉位置：fbs|偏移量，或 fbo|偏移量（FBS 已拉完）
+        String cursor = ctx.orderCursor();
+        boolean fbsDone = cursor != null && cursor.startsWith("fbo|");
+        int resumed = cursor == null ? 0 : (int) ConnectorJson.parseLong(cursor.substring(cursor.indexOf('|') + 1), 0);
+        int offset = fbsDone ? 0 : resumed;
+        for (int page = 0; !fbsDone; page++) {
             if (page >= MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "fbs postings", MAX_PAGES);
-                break;
+                ctx.continueOrdersAt("fbs|" + Math.max(0, offset - POSTING_PAGE_SIZE));
+                return drafts;
             }
             Map<String, Object> body = listBody(from, to, offset);
             JsonNode result = HttpJson.postJson(base + "/v3/posting/fbs/list", headers, body, PLATFORM).path("result");
@@ -104,10 +109,11 @@ public class OzonConnector implements ChannelConnector {
             offset += POSTING_PAGE_SIZE;
         }
         // FBO：result 为数组，不足一页即结束
-        offset = 0;
+        offset = fbsDone ? resumed : 0;
         for (int page = 0; ; page++) {
             if (page >= MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "fbo postings", MAX_PAGES);
+                ctx.continueOrdersAt("fbo|" + Math.max(0, offset - POSTING_PAGE_SIZE));
                 break;
             }
             Map<String, Object> body = listBody(from, to, offset);

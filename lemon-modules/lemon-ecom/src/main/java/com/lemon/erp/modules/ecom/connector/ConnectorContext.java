@@ -17,6 +17,8 @@ public final class ConnectorContext {
     private final boolean sandbox;
     private final String baseUrlOverride;
     private final Consumer<StoreCredentials> saver;
+    private String orderCursor;
+    private String nextOrderCursor;
 
     public ConnectorContext(EcomStore store, StoreCredentials credentials, boolean sandbox, String baseUrlOverride,
                             Consumer<StoreCredentials> saver) {
@@ -69,6 +71,37 @@ public final class ConnectorContext {
         if (saver != null) {
             saver.accept(credentials);
         }
+    }
+
+    // ---------------------------------------------------------------- 订单续拉
+
+    /** 从上次没有拉完的位置继续（{@link #nextOrderCursor()} 保存的值），为空从头拉取 */
+    public ConnectorContext resumeOrders(String cursor) {
+        this.orderCursor = cursor == null || cursor.isBlank() ? null : cursor;
+        return this;
+    }
+
+    /** 续拉位置，含义由连接器自己定义（页码、偏移量、分页令牌），没有时为 null */
+    public String orderCursor() {
+        return orderCursor;
+    }
+
+    /** 数字形式的续拉位置（页码、偏移量），没有时取 def */
+    public int orderCursor(int def) {
+        return orderCursor == null ? def : (int) ConnectorJson.parseLong(orderCursor, def);
+    }
+
+    /**
+     * 本次没有拉完（达到分页上限、被限流）时由连接器记录下一次的起点：框架保存已取到的订单和这个位置，
+     * 不推进店铺的同步时间，下次同步从这里继续；不调用表示已全部拉完
+     */
+    public void continueOrdersAt(String cursor) {
+        this.nextOrderCursor = cursor;
+    }
+
+    /** 下一次续拉的位置，已拉完时为 null */
+    public String nextOrderCursor() {
+        return nextOrderCursor;
     }
 
     private static String stripSlash(String url) {

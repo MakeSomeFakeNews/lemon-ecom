@@ -94,9 +94,12 @@ public class TemuConnector implements ChannelConnector {
         long start = ConnectorJson.toUnixSeconds(since);
         long end = Instant.now().getEpochSecond();
         List<OrderDraft> drafts = new ArrayList<>();
-        for (int page = 1; ; page++) {
-            if (page > MAX_PAGES) {
+        int first = Math.max(1, ctx.orderCursor(1));
+        for (int page = first; ; page++) {
+            if (page >= first + MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+                // 期间有订单更新时分页会前移，续拉时重叠一页
+                ctx.continueOrdersAt(String.valueOf(page - 1));
                 break;
             }
             Map<String, Object> biz = new LinkedHashMap<>();

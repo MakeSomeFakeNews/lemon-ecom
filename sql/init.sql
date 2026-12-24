@@ -5,6 +5,7 @@
 -- 导入时按 UTF-8 读取脚本：Docker 镜像中的 mysql 客户端没有语言环境时默认 latin1，中文会被存成乱码或超出列长度
 SET NAMES utf8mb4;
 
+DROP TABLE IF EXISTS sys_schema_upgrade;
 DROP TABLE IF EXISTS ecom_platform_stock;
 DROP TABLE IF EXISTS ecom_return_item;
 DROP TABLE IF EXISTS ecom_return;
@@ -18,6 +19,7 @@ DROP TABLE IF EXISTS ecom_inbound;
 DROP TABLE IF EXISTS ecom_order_item;
 DROP TABLE IF EXISTS ecom_order;
 DROP TABLE IF EXISTS ecom_listing;
+DROP TABLE IF EXISTS ecom_order_sync_failure;
 DROP TABLE IF EXISTS ecom_sync_log;
 DROP TABLE IF EXISTS ecom_store;
 DROP TABLE IF EXISTS ai_report;
@@ -600,6 +602,8 @@ CREATE TABLE sys_job (
     remark         VARCHAR(255)          DEFAULT NULL COMMENT '备注',
     create_time    DATETIME              DEFAULT NULL COMMENT '创建时间',
     update_time    DATETIME              DEFAULT NULL COMMENT '更新时间',
+    lock_owner   VARCHAR(64)           DEFAULT NULL COMMENT '正在执行的实例',
+    lock_until   DATETIME              DEFAULT NULL COMMENT '执行锁的到期时间，执行中定期续期',
     PRIMARY KEY (id),
     UNIQUE KEY uk_job_key (job_key)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '定时任务';
@@ -2740,6 +2744,9 @@ CREATE TABLE ecom_store (
     seller_id     VARCHAR(64)             DEFAULT NULL COMMENT '平台卖家 ID',
     credentials   TEXT COMMENT '渠道接口授权（JSON，加密保存，enc: 前缀）',
     last_sync_time DATETIME               DEFAULT NULL COMMENT '最近一次订单同步时间',
+    order_cursor  VARCHAR(2000)           DEFAULT NULL COMMENT '订单没有拉完时的续拉位置',
+    order_cursor_since DATETIME           DEFAULT NULL COMMENT '续拉的起始时间条件',
+    order_cursor_start DATETIME           DEFAULT NULL COMMENT '这一轮拉取开始的时间，拉完后作为订单同步时间',
     sandbox       TINYINT        NOT NULL DEFAULT 0 COMMENT '渠道接口环境 1沙箱 / 测试 0正式',
     api_base_url  VARCHAR(255)            DEFAULT NULL COMMENT '自定义接口地址（私有网关、测试用模拟服务器），为空按环境取默认地址',
     order_sync    TINYINT        NOT NULL DEFAULT 1 COMMENT '自动同步订单 1是 0否',
@@ -2755,6 +2762,19 @@ CREATE TABLE ecom_store (
     UNIQUE KEY uk_ecom_store_code (code, tenant_id),
     KEY idx_ecom_store_customer (customer_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '平台店铺';
+
+CREATE TABLE ecom_order_sync_failure (
+    id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id         BIGINT       NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id          BIGINT       NOT NULL COMMENT '店铺',
+    platform_order_no VARCHAR(64)  NOT NULL COMMENT '平台订单号',
+    payload           MEDIUMTEXT   NOT NULL COMMENT '取到的订单内容（JSON）',
+    message           VARCHAR(500)          DEFAULT NULL COMMENT '没有写入的原因',
+    create_time       DATETIME              DEFAULT NULL COMMENT '创建时间',
+    update_time       DATETIME              DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_order_sync_failure (store_id, platform_order_no, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '同步时没有写入的平台订单（下次同步重试）';
 
 CREATE TABLE ecom_sync_log (
     id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -8920,3 +8940,12 @@ INSERT INTO wf_model (model_key, name, category, sort, status, design_json, rema
 SELECT 'scm_order_change', '订单变更审批', 'PURCHASE', 3, 1, '{"form": [], "flow": {"id": "start", "type": "START", "name": "发起人", "next": {"id": "leader", "type": "APPROVER", "name": "部门主管审批", "assignee": {"type": "DEPT_LEADER", "ids": [], "names": [], "level": 1}, "approveMode": "OR", "emptyAction": "TO_ADMIN", "next": {"id": "delta_check", "type": "CONDITION", "name": "按变更金额", "next": null, "branches": [{"id": "delta_check_yes", "name": "金额增加 ≥ 1 万元", "defaultBranch": false, "conditions": [[{"field": "amountDelta", "operator": "GE", "value": "10000"}]], "next": {"id": "gm", "type": "APPROVER", "name": "总经理审批", "assignee": {"type": "ROLE", "ids": [3], "names": ["总经理"]}, "approveMode": "OR", "emptyAction": "TO_ADMIN", "next": null}}, {"id": "delta_check_else", "name": "其他情况", "defaultBranch": true, "conditions": [], "next": null}]}}}}',
        '内置流程（未发布）：部门主管 → 变更后金额增加 ≥ 1 万元时总经理。发布后已审核的采购 / 销售订单变更改为提交审批，审批通过后生效；可在流程设计中调整审批人后发布', NOW(), NOW()
 FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM wf_model WHERE model_key = 'scm_order_change');
+
+-- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
+CREATE TABLE sys_schema_upgrade (
+    script       VARCHAR(128) NOT NULL COMMENT '脚本文件名',
+    execute_time DATETIME DEFAULT NULL COMMENT '执行时间',
+    PRIMARY KEY (script)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '数据库升级记录';
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_01_order_sync.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_02_job_lock.sql', NOW());

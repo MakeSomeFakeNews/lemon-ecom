@@ -217,10 +217,12 @@ public class MercadoLibreConnector implements ChannelConnector {
         String seller = userId(ctx);
         String from = since.atZone(ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).format(FROM_TS);
         List<OrderDraft> drafts = new ArrayList<>();
-        int offset = 0;
+        int offset = Math.max(0, ctx.orderCursor(0));
         for (int page = 0; ; page++) {
             if (page >= MAX_ORDER_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_ORDER_PAGES);
+                // 期间有订单更新时分页会前移，续拉时重叠一页
+                ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
                 break;
             }
             String url = base + "/orders/search?seller=" + ConnectorSigns.enc(seller) + "&order.date_last_updated.from=" + ConnectorSigns.enc(from)

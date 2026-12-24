@@ -85,6 +85,20 @@ public class EcomOrderOpsService {
         }
     }
 
+    /** 平台补充了金额、收件信息后重新执行审单规则（人工挂起的不处理） */
+    @EventListener
+    public void onOrderRefreshed(EcomOrderService.OrderRefreshedEvent e) {
+        EcomOrder o = orderMapper.selectById(e.orderId());
+        if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD && o.getHoldRuleId() == null) {
+            return;
+        }
+        try {
+            applyRulesInternal(o);
+        } catch (BizException ex) {
+            log.warn("Order rules failed for order {}: {}", e.orderId(), ex.getMessage());
+        }
+    }
+
     /** 对选中的订单重新应用审单规则（待审核、挂起、异常、缺货的订单） */
     public Map<String, String> applyRules(List<Long> ids) {
         return batch(ids, o -> {

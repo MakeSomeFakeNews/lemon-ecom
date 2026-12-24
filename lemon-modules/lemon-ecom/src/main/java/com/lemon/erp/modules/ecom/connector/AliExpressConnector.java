@@ -96,10 +96,13 @@ public class AliExpressConnector implements ChannelConnector {
         StoreCredentials c = ctx.credentials();
         String gateway = ctx.baseUrl(INFO);
         List<OrderDraft> drafts = new ArrayList<>();
-        int page = 1;
+        int first = Math.max(1, ctx.orderCursor(1));
+        int page = first;
         while (true) {
-            if (page > MAX_PAGES) {
+            if (page >= first + MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+                // 期间有订单更新时分页会前移，续拉时重叠一页
+                ctx.continueOrdersAt(String.valueOf(page - 1));
                 break;
             }
             String query = HttpJson.MAPPER.writeValueAsString(Map.of("page_size", PAGE_SIZE, "current_page", page,

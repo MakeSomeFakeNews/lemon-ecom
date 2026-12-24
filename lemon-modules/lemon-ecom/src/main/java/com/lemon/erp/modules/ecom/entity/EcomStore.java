@@ -96,6 +96,16 @@ public class EcomStore extends BaseEntity {
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     private LocalDateTime lastSyncTime;
 
+    /** 没有拉完的订单同步：续拉位置（连接器定义）、这一轮的起始时间条件、这一轮开始的时间（拉完后作为同步时间） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String orderCursor;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private LocalDateTime orderCursorSince;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private LocalDateTime orderCursorStart;
+
     /** 渠道接口环境：1 沙箱 / 测试，0 正式 */
     private Integer sandbox;
 

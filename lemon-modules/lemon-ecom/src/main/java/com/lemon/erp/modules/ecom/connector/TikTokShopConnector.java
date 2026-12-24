@@ -205,7 +205,7 @@ public class TikTokShopConnector implements ChannelConnector {
         long from = ConnectorJson.toUnixSeconds(since == null ? LocalDateTime.now().minusDays(3) : since);
         Map<String, Object> body = Map.of("update_time_ge", from);
         List<OrderDraft> drafts = new ArrayList<>();
-        String pageToken = null;
+        String pageToken = ctx.orderCursor();
         int pages = 0;
         do {
             Map<String, String> q = new LinkedHashMap<>();
@@ -224,6 +224,7 @@ public class TikTokShopConnector implements ChannelConnector {
         } while (pageToken != null && !pageToken.isBlank() && pages < MAX_PAGES);
         if (pageToken != null && !pageToken.isBlank()) {
             ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+            ctx.continueOrdersAt(pageToken);
         }
         return drafts;
     }

@@ -39,4 +39,10 @@ public class SysJob extends BaseEntity {
     private String lastMessage;
 
     private String remark;
+
+    /** 正在执行的实例与执行锁的到期时间（多实例互斥） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String lockOwner;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private LocalDateTime lockUntil;
 }

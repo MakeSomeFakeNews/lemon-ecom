@@ -76,6 +76,11 @@ lemon:
   job:
     # 定时任务调度（「系统监控 - 定时任务」中设置各任务的 Cron、启停）；false 时只能手动执行
     enabled: true
+    # 同时执行的任务数；多个实例连接同一数据库时，每个任务同一时刻只在一个实例上执行
+    pool-size: ${LEMON_JOB_POOL_SIZE:6}
+  upgrade:
+    # 启动时自动执行 db/upgrade 中还没有执行过的升级脚本
+    enabled: ${LEMON_UPGRADE_ENABLED:true}
   user:
     # 录用时开通的登录账号的初始密码
     initial-password: Lemon@123

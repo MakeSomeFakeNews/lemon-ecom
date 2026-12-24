@@ -187,10 +187,12 @@ public class EbayConnector implements ChannelConnector {
         String from = since.atZone(ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).format(FILTER_TS);
         String filter = ConnectorSigns.enc("lastmodifieddate:[" + from + "..]");
         List<OrderDraft> drafts = new ArrayList<>();
-        int offset = 0;
+        int offset = Math.max(0, ctx.orderCursor(0));
         for (int page = 0; ; page++) {
             if (page >= MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+                // 期间有订单更新时分页会前移，续拉时重叠一页
+                ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
                 break;
             }
             JsonNode resp = HttpJson.get(base + "/sell/fulfillment/v1/order?filter=" + filter + "&limit=" + ORDER_PAGE_SIZE + "&offset=" + offset,

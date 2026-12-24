@@ -260,7 +260,14 @@ public class EcomStoreService {
     }
 
     public void markSynced(Long id, LocalDateTime time) {
-        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getLastSyncTime, time).eq(EcomStore::getId, id));
+        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getLastSyncTime, time).set(EcomStore::getOrderCursor, null)
+                .set(EcomStore::getOrderCursorSince, null).set(EcomStore::getOrderCursorStart, null).eq(EcomStore::getId, id));
+    }
+
+    /** 订单没有拉完：保存续拉位置，不推进同步时间 */
+    public void saveOrderCursor(Long id, String cursor, LocalDateTime since, LocalDateTime start) {
+        storeMapper.update(Wrappers.<EcomStore>lambdaUpdate().set(EcomStore::getOrderCursor, cursor).set(EcomStore::getOrderCursorSince, since)
+                .set(EcomStore::getOrderCursorStart, start).eq(EcomStore::getId, id));
     }
 
     private void normalize(EcomStore s) {

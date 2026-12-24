@@ -163,13 +163,20 @@ public class WalmartConnector implements ChannelConnector {
         String base = ctx.baseUrl(INFO);
         String after = since.atZone(ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime().format(ISO);
         List<OrderDraft> drafts = new ArrayList<>();
+        // 续拉位置：发货节点类型|查询串，之前的类型已拉完
+        String cursor = ctx.orderCursor();
+        String resumeType = cursor == null ? null : cursor.substring(0, cursor.indexOf('|'));
         for (String nodeType : SHIP_NODE_TYPES) {
-            String query = "?lastModifiedStartDate=" + ConnectorSigns.enc(after) + "&limit=" + ORDER_LIMIT
+            if (resumeType != null && !resumeType.equals(nodeType)) {
+                continue;
+            }
+            String query = resumeType != null ? cursor.substring(cursor.indexOf('|') + 1) : "?lastModifiedStartDate=" + ConnectorSigns.enc(after) + "&limit=" + ORDER_LIMIT
                     + "&shipNodeType=" + nodeType + "&productInfo=false";
             for (int page = 0; query != null; page++) {
                 if (page >= MAX_PAGES) {
                     ConnectorJson.warnPageLimit(PLATFORM, "orders " + nodeType, MAX_PAGES);
-                    break;
+                    ctx.continueOrdersAt(nodeType + "|" + query);
+                    return drafts;
                 }
                 String url = base + "/v3/orders" + query;
                 JsonNode list = exec(ctx, h -> HttpJson.get(url, h, PLATFORM)).path("list");
@@ -179,6 +186,7 @@ public class WalmartConnector implements ChannelConnector {
                 String next = HttpJson.text(list.path("meta"), "nextCursor");
                 query = next == null || next.isBlank() ? null : next.startsWith("?") ? next : "?" + next;
             }
+            resumeType = null;
         }
         return drafts;
     }

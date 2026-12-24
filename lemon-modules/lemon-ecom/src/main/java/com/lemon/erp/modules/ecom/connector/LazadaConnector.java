@@ -251,10 +251,12 @@ public class LazadaConnector implements ChannelConnector {
         String after = (since == null ? LocalDateTime.now().minusDays(3) : since).atZone(ZoneId.systemDefault()).toOffsetDateTime()
                 .withNano(0).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         Map<String, JsonNode> orders = new LinkedHashMap<>();
-        int offset = 0;
+        int offset = Math.max(0, ctx.orderCursor(0));
         for (int page = 0; ; page++) {
             if (page >= MAX_PAGES) {
                 ConnectorJson.warnPageLimit(PLATFORM, "orders", MAX_PAGES);
+                // 期间有订单更新时分页会前移，续拉时重叠一页
+                ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
                 break;
             }
             Map<String, String> q = new LinkedHashMap<>();

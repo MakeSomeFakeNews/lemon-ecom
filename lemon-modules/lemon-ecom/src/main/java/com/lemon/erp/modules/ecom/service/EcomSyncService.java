@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lemon.erp.common.exception.BizException;
@@ -10,9 +11,11 @@ import com.lemon.erp.modules.ecom.connector.AuthType;
 import com.lemon.erp.modules.ecom.connector.ChannelConnector;
 import com.lemon.erp.modules.ecom.connector.ConnectorCapability;
 import com.lemon.erp.modules.ecom.connector.ConnectorContext;
+import com.lemon.erp.modules.ecom.connector.ConnectorHttpException;
 import com.lemon.erp.modules.ecom.connector.ConnectorInfo;
 import com.lemon.erp.modules.ecom.connector.ConnectorRegistry;
 import com.lemon.erp.modules.ecom.connector.CredentialField;
+import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.connector.OAuthResult;
 import com.lemon.erp.modules.ecom.connector.OAuthState;
 import com.lemon.erp.modules.ecom.connector.ShipmentResult;
@@ -23,10 +26,12 @@ import com.lemon.erp.modules.ecom.dto.ConnectorView;
 import com.lemon.erp.modules.ecom.dto.OrderDraft;
 import com.lemon.erp.modules.ecom.dto.SyncResult;
 import com.lemon.erp.modules.ecom.entity.EcomOrder;
+import com.lemon.erp.modules.ecom.entity.EcomOrderSyncFailure;
 import com.lemon.erp.modules.ecom.entity.EcomStore;
 import com.lemon.erp.modules.ecom.entity.EcomSyncLog;
 import com.lemon.erp.modules.ecom.mapper.EcomChannelMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderMapper;
+import com.lemon.erp.modules.ecom.mapper.EcomOrderSyncFailureMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomSyncLogMapper;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.StoreAuthStatus;
@@ -42,13 +47,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 渠道同步中心：一个 ERP 管理多个平台、多个店铺——按店铺的平台找到连接器，组装上下文（授权、环境、接口地址）后调用；
- * 拉单、回传发货、授权等每次调用都写同步日志。平台接口在事务之外调用，写入订单每个店铺一个事务，单个店铺失败不影响其他店铺
+ * 拉单、回传发货、授权等每次调用都写同步日志。平台接口在事务之外调用，写入订单每张一个事务，单张订单、单个店铺失败不影响其他
  */
 @Slf4j
 @Service
@@ -59,6 +66,8 @@ public class EcomSyncService {
     private static final int FIRST_SYNC_DAYS = 30;
     /** 每次同步往前重叠的小时数，避免漏单 */
     private static final int OVERLAP_HOURS = 2;
+    /** 续拉位置的有效时间：平台的分页令牌通常 24 小时过期，超过后从这一轮的起点重新拉 */
+    private static final int CURSOR_HOURS = 23;
     static final String JOB = "JOB";
     static final String MANUAL = "MANUAL";
 
@@ -67,6 +76,7 @@ public class EcomSyncService {
     private final ConnectorRegistry registry;
     private final OAuthState oauthState;
     private final EcomSyncLogMapper logMapper;
+    private final EcomOrderSyncFailureMapper failureMapper;
     private final EcomOrderMapper orderMapper;
     private final EcomPackageService packageService;
     private final EcomChannelMapper channelMapper;
@@ -268,39 +278,124 @@ public class EcomSyncService {
         if (ctx.credentials().isEmpty()) {
             return failed(store, start, trigger, Messages.get("ecom.error.storeCredentialsMissing", store.getName()));
         }
-        LocalDateTime from = since != null ? since : incrementalFrom(store, connector.info(), start);
+        LocalDateTime incremental = incrementalFrom(store, connector.info(), start);
+        // 续拉上次没有拉完的一轮；手工指定起始时间时从头拉
+        boolean resume = since == null && resumable(store, start);
+        LocalDateTime from = resume ? store.getOrderCursorSince() : since != null ? since : incremental;
+        LocalDateTime roundStart = resume ? store.getOrderCursorStart() : start;
+        if (resume) {
+            ctx.resumeOrders(store.getOrderCursor());
+        }
         List<OrderDraft> drafts;
         try {
             drafts = connector.fetchOrders(ctx, from);
         } catch (BizException e) {
+            if (resume && !transientError(e)) {
+                // 续拉位置可能已失效：放弃它，下次从这一轮的起点重新拉（同步时间没有推进，不会漏单）
+                storeService.saveOrderCursor(store.getId(), null, null, null);
+            }
             return failed(store, start, trigger, e.getMessage());
         } catch (RuntimeException e) {
             log.warn("Order sync failed for store {}", store.getCode(), e);
             return failed(store, start, trigger, e.getMessage());
         }
-        int[] created = {0};
-        int[] updated = {0};
-        try {
-            transactionTemplate.executeWithoutResult(status -> {
-                for (OrderDraft d : drafts) {
-                    if (d.getPlatformOrderNo() == null || d.getLines().isEmpty()) {
-                        continue;
-                    }
-                    d.setStoreId(store.getId());
-                    if (orderService.saveDraft(d, true)) {
-                        created[0]++;
-                    } else {
-                        updated[0]++;
-                    }
-                }
-                storeService.markSynced(store.getId(), start);
-            });
-        } catch (BizException e) {
-            return failed(store, start, trigger, e.getMessage());
+        SaveStat stat = new SaveStat();
+        retryFailures(store, drafts, stat);
+        for (OrderDraft d : drafts) {
+            if (d.getPlatformOrderNo() != null && !d.getLines().isEmpty()) {
+                saveOne(store, d, stat);
+            }
         }
-        storeService.markSyncMessage(store.getId(), null);
-        writeLog(store.getId(), SyncType.ORDERS, trigger, start, true, drafts.size(), created[0], updated[0], null);
-        return new SyncResult(store.getId(), store.getName(), drafts.size(), created[0], updated[0], null);
+        // 指定的起始时间晚于增量起点时中间有空档：不推进同步时间，也不影响正在续拉的一轮
+        boolean covers = resume || !from.isAfter(incremental);
+        String next = ctx.nextOrderCursor();
+        String notice = null;
+        if (covers && next != null) {
+            storeService.saveOrderCursor(store.getId(), next, from, roundStart);
+            notice = Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.ordersToContinue");
+        } else if (covers) {
+            storeService.markSynced(store.getId(), roundStart);
+        } else if (next != null) {
+            notice = Messages.get("ecom.text.hub.ordersTruncated");
+        }
+        String error = stat.failures.isEmpty() ? null : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.ordersFailed", stat.failures.size(),
+                stat.failures.entrySet().stream().limit(3).map(e -> e.getKey() + ": " + e.getValue()).collect(Collectors.joining("; ")));
+        storeService.markSyncMessage(store.getId(), error);
+        writeLog(store.getId(), SyncType.ORDERS, trigger, start, error == null, drafts.size(), stat.created, stat.updated, error == null ? notice : error);
+        // 没有拉完不算失败（下次继续）；指定的范围没有拉完要提示操作人
+        return new SyncResult(store.getId(), store.getName(), drafts.size(), stat.created, stat.updated,
+                error != null ? error : covers ? null : notice);
+    }
+
+    private static boolean resumable(EcomStore store, LocalDateTime now) {
+        return store.getOrderCursor() != null && store.getOrderCursorSince() != null && store.getOrderCursorStart() != null
+                && store.getOrderCursorStart().plusHours(CURSOR_HOURS).isAfter(now);
+    }
+
+    /** 限流、授权、平台故障、网络错误与续拉位置无关，恢复后可以继续 */
+    private static boolean transientError(BizException e) {
+        if (e instanceof ConnectorHttpException h) {
+            return h.statusCode() == 429 || h.statusCode() == 401 || h.statusCode() == 403 || h.statusCode() >= 500;
+        }
+        return "ecom.error.connectorIoError".equals(e.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(e.getMessageKey());
+    }
+
+    private static final class SaveStat {
+        private int created;
+        private int updated;
+        private final Map<String, String> failures = new LinkedHashMap<>();
+    }
+
+    /** 写入一张订单（一个事务）：失败时保留订单内容供下次重试，不影响其他订单 */
+    private void saveOne(EcomStore store, OrderDraft d, SaveStat stat) {
+        d.setStoreId(store.getId());
+        String no = d.getPlatformOrderNo();
+        try {
+            boolean created = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+                boolean isNew = orderService.saveDraft(d, true);
+                failureMapper.delete(failureOf(store.getId(), no));
+                return isNew;
+            }));
+            if (created) {
+                stat.created++;
+            } else {
+                stat.updated++;
+            }
+        } catch (RuntimeException e) {
+            if (!(e instanceof BizException)) {
+                log.warn("Saving order {} of store {} failed", no, store.getCode(), e);
+            }
+            stat.failures.put(no, e.getMessage());
+            keepFailure(store.getId(), d, e.getMessage());
+        }
+    }
+
+    private void keepFailure(Long storeId, OrderDraft d, String message) {
+        EcomOrderSyncFailure f = new EcomOrderSyncFailure();
+        f.setStoreId(storeId);
+        f.setPlatformOrderNo(d.getPlatformOrderNo());
+        f.setPayload(HttpJson.MAPPER.writeValueAsString(d));
+        f.setMessage(cut(message, 500));
+        transactionTemplate.executeWithoutResult(status -> {
+            failureMapper.delete(failureOf(storeId, d.getPlatformOrderNo()));
+            failureMapper.insert(f);
+        });
+    }
+
+    /** 重试之前没有写入的订单（本次重新取到的除外，以新内容为准） */
+    private void retryFailures(EcomStore store, List<OrderDraft> drafts, SaveStat stat) {
+        List<String> fetched = drafts.stream().map(OrderDraft::getPlatformOrderNo).toList();
+        for (EcomOrderSyncFailure f : failureMapper.selectList(Wrappers.<EcomOrderSyncFailure>lambdaQuery()
+                .eq(EcomOrderSyncFailure::getStoreId, store.getId()).orderByAsc(EcomOrderSyncFailure::getId))) {
+            if (!fetched.contains(f.getPlatformOrderNo())) {
+                saveOne(store, HttpJson.MAPPER.readValue(f.getPayload(), OrderDraft.class), stat);
+            }
+        }
+    }
+
+    private static LambdaQueryWrapper<EcomOrderSyncFailure> failureOf(Long storeId, String orderNo) {
+        return Wrappers.<EcomOrderSyncFailure>lambdaQuery().eq(EcomOrderSyncFailure::getStoreId, storeId)
+                .eq(EcomOrderSyncFailure::getPlatformOrderNo, orderNo);
     }
 
     /**
