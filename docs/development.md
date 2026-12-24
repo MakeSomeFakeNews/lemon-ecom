@@ -712,7 +712,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 | 功能 | 说明 |
 | --- | --- |
-| 亚马逊报告框架 | `fba/connector/AmazonReportsClient`（复用店铺的 SP-API 授权，调用前 `AmazonSpConnector.ensureToken`）：Reports API 2021-06-30 的 createReport → getReport → getReportDocument → 下载预签名地址（GZIP 解压，按 Content-Type 字符集解码，没有时 UTF-8 严格解码、失败按 ISO-8859-1）；`TsvReport` 解析制表符报告（表头规范化为小写连字符，兼容新旧列名，日期支持 ISO 与 M/d/yyyy、d.M.yyyy）。任务表 `ecom_amz_report`（`AmzReportService`）：创建时先登记再调接口（不在事务中），状态 `AmzReportStatus`：已提交 → 生成中 → 已完成 / 失败 / 已取消；定时任务 `ecom.amzReportPoll`（`AmzReportPollJob`，每 2 分钟）轮询到期任务，生成中的按次数拉长间隔（最长 30 分钟，最多 120 次）；完成后按报告类型交给 `AmzReportHandler` 写入（库存健康、库存流水 / 赔偿、移除订单、预估费用分别由各服务实现）。没有接口授权时在卖家平台下载报告文件后「上传」（`POST /ecom/amz-report/upload`），走同样的处理器。`ecom.fbaDailySync`（`FbaDailySyncJob`，默认停用，参数 `days=30`）每天给有授权的亚马逊店铺创建库存规划、FBA 库存、分类账、赔偿、移除订单报告。报告类型 `AmzReportType`（字典 `ecom_amz_report_type`）：`GET_FBA_INVENTORY_PLANNING_DATA`、`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`、`GET_LEDGER_DETAIL_VIEW_DATA`、`GET_FBA_REIMBURSEMENTS_DATA`、`GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA`、`GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA` |
+| 亚马逊报告框架 | `fba/connector/AmazonReportsClient`（复用店铺的 SP-API 授权，调用前 `AmazonSpConnector.ensureToken`）：Reports API 2021-06-30 的 createReport → getReport → getReportDocument → 下载预签名地址（GZIP 解压，按 Content-Type 字符集解码，没有时 UTF-8 严格解码、失败按 ISO-8859-1）；`TsvReport` 解析制表符报告（表头规范化为小写连字符，兼容新旧列名，日期支持 ISO 与 M/d/yyyy、d.M.yyyy）。任务表 `ecom_amz_report`（`AmzReportService`）：创建时先登记再调接口（不在事务中），状态 `AmzReportStatus`：已提交 → 生成中 → 已完成 / 失败 / 已取消；定时任务 `ecom.amzReportPoll`（`AmzReportPollJob`，每 2 分钟）轮询到期任务，生成中的按次数拉长间隔（最长 30 分钟，最多 120 次）；完成后按报告类型交给 `AmzReportHandler` 写入（库存健康、库存流水 / 赔偿、移除订单、预估费用分别由各服务实现）。没有接口授权时在卖家平台下载报告文件后「上传」（`POST /ecom/amz-report/upload`），走同样的处理器。`ecom.fbaDailySync`（`FbaDailySyncJob`，默认启用，参数 `days=30`，只处理启用、有渠道授权的非演示亚马逊店铺，没有时不调用接口）每天给有授权的亚马逊店铺创建库存规划、FBA 库存、分类账、赔偿、移除订单报告。报告类型 `AmzReportType`（字典 `ecom_amz_report_type`）：`GET_FBA_INVENTORY_PLANNING_DATA`、`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`、`GET_LEDGER_DETAIL_VIEW_DATA`、`GET_FBA_REIMBURSEMENTS_DATA`、`GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA`、`GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA`，以及结算报告、销售与流量报告（见「亚马逊结算报告」「流量转化」）；处理器默认按制表符解析，其他格式覆盖 `AmzReportHandler.process`。按天的报告（`AmzReportType.daily`）由 `createDaily` 每天登记一个任务，轮询任务每次每店最多提交 2 个；自动生成的报告（`listedOnly`）不能创建，由 `pullListed` 列出后下载 |
 | 库存健康 | `ecom_fba_inventory`（店铺 × SKU 只保留最近一次）：库存规划报告写入库龄 0–90 / 91–180 / 181–270 / 271–365 / 365 天以上（兼容 0–30 / 31–60 / 61–90、366–455 / 456 以上的细分列）、30 天发货、预估仓储费；FBA 库存报告写入可售、在途（处理中 + 已发货 + 接收中）、预留、不可售、调查中。没有报告时「按头程推算」（`POST /ecom/fba/health/rebuild`）：在库数量取平台库存快照（没有时取系统平台仓库存 ÷ 多件装），按已签收头程货件先进先出推算库龄（签收记录不够的部分按最早一笔，`FbaHealthCalc.fifoBuckets`），7 天内由报告写入的不覆盖。查询时计算（`FbaHealthCalc`）：日均 = 最近 30 天订单件数 ÷ 30（没有订单取报告的 30 天发货）；可售天数 = 可售 ÷ 日均；冗余 = 可售 − 日均 × 阈值天数（默认 90，页面可改）；月度仓储费 = (可售 + 预留 + 不可售) × 单件体积 × 当月费率（按尺寸类别、月份区间）；超龄附加费 = Σ 各库龄分段件数 × 单件体积 × 与该分段重叠的库龄段费率（费率按亚马逊的库龄段维护，如欧洲 241–270 / 271–300 / 301–330 / 331–365 / 365 天以上，与页面分段重叠的部分按天数占比折算，`FbaHealthCalc.agedFee`）；建议 `FbaHealthAdvice`：有 365 天以上库存或超龄且没有销量 → 移除 / 弃置，冗余且超龄 → 降价清仓，冗余 → 站外推广，否则健康。单件体积与尺寸类别取「商品尺寸」按配送费分段匹配，没有尺寸不估算费用。汇总（`/summary`）折算本位币，并带出可索赔金额。仓储费费率 `ecom_fba_storage_rate`（按站点，月度：尺寸类别 + 月份区间；超龄：尺寸类别 + 库龄段；每立方英尺或每立方米）内置美国、德国、英国、日本站（见下方「费率来源与维护」），新租户由 `FbaTenantInitializer` 复制 |
 | 移除订单 | `ecom_fba_removal` / `_item`，单号规则 `YC`（`FbaDocNos`）。类型 `FbaRemovalType`（退回 / 弃置），状态 `FbaRemovalStatus`：草稿 → 已提交（亚马逊没有开放创建移除订单的接口，在卖家平台按计划创建后填写移除订单号）→ 处理中 → 亚马逊已完成 → 已收货（退回收完），可取消。移除订单报告按 店铺 + 移除订单号 同步各 SKU + 库存状态（可售 / 不可售）的取消、已发、已弃置数量和移除费（卖家平台直接创建的自动建立）。**本地仓收货**（`POST /{id}/receive`）：良品从店铺平台仓调拨到退回仓、不良品调拨到不良品仓（各一张已确认的调拨单，物料数量 = 件数 × 多件装），不能超过已发数量（没有已发时按 申请 − 取消），可分多次。**弃置出库**（`/{id}/dispose`）：按已弃置数量从平台仓报废出库。移除费按报告记在单据上（店铺币种，按完成日期折算本位币）；实际扣费在平台结算中以「移除 / 弃置费」类型经费用分摊计入 SKU 成本（利润分析），这里不重复生成费用 |
 | 索赔 | `ecom_fba_claim`，单号规则 `SP`，类型 `FbaClaimType`、状态 `FbaClaimStatus`（待提交 / 已提交 / 已赔付 / 已驳回 / 已忽略），`source_key` 保证同一来源只生成一次。自动识别（`POST /ecom/fba/claim/detect`，分类账上传后也自动执行）：仓库丢失（`ecom_fba_ledger` 调整原因 M / 5 的减少，同一 FNSKU 的找到 F 从最早的丢失开始冲抵，有未核对数量时取它）、仓库损坏（E / 6 / 7），截止 = 发生 + 60 天；入库短少（「货件对账」`ecom_fba_inbound_receipt` 中亚马逊实收少于发货件数，手工填写或调用 FBA Inbound API `getShipmentItemsByShipmentId` 同步），截止 = 签收 + 60 天；退货未退回（平台配送订单退货退款已退款超过 45 天，分类账中没有该订单的退货入库、也没有赔偿），截止 = 退款 + 120 天；已过截止日的不生成。估算单价 = 售价 × (1 − 佣金率)，退货按退款金额 ÷ 件数。赔偿报告写入 `ecom_fba_reimbursement`（店铺 + 赔偿编号 + SKU 去重），依次按 Case 编号、订单号、原因对应类型 + SKU / FNSKU 匹配待提交 / 已提交的索赔，匹配后为已赔付并累加赔付金额（本位币按批准日汇率）；赔付已在平台结算中以「赔偿」类型计入收入，不重复生成收入凭证 |
@@ -736,6 +736,40 @@ public void onOrderApproved(FlowFinishedEvent e) {
 **演示数据**：`fba/demo/FbaDemoContributor`（order 120）基于亚马逊美国 / 德国 / 日本演示店铺，使用内置费率：平台仓 SKU 的尺寸（按结算实扣反推，约三分之一多收）、库存规划与 FBA 库存报告（超龄、冗余、滞销）、移除订单（草稿、已提交、处理中、待收货、已收货含不良品、弃置已出库、已取消）、库存分类账（丢失 / 找到 / 损坏）、货件短少、退货未退回、多收配送费索赔与各种处理状态、赔偿报告自动匹配，以及失败 / 已取消的报告任务。
 
 **测试**：集成测试 `EcomFbaTests`（本地桩服务模拟 LWA、createReport、getReport 轮询、getReportDocument 与 GZIP 文件；库龄 / 冗余 / 仓储费计算与按头程推算；移除订单同步、分批收货、不良品仓、弃置出库；索赔识别与赔偿匹配；费用核查与生成索赔；欧洲 / 日本站的试算、费用核查与仓储费；演示数据），单元测试 `FbaCalcTest`（TSV 解析、解码、配送费分段与续重、三边合计与实重判断、先进先出库龄、仓储费、超龄附加费按库龄段折算、建议、赔偿原因映射）。
+
+### 亚马逊结算报告
+
+`fba/service/AmzSettlementService`（解析 `AmzSettlementFile`、类型识别 `AmzSettlementTypes`），报告类型 `GET_V2_SETTLEMENT_REPORT_DATA_FLAT_FILE_V2`。亚马逊按结算周期自动生成，不能调用 createReport：用 `getReports`（reportTypes + marketplaceIds + createdSince）列出后下载。
+
+- **拉取**：定时任务 `ecom.amzSettlementSync`（每天 06:10，参数 `days=30`）处理还没处理过的报告，失败的（如缺汇率）每天重试；「平台结算 → 从亚马逊拉取」（`POST /ecom/settlement/amazon/sync/{storeId}`）列出最近 90 天，另外会重新导入结算单已被删除的报告——补充费用映射后，删除未确认的结算单再拉取即可按新映射导入。处理过的报告按报告 ID 记在 `ecom_amz_report`，结算编号存 `ref_no`。也可上传文件（`POST /ecom/settlement/amazon/upload`，或「亚马逊报告 → 上传」）。权限 `ecom:settlement:import`。
+- **解析**：首行汇总行取结算编号、周期、币种、`total-amount`，其余为明细。金额按站点格式：文件中有「逗号 + 1～2 位小数」的金额时按小数逗号（欧洲站），否则逗号为千分位；日期支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`dd.MM.yyyy`，`a/b/yyyy` 按文件中大于 12 的数字判断日月。
+- **类型**：按费用映射从具体到一般匹配：`transaction-type/amount-type/amount-description`、`transaction-type/amount-description`、`amount-type/amount-description` → `amount-description` → `amount-type` → `transaction-type`（订单、退款类交易不用）。`Principal`、`Shipping` 等只有 amount-type 为 `ItemPrice` 时才是订单收入（促销、多渠道配送中也有同名描述），退款类交易中记为退款。预留金为 `RESERVE`，税与代收代缴税为 `MARKETPLACE_TAX`。没有匹配的记为 `OTHER`，`raw_type` 保存为可以直接用来新增映射的写法（如 `ItemFees/XxxFee`），并列在报告任务的说明中。
+- **写入与核对**：经 `EcomSettlementService.importRows` 生成结算单；同一店铺的同一结算编号不重复导入；明细写明的站点都不是店铺站点时不导入（欧洲统一账号）。明细合计与 `total-amount` 不一致时仍导入，差额写在报告任务说明和结算单备注中。
+
+需要真实账号核对：各站点实际的日期格式、`marketplaceIds` 过滤对欧洲统一账号的效果、内置映射没有覆盖的费用类型。测试 `EcomAmzReportsTests`。
+
+### 流量转化
+
+「运营管理 - 数据分析 - 流量转化」（菜单 600，`ecom:traffic:list`，同步 `ecom:traffic:sync`）。代码在 `modules/ecom/traffic`（Mapper 由 `TrafficMapperConfig` 登记，XML 在 `mapper/ecom/traffic/`），前端 `views/ecom/traffic`、`api/ecom/traffic.js`、语言包 `ecomTraffic.js`。
+
+- **数据**：报告 `GET_SALES_AND_TRAFFIC_REPORT`（JSON，`dateGranularity=DAY`、`asinGranularity=CHILD`）。其中 ASIN 数据是整个请求范围的合计、没有日期，因此每天单独创建一份报告。`ecom_traffic_daily` 按 店铺 × 日期 × 子 ASIN 保存，`asin` 为空的行是全店合计；同一天重复处理时整天覆盖。上传多天范围的报告只写全店按天数据。日期是站点当地日期。
+- **同步**：定时任务 `ecom.amzTrafficSync`（每天 07:30，参数 `days=5,delay=2`）重取到 2 天前为止的最近 5 天（数据约延迟 2 天且会回刷）；页面「同步流量数据」一次最多 60 天，任务排队提交。
+- **口径**：
+
+| 指标 | 口径 |
+| --- | --- |
+| 访客数 / 浏览量 | 报告的 `sessions` / `pageViews`。不带关键字时取全店合计行（访客数跨 ASIN 去重，小于各 ASIN 之和）；按关键字或 ASIN 查询时为各 ASIN 之和 |
+| 转化率 | 订购件数 ÷ 访客数（同 `unitSessionPercentage`），多天时用合计重新计算 |
+| 购买按钮赢得率 | 报告的 `buyBoxPercentage`，多天、多 ASIN 时按浏览量加权 |
+| 订购销售额 | `orderedProductSales`；总览按日期所在月汇率折算本位币（没有汇率的币种不计入并提示），明细为店铺币种 |
+| 自然流量占比 | (访客数 − 广告点击) ÷ 访客数，不小于 0。广告点击取广告日报。估算值：同一访客 24 小时内多次点击广告只算一个访客，会低估自然流量 |
+| 自然订单占比 | (订购商品笔数 `totalOrderItems` − 广告订单数) ÷ 订购商品笔数；广告订单按归因窗口统计，可能含其他日期的点击 |
+| 系统订单件数 | 系统中的平台订单（不含已取消），按系统时区的下单日，用来核对订单是否同步完整，与站点当地日期会有少量错位 |
+| 环比 | 紧挨在前、同样天数的区间；数量与金额为增长率，比率为相差的百分点 |
+
+广告与系统订单只统计有流量数据的 店铺 + 日期，没有 ASIN 的按平台 SKU 对应的在线商品取 ASIN。
+
+**平台仓库存同步**：FBA 库存报告（`GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA`）写入 `ecom_fba_inventory` 时，在同一事务中更新 `ecom_platform_stock`（可售、入库中 = 处理中 + 已发货 + 接收中、预留、不可售、快照日期）；已有更新日期的快照不覆盖，报告中没有的 SKU 保留原快照。「平台仓库存 → 从平台同步」（`POST /ecom/platform-stock/sync/{storeId}`，`ecom:platformStock:sync`）创建报告任务，`ecom.fbaDailySync` 每天自动同步。
 
 ### 运营监控与团队
 

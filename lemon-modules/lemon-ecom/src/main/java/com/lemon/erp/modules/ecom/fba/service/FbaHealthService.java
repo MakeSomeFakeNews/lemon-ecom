@@ -3,6 +3,7 @@ package com.lemon.erp.modules.ecom.fba.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.common.util.Decimals;
+import com.lemon.erp.modules.ecom.entity.EcomPlatformStock;
 import com.lemon.erp.modules.ecom.entity.EcomStore;
 import com.lemon.erp.modules.ecom.fba.connector.TsvReport;
 import com.lemon.erp.modules.ecom.fba.dto.FbaViews;
@@ -13,6 +14,7 @@ import com.lemon.erp.modules.ecom.fba.mapper.EcomFbaInventoryMapper;
 import com.lemon.erp.modules.ecom.fba.model.AmzReportType;
 import com.lemon.erp.modules.ecom.fba.model.FbaAgeSource;
 import com.lemon.erp.modules.ecom.fba.model.FbaHealthAdvice;
+import com.lemon.erp.modules.ecom.service.EcomPlatformStockService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,6 +26,7 @@ import java.util.ArrayList;
 
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,7 +37,7 @@ import java.util.stream.Collectors;
  * FBA 库存健康：
  * <ul>
  *   <li>数据：库存规划报告（GET_FBA_INVENTORY_PLANNING_DATA，库龄分段、最近 30 天发货、预估仓储费）和 FBA 库存报告
- *       （GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA，可售、在途、预留、不可售、调查中）写入 {@code ecom_fba_inventory}（店铺 × SKU 只保留最近一次）；
+ *       （GET_FBA_MYI_UNSUPPRESSED_INVENTORY_DATA，可售、在途、预留、不可售、调查中）写入 {@code ecom_fba_inventory}（店铺 × SKU 只保留最近一次）；FBA 库存报告同时更新平台仓库存快照；
  *       没有接口授权或报告时，「按头程推算」用平台库存快照（没有时用系统平台仓库存）作为在库数量，按已签收头程货件先进先出推算库龄分段</li>
  *   <li>计算（查询时）：日均销量 = 最近 30 天订单件数 ÷ 30（没有订单时取报告的 30 天发货数）；可售天数 = 可售 ÷ 日均；
  *       冗余 = 可售 − 日均 × 冗余阈值天数（默认 90）；月度仓储费 = 在库件数 × 单件体积 × 当月费率（按尺寸类别、淡旺季）；
@@ -54,6 +57,7 @@ public class FbaHealthService implements AmzReportHandler {
     private final FbaRateService rateService;
     private final FbaSupport support;
     private final FbaClaimService claimService;
+    private final EcomPlatformStockService platformStockService;
     private final TransactionTemplate transactionTemplate;
 
     /** 查询条件 */
@@ -157,6 +161,7 @@ public class FbaHealthService implements AmzReportHandler {
         Integer n = transactionTemplate.execute(st -> {
             Map<String, EcomFbaInventory> existing = existing(store.getId());
             int count = 0;
+            Map<String, EcomFbaInventory> reported = new LinkedHashMap<>();
             for (TsvReport.Row row : report.rows()) {
                 String sku = row.text("sku", "seller-sku", "msku");
                 if (sku == null) {
@@ -172,6 +177,7 @@ public class FbaHealthService implements AmzReportHandler {
                     applyPlanning(inv, row, snapshotDate);
                 } else {
                     applyInventory(inv, row, snapshotDate);
+                    reported.put(sku, inv);
                 }
                 if (isNew) {
                     inventoryMapper.insert(inv);
@@ -180,9 +186,22 @@ public class FbaHealthService implements AmzReportHandler {
                 }
                 count++;
             }
+            platformStockService.saveReported(store.getId(), reported.values().stream().map(FbaHealthService::platformStock).toList());
             return count;
         });
         return n == null ? 0 : n;
+    }
+
+    private static EcomPlatformStock platformStock(EcomFbaInventory inv) {
+        EcomPlatformStock s = new EcomPlatformStock();
+        s.setSellerSku(inv.getSellerSku());
+        s.setPlatformItemId(inv.getAsin());
+        s.setFulfillableQty(inv.getAvailableQty());
+        s.setInboundQty(inv.getInboundQty());
+        s.setReservedQty(inv.getReservedQty());
+        s.setUnfulfillableQty(inv.getUnfulfillableQty());
+        s.setSnapshotDate(inv.getSnapshotDate());
+        return s;
     }
 
     /** 库存规划报告：库龄分段（兼容 0–30 / 31–60 / 61–90 与 366–455 / 456 以上的细分列）、可售、30 天发货、预估仓储费 */

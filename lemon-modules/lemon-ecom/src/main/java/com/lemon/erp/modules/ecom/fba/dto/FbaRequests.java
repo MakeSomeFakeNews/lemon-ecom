@@ -37,6 +37,11 @@ public final class FbaRequests {
                                LocalDate snapshotDate) {
     }
 
+    /** 上传结算报告文件 */
+    public record SettlementUpload(@NotNull(message = "{ecom.valid.selectStore}") Long storeId,
+                                   @NotBlank(message = "{ecom.valid.fba.reportContentRequired}") String content) {
+    }
+
     /** 移除订单明细 */
     public record RemovalLine(@NotBlank(message = "{ecom.valid.fba.skuRequired}") @Size(max = 64) String sellerSku,
                               FbaDisposition disposition,

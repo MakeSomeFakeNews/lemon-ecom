@@ -5,7 +5,7 @@
         <StoreSelect v-model:value="form.storeId" :platform="EcomPlatform.AMAZON" />
       </a-form-item>
       <a-form-item :label="$t('ecomFba.report.reportType')" name="reportType" :rules="[{ required: true, message: $t('ecomFba.report.selectType') }]">
-        <a-select v-model:value="form.reportType" :options="toOptions(dict.ecom_amz_report_type)" />
+        <a-select v-model:value="form.reportType" :options="typeOptions" />
       </a-form-item>
       <a-form-item v-if="dated" :label="$t('ecomFba.report.dataRange')" :extra="$t('ecomFba.report.rangeTip')">
         <a-range-picker v-model:value="form.range" value-format="YYYY-MM-DD" class="full" />
@@ -24,7 +24,7 @@ import { useDict } from '@/composables/useDict'
 import { toOptions } from '@/utils/dict'
 import { AmzReportType, EcomPlatform } from '@/constants/enums'
 import { t } from '@/locales'
-import { DATED_TYPES } from '../fba-health/fba'
+import { DATED_TYPES, LISTED_TYPES } from '../fba-health/fba'
 
 /** 创建亚马逊报告任务：ref 调用 open(storeId?)，@success 后刷新列表 */
 const emit = defineEmits(['success'])
@@ -33,6 +33,8 @@ const visible = ref(false)
 const saving = ref(false)
 const formRef = ref()
 const form = ref({})
+// 结算报告由亚马逊自动生成，只能在「平台结算」中拉取
+const typeOptions = computed(() => toOptions(dict.ecom_amz_report_type).filter((o) => !LISTED_TYPES.includes(o.value)))
 const dated = computed(() => DATED_TYPES.includes(form.value.reportType))
 
 function open(storeId) {

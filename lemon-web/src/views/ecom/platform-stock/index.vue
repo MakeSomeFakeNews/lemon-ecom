@@ -19,6 +19,11 @@
         <a-button v-perm="'ecom:platformStock:import'" type="primary" @click="importOpen = true">
           <template #icon><ImportOutlined /></template>{{ $t('ecom.platformStock.import') }}
         </a-button>
+        <a-tooltip :title="amazonStore ? '' : $t('ecomFba.common.pickStoreFirst')">
+          <a-button v-perm="'ecom:platformStock:sync'" :disabled="!amazonStore" @click="sync(query.storeId)">
+            <template #icon><CloudSyncOutlined /></template>{{ $t('ecomTraffic.stock.sync') }}
+          </a-button>
+        </a-tooltip>
         <span class="sub-text toolbar-tip">{{ $t('ecom.platformStock.tip') }}</span>
       </TableToolbar>
 
@@ -75,21 +80,22 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ImportOutlined, WarningOutlined } from '@ant-design/icons-vue'
+import { CloudSyncOutlined, ImportOutlined, WarningOutlined } from '@ant-design/icons-vue'
 import ImportModal from '@/components/ImportModal.vue'
 import SearchForm from '@/components/SearchForm.vue'
 import TableToolbar from '@/components/TableToolbar.vue'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
-import StoreSelect from '@/components/ecom/StoreSelect.vue'
-import { deletePlatformStock, importPlatformStock, pagePlatformStock } from '@/api/ecom/platformStock'
+import StoreSelect, { useStores } from '@/components/ecom/StoreSelect.vue'
+import { deletePlatformStock, importPlatformStock, pagePlatformStock, syncPlatformStock } from '@/api/ecom/platformStock'
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useTable } from '@/composables/useTable'
 import { today } from '@/components/wms/wms'
 import { qty } from '@/utils/number'
+import { EcomPlatform } from '@/constants/enums'
 
 const { t } = useI18n()
 
@@ -133,6 +139,10 @@ function resetQuery() {
   search()
 }
 
+// 从平台同步：只支持亚马逊店铺（FBA 库存报告）
+const stores = useStores()
+const amazonStore = computed(() => stores.value.some((s) => s.id === query.storeId && s.platform === EcomPlatform.AMAZON))
+const sync = useAction(syncPlatformStock, { successKey: 'ecomTraffic.stock.created' })
 const remove = useAction(deletePlatformStock, { successKey: 'common.msg.deleteSuccess', reload: () => load() })
 
 // 导入平台库存报告：店铺 + 平台 SKU 只保留最近一次快照
