@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * 店铺数据权限的统一入口：电商模块的全部接口（RestController）、AI 工具（AiTool.execute）、首页待办（TodoProvider.todos）执行期间，
@@ -34,6 +35,20 @@ public class EcomStoreScopeAspect {
             + " || execution(* com.lemon.erp.framework.todo.TodoProvider+.todos(..)))")
     public Object aroundTools(ProceedingJoinPoint point) throws Throwable {
         return proceed(point);
+    }
+
+    /** 按当前登录用户的可见店铺执行（不经过接口的入口，如自动化规则以创建人身份执行动作时） */
+    public <T> T call(Supplier<T> action) {
+        Set<Long> storeIds = EcomStoreScope.restricted() ? null : memberService.getObject().visibleStoreIds();
+        if (storeIds == null) {
+            return action.get();
+        }
+        EcomStoreScope.Active previous = EcomStoreScope.enter(new EcomStoreScope.Active(storeIds, EcomStoreScopeTables.get(dataSource.getObject())));
+        try {
+            return action.get();
+        } finally {
+            EcomStoreScope.restore(previous);
+        }
     }
 
     private Object proceed(ProceedingJoinPoint point) throws Throwable {

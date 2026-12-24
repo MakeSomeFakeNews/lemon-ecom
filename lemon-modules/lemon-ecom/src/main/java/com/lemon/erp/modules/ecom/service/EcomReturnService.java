@@ -165,7 +165,8 @@ public class EcomReturnService {
         }
         r.setStatus(EcomReturnStatus.PENDING);
         r.setRemark(req.remark());
-        LoginUser user = SecurityUtils.getLoginUser();
+        // 定时任务、自动化规则中没有登录用户
+        LoginUser user = SecurityUtils.getUserIdOrNull() == null ? null : SecurityUtils.getLoginUser();
         r.setDeptId(user == null ? null : user.deptId());
         returnMapper.insert(r);
         items.forEach(i -> i.setReturnId(r.getId()));

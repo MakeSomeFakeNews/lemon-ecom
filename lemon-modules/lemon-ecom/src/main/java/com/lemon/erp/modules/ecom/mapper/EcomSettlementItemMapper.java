@@ -19,6 +19,9 @@ public interface EcomSettlementItemMapper extends BaseMapper<EcomSettlementItem>
      */
     List<Map<String, Object>> selectOrderFees(@Param("settlementId") Long settlementId, @Param("storeId") Long storeId);
 
+    /** 一张订单在已确认结算单中的费用，按 类型 + 结算币种 汇总：itemType、currency、amount、amountBase */
+    List<Map<String, Object>> selectConfirmedFees(@Param("storeId") Long storeId, @Param("orderNo") String orderNo);
+
     /** 订单在已确认结算单中的退款，按结算币种汇总：currency、amount、amountBase */
     List<Map<String, Object>> selectSettledRefunds(@Param("storeId") Long storeId, @Param("orderNo") String orderNo);
 

@@ -2,13 +2,18 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lemon.erp.modules.ecom.mapper.EcomOrderEnhanceMapper">
 
-    <!-- 只含一种物料的已发货包裹：重量 ÷ 物料数量，按物料平均 -->
+    <!-- 只含一种物料的已发货包裹：重量 ÷ 物料数量，按物料平均。每个物料只看最近的包裹：每张订单写入、审核时都会查询，不能扫描全部历史包裹 -->
     <select id="selectUnitWeights" resultType="java.util.Map">
         SELECT x.material_id AS "materialId", AVG(x.unit_weight) AS "unitWeight"
         FROM (
             SELECT MIN(pi.material_id) AS material_id, MAX(p.weight) / SUM(pi.material_qty) AS unit_weight
             FROM ecom_package p
             JOIN ecom_package_item pi ON pi.package_id = p.id
+            JOIN (
+                <foreach collection="materialIds" item="id" separator=" UNION ">
+                    SELECT r.package_id FROM (SELECT i.package_id FROM ecom_package_item i WHERE i.material_id = #{id} ORDER BY i.id DESC LIMIT 200) r
+                </foreach>
+            ) k ON k.package_id = p.id
             WHERE p.status = 'SHIPPED' AND p.weight IS NOT NULL AND p.weight &gt; 0
             GROUP BY p.id
             HAVING COUNT(DISTINCT pi.material_id) = 1 AND SUM(pi.material_qty) &gt; 0

@@ -27,6 +27,14 @@
         ORDER BY si.platform_order_no
     </select>
 
+    <select id="selectConfirmedFees" resultType="map">
+        SELECT si.item_type AS "itemType", st.currency AS "currency", SUM(si.amount) AS "amount", SUM(si.amount * st.exchange_rate) AS "amountBase"
+        FROM ecom_settlement_item si
+        JOIN ecom_settlement st ON st.id = si.settlement_id
+        WHERE si.platform_order_no = #{orderNo} AND st.store_id = #{storeId} AND st.status = 'CONFIRMED'
+        GROUP BY si.item_type, st.currency
+    </select>
+
     <select id="selectSettledRefunds" resultType="map">
         SELECT st.currency AS "currency", SUM(si.amount) AS "amount", SUM(si.amount * st.exchange_rate) AS "amountBase"
         FROM ecom_settlement_item si

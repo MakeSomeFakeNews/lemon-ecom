@@ -24,7 +24,9 @@ import com.lemon.erp.modules.ecom.dto.ShipRequest;
 import com.lemon.erp.modules.ecom.entity.EcomOrder;
 import com.lemon.erp.modules.ecom.entity.EcomOrderItem;
 import com.lemon.erp.modules.ecom.entity.EcomOrderTag;
+import com.lemon.erp.modules.ecom.entity.EcomSettlementItem;
 import com.lemon.erp.modules.ecom.entity.EcomStore;
+import com.lemon.erp.modules.ecom.mapper.EcomFeeAllocationMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomInboundItemMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderItemMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderMapper;
@@ -114,6 +116,7 @@ public class EcomOrderService {
     private final DictLookup dictLookup;
     private final EcomSettlementItemMapper settlementItemMapper;
     private final EcomReturnItemMapper returnItemMapper;
+    private final EcomFeeAllocationMapper feeAllocationMapper;
     private final EcomTx tx;
 
     // ---------------------------------------------------------------- 查询
@@ -387,7 +390,8 @@ public class EcomOrderService {
             o.setLocalStatus(exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION);
         }
         o.setProfit(profitOf(o));
-        LoginUser user = SecurityUtils.getLoginUser();
+        // 定时任务、自动化规则中没有登录用户
+        LoginUser user = SecurityUtils.getUserIdOrNull() == null ? null : SecurityUtils.getLoginUser();
         o.setDeptId(user == null ? null : user.deptId());
         orderMapper.insert(o);
         items.forEach(i -> i.setOrderId(o.getId()));
@@ -397,9 +401,39 @@ public class EcomOrderService {
         if (o.getOrderType() == EcomOrderType.RESEND && o.getSourceOrderId() != null) {
             logService.log(o.getSourceOrderId(), EcomOrderLogAction.RESEND, EcomOrderLogService.text("ecom.log.resendCreated", o.getPlatformOrderNo()));
         }
+        applyEarlierSettlement(o);
         // 审单规则（同一事务中同步执行，规则出错不影响写入）
         eventPublisher.publishEvent(new OrderSavedEvent(o.getId()));
         return true;
+    }
+
+    /**
+     * 结算单先于订单导入：导入时这些明细按「不挂订单」分摊到了 SKU，订单写入后改为挂订单——删除分摊结果，
+     * 已确认的把实际费用回写到订单，否则同一笔费用在订单和分摊中各计一次
+     */
+    private void applyEarlierSettlement(EcomOrder o) {
+        if (o.getOrderType() == EcomOrderType.MANUAL || o.getOrderType() == EcomOrderType.RESEND
+                || !settlementItemMapper.exists(Wrappers.<EcomSettlementItem>lambdaQuery().eq(EcomSettlementItem::getPlatformOrderNo, o.getPlatformOrderNo()))) {
+            return;
+        }
+        feeAllocationMapper.deleteByOrder(o.getStoreId(), o.getPlatformOrderNo());
+        List<SettledFee> fees = settledFees(settlementItemMapper.selectConfirmedFees(o.getStoreId(), o.getPlatformOrderNo()));
+        if (!fees.isEmpty()) {
+            applySettlementFees(o.getStoreId(), o.getPlatformOrderNo(), fees);
+        }
+    }
+
+    /** 结算明细汇总（itemType、currency、amount、amountBase）→ 回写订单的费用，不回写的类型忽略 */
+    static List<SettledFee> settledFees(List<Map<String, Object>> rows) {
+        List<SettledFee> out = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            SettlementItemType.OrderFee column = SettlementItemType.valueOf((String) row.get("itemType")).orderFeeColumn();
+            if (column != null) {
+                out.add(new SettledFee(column, (String) row.get("currency"), new BigDecimal(row.get("amount").toString()),
+                        new BigDecimal(row.get("amountBase").toString())));
+            }
+        }
+        return out;
     }
 
     /** 写入日志的内容：来源（同步 / 导入 / 手工 / 补发），SKU 未匹配时带上异常 */
