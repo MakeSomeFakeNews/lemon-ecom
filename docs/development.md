@@ -541,8 +541,8 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | Lazada | category/tree、category/attributes；image/migrate → product/create；price_quantity/update 改价、product/deactivate 下架 |
 | 速卖通 | TOP 协议：seller.category.tree.query 类目、product.schema.get 属性；aliexpress.solution.product.post 发布（之后平台审核）；batch.product.price.update 改价、offline.redefining.offlineaeproduct 下架 |
 | Temu | 半托管 / 本土店铺：bg.goods.cats.get / bg.goods.attrs.get；bg.goods.image.upload → bg.goods.add；bg.local.goods.sku.list.price.update 改价、bg.local.goods.sale.status.set 下架（全托管不适用） |
-| Ozon | description-category/tree（类目 > 商品类型，ID 为「类目 ID:类型 ID」）与 attribute；/v3/product/import 发布（异步，定时查询 /v1/product/import/info）；import/prices 改价、product/archive 下架 |
-| 美客多 | domain_discovery 搜索 / categories 浏览、categories/{id}/attributes；POST /items（多变体 variations）+ description 发布；PUT /items 改价、status = paused 下架 |
+| Ozon | description-category/tree（类目 > 商品类型，ID 为「类目 ID:类型 ID」）与 attribute；/v3/product/import 发布（异步，定时查询 /v1/product/import/info；字典型属性按填写的文字换成字典 ID，多规格用相同的型号名称 9048 合并卡片）；import/prices 改价（不改划线价）、product/archive 下架 |
+| 美客多 | domain_discovery 搜索 / categories 浏览、categories/{id}/attributes；POST /items（多变体 variations；带 user_product_seller 标签的卖家每个规格一个刊登，用 family_name 归组）+ description 发布，发布前按 SELLER_SKU 查询已有刊登防止重复；PUT /items 改价（须列出全部变体，漏掉的会被平台删除）、status = paused 下架 |
 | 其他 | 暂不支持从系统刊登与改价（提交时提示），竞品价格手工录入 / 导入 |
 
 **演示店铺**（编码以 `DEMO-` 开头，`EcomPublishSupport.isDemoStore`）不调用平台接口：发布直接记为失败（「演示店铺不调用平台接口」）、改价 / 改库存只改本地、不拉取竞品价格、下架只改本地，避免刊登队列与自动调价用演示授权外呼；演示数据也不生成待发布 / 发布中的记录。
