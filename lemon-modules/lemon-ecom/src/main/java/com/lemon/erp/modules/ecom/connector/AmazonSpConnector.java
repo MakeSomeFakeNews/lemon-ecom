@@ -376,6 +376,28 @@ public class AmazonSpConnector implements ChannelConnector {
 
     // ---------------------------------------------------------------- 令牌与地址
 
+    /** SP-API 地址（自定义地址 &gt; 区域 + 沙箱），供其他亚马逊接口的客户端使用 */
+    public String apiEndpoint(ConnectorContext ctx) {
+        return endpoint(ctx);
+    }
+
+    /** 带访问令牌的请求头（快过期时先刷新），供其他亚马逊接口的客户端使用 */
+    public Map<String, String> apiHeaders(ConnectorContext ctx) {
+        return headers(ctx);
+    }
+
+    /** 免授权（grantless）接口的请求头：client_credentials 按 scope 换取令牌，只用于少量管理操作，不缓存 */
+    public Map<String, String> grantlessHeaders(ConnectorContext ctx, String scope) {
+        StoreCredentials c = ctx.credentials();
+        JsonNode resp = HttpJson.postForm(tokenUrl(ctx), Map.of(), "grant_type=client_credentials&scope=" + enc(scope) + "&client_id="
+                + enc(c.require("clientId")) + "&client_secret=" + enc(c.require("clientSecret")), PLATFORM);
+        String token = HttpJson.text(resp, "access_token");
+        if (token == null) {
+            throw new BizException("ecom.error.connectorAuthFailed", PLATFORM, HttpJson.abbreviate(resp.toString()));
+        }
+        return Map.of("x-amz-access-token", token, "Accept", "application/json");
+    }
+
     private Map<String, String> headers(ConnectorContext ctx) {
         ensureToken(ctx);
         return Map.of("x-amz-access-token", ctx.credentials().require("accessToken"), "Accept", "application/json");

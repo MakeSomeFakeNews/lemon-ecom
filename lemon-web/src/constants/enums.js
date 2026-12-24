@@ -192,6 +192,23 @@ export const Ali1688OrderStatus = Object.freeze({
   TERMINATED: 'TERMINATED', // 交易终止
 })
 
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationStatus（字典 ecom_amz_notification_status） */
+export const AmzNotificationStatus = Object.freeze({
+  PENDING: 'PENDING', // 待处理
+  DONE: 'DONE', // 已处理
+  IGNORED: 'IGNORED', // 无需处理
+  FAILED: 'FAILED', // 处理失败
+})
+
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationType（字典 ecom_amz_notification_type） */
+export const AmzNotificationType = Object.freeze({
+  ORDER_CHANGE: 'ORDER_CHANGE', // 订单变化
+  ANY_OFFER_CHANGED: 'ANY_OFFER_CHANGED', // 报价变化
+  REPORT_PROCESSING_FINISHED: 'REPORT_PROCESSING_FINISHED', // 报告完成
+  FBA_INVENTORY_AVAILABILITY_CHANGES: 'FBA_INVENTORY_AVAILABILITY_CHANGES', // FBA 库存变化
+  LISTINGS_ITEM_STATUS_CHANGE: 'LISTINGS_ITEM_STATUS_CHANGE', // 在线商品状态变化
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.AmzReportStatus（字典 ecom_amz_report_status） */
 export const AmzReportStatus = Object.freeze({
   SUBMITTED: 'SUBMITTED', // 已提交

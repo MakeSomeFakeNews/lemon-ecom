@@ -865,6 +865,25 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - 演示数据：`AutoDemoContributor`（order 190）从模板创建 12 条启用的规则（限定演示店铺）和 2 条自定义规则（且 / 或条件、停用的 Webhook），用演示数据中的真实对象生成近 14 天的执行日志（成功、部分成功、失败、防抖跳过、条件不满足、达到上限）和待办；日志只是历史记录，不实际执行动作。
 - 测试：`EcomAutomationTests`（目录与模板、校验与密钥加密、条件且 / 或与范围、订单写入后异步执行与 Webhook 签名重试、单个动作失败不影响其他与重试、防抖与上限、调价 / 仅建议、采购计划、广告动作、新差评建工单、监控预警、试运行无副作用、扫描类立即执行）。
 
+### 亚马逊消息通知
+
+代码在 `ecom/notify`，接口 `/ecom/amz-notify`，页面 `views/ecom/amz-notify`（菜单「运营管理 → 店铺管理 → 亚马逊通知」，权限 `ecom:amzNotify:*`），语言包 `ecomNotify.js`。亚马逊把变化投递到卖家自己的 SQS 队列，系统每分钟收取一次，订单、报告、报价、库存不必等定时同步。
+
+- **队列**（`ecom_amz_notify_channel`，每个店铺一个）：队列 ARN、区域、访问密钥（`CredentialCipher` 加密，只写不读）。队列必须是标准队列，访问策略允许亚马逊账号 `437568002678` 执行 `sqs:SendMessage`、`sqs:GetQueueAttributes`；访问密钥只需要该队列的 `sqs:ReceiveMessage`、`sqs:DeleteMessage`、`sqs:GetQueueAttributes`。SaaS 模式下不同租户不能共用一个队列（通知只会被先收取的租户处理）。
+- **目的地与订阅**（`AmazonNotificationsClient`，Notifications API v1）：目的地、取消订阅是免授权接口，用 `client_credentials` + `sellingpartnerapi::notifications` 换取令牌（`AmazonSpConnector.grantlessHeaders`），创建订阅用店铺授权。订阅属于卖家账号，同一账号的多个站点店铺配置一个队列即可；该类型已投递到其他目的地时不接管，提示先取消。`LISTINGS_ITEM_STATUS_CHANGE` 亚马逊只支持 EventBridge，订阅后要在 AWS 中关联合作伙伴事件源，并建规则转发到同一个队列（报文外层的 `detail` 会自动去掉）。
+- **SQS**：没有引入 AWS SDK，`SqsClient` 直接用 JSON 协议，`AwsSigV4` 签名（`AwsSigV4Tests` 用 AWS 公开的签名测试向量验证）。长轮询只等 1 秒，队列取空即结束。
+- **处理**（`AmzNotificationService`，定时任务 `ecom.amzNotifyPoll`）：按通知 ID 去重写入 `ecom_amz_notification` → 按店铺 + 类型合并交给 `AmzNotificationHandler` → 处理完成才从队列删除。店铺按通知中的卖家 ID + 站点 ID 查找（`AmzStoreLocator`）；失败的隔 2、4、8、16 分钟重试，5 次后只能在页面重新处理；`latestOnly` 的类型同一对象只处理最新的一条（SQS 不保证顺序）。日志默认保留 30 天（`ecom.amzNotifyClean`）。
+
+| 通知 | 处理 |
+|---|---|
+| ORDER_CHANGE | `EcomSyncService.sync` 增量同步：同一批每个店铺只同步一次，距离上次同步不到 3 分钟时推迟（searchOrders 限速），事件之后已同步过的不再同步 |
+| ANY_OFFER_CHANGED | 写竞品价格快照（`EcomCompetitorPriceService.saveApi`），更新 ASIN 监控的卖家数、售价，卖家数增加时按跟卖预警 |
+| REPORT_PROCESSING_FINISHED | 立即 `AmzReportService.poll`，非本系统创建的报告忽略 |
+| FBA_INVENTORY_AVAILABILITY_CHANGES | 按站点更新平台仓库存快照和 FBA 库存健康的数量 |
+| LISTINGS_ITEM_STATUS_CHANGE | 更新在线商品状态 |
+
+新增一种通知：在 `AmzNotificationType` 登记（报文版本、是否 EventBridge、是否只取最新）和字典 `ecom_amz_notification_type`，在 `AmzMessage.parse` 中取对象标识，实现一个 `AmzNotificationHandler`（要能重复执行）。
+
 ## 财务管理
 
 代码在 `modules/fin`，前端 `views/fin`、`components/fin`。

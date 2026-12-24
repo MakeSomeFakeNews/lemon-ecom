@@ -405,6 +405,43 @@ public class EcomMonitorService {
     }
 
     /**
+     * 平台通知的报价变化：更新对应监控当天快照的卖家数、价格，卖家数增加时按跟卖预警。当天没有快照时沿用上一次的标题、主图等内容
+     * （排名、评分留空，由每天的取数补上），避免影响之后的变化比较；卖家数、价格都没有变化时不处理
+     *
+     * @return 是否有对应的监控
+     */
+    @Transactional
+    public boolean updateOffers(EcomPlatform platform, String marketplace, String itemId, Integer sellerCount, BigDecimal price) {
+        EcomMonitor m = monitorMapper.selectOne(Wrappers.<EcomMonitor>lambdaQuery().eq(EcomMonitor::getPlatform, platform)
+                .eq(EcomMonitor::getMarketplace, marketplace).eq(EcomMonitor::getItemId, itemId).eq(EcomMonitor::getStatus, EnableStatus.ENABLED));
+        if (m == null) {
+            return false;
+        }
+        boolean samePrice = price == null || m.getPrice() != null && price.compareTo(m.getPrice()) == 0;
+        if ((sellerCount == null || sellerCount.equals(m.getSellerCount())) && samePrice) {
+            return true;
+        }
+        LocalDate today = LocalDate.now();
+        EcomMonitorSnapshot last = Queries.first(snapshotMapper, Wrappers.<EcomMonitorSnapshot>lambdaQuery()
+                .eq(EcomMonitorSnapshot::getMonitorId, m.getId()).le(EcomMonitorSnapshot::getSnapshotDate, today)
+                .orderByDesc(EcomMonitorSnapshot::getSnapshotDate));
+        EcomMonitorSnapshot s = last == null ? new EcomMonitorSnapshot() : last;
+        if (last != null && !today.equals(last.getSnapshotDate())) {
+            s.setRankMain(null);
+            s.setRankSub(null);
+            s.setRating(null);
+            s.setReviewCount(null);
+        }
+        s.setId(null);
+        s.setSnapshotDate(today);
+        s.setSource(EcomMonitorSource.API);
+        if (sellerCount != null) s.setSellerCount(sellerCount);
+        if (price != null) s.setPrice(price);
+        saveSnapshot(m, s);
+        return true;
+    }
+
+    /**
      * 批量写入历史快照（按日期升序，已有日期的跳过）：逐日与前一天比较生成预警，最后用最新一天更新监控；不发送预警消息。
      * 用于演示数据与大批量历史导入，返回生成的预警
      */

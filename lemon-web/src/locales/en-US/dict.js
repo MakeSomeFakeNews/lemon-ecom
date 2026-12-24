@@ -1303,4 +1303,19 @@ export default {
     'FBA': 'FBA', // FBA
     'PRICE': 'Price', // 价格
   },
+  // 亚马逊通知类型
+  ecom_amz_notification_type: {
+    'ORDER_CHANGE': 'Order Changed', // 订单变化
+    'ANY_OFFER_CHANGED': 'Offer Changed', // 报价变化
+    'REPORT_PROCESSING_FINISHED': 'Report Finished', // 报告完成
+    'FBA_INVENTORY_AVAILABILITY_CHANGES': 'FBA Inventory Changed', // FBA 库存变化
+    'LISTINGS_ITEM_STATUS_CHANGE': 'Listing Status Changed', // 商品状态变化
+  },
+  // 通知处理状态
+  ecom_amz_notification_status: {
+    'PENDING': 'Pending', // 待处理
+    'DONE': 'Done', // 已处理
+    'IGNORED': 'Ignored', // 已忽略
+    'FAILED': 'Failed', // 失败
+  },
 }

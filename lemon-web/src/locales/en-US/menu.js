@@ -683,4 +683,8 @@ export default {
   5902: 'Delete Rule', // 删除规则
   5903: 'Test Run', // 试运行
   5910: 'Retry', // 重试
+  // 亚马逊消息通知
+  630: 'Amazon Notifications', // 亚马逊通知
+  6300: 'Manage Queues & Subscriptions', // 维护队列与订阅
+  6301: 'Receive / Reprocess Notifications', // 收取 / 重新处理通知
 }

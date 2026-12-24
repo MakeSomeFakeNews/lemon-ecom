@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.notify.mapper.EcomAmzNotificationMapper">
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.notify.entity.EcomAmzNotification">
+        SELECT n.id, n.store_id, n.notification_id, n.notification_type, n.seller_id, n.marketplace_id, n.biz_key, n.event_time,
+               n.status, n.message, n.attempts, n.next_time, n.process_time, n.create_time, s.name AS store_name
+        FROM ecom_amz_notification n
+        LEFT JOIN ecom_store s ON s.id = n.store_id
+        <where>
+            <if test="storeId != null">n.store_id = #{storeId}</if>
+            <if test="type != null and type != ''">AND n.notification_type = #{type}</if>
+            <if test="status != null">AND n.status = #{status}</if>
+            <if test="keyword != null and keyword != ''">AND (n.biz_key = #{keyword} OR n.notification_id = #{keyword})</if>
+            <if test="from != null">AND n.create_time &gt;= #{from}</if>
+            <if test="to != null">AND n.create_time &lt; #{to}</if>
+        </where>
+        ORDER BY n.id DESC
+    </select>
+
+</mapper>

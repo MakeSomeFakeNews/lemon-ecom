@@ -161,8 +161,13 @@ public class EcomCompetitorPriceService {
         if (listings.isEmpty()) {
             return new PublishViews.FetchResult(0, 0, null);
         }
-        Map<String, EcomListing> bySku = listings.stream().collect(Collectors.toMap(EcomListing::getSellerSku, Function.identity(), (a, b) -> a));
         List<CompetitivePrice> prices = c.competitivePrices(support.prepare(store), listings.stream().map(support::ref).toList());
+        return new PublishViews.FetchResult(listings.size(), saveApi(store, listings, prices), null);
+    }
+
+    /** 保存平台接口 / 通知给出的竞品价格（按平台 SKU 对应在线商品），返回写入条数 */
+    public int saveApi(EcomStore store, List<EcomListing> listings, List<CompetitivePrice> prices) {
+        Map<String, EcomListing> bySku = listings.stream().collect(Collectors.toMap(EcomListing::getSellerSku, Function.identity(), (a, b) -> a));
         LocalDateTime now = LocalDateTime.now();
         Long operator = SecurityUtils.getUserIdOrNull();
         List<EcomCompetitorPrice> rows = new ArrayList<>();
@@ -191,7 +196,7 @@ public class EcomCompetitorPriceService {
         if (!rows.isEmpty()) {
             priceMapper.insertBatch(rows);
         }
-        return new PublishViews.FetchResult(listings.size(), rows.size(), null);
+        return rows.size();
     }
 
     /** 时间格式（导入示例） */
