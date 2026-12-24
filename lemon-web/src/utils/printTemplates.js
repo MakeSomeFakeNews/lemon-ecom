@@ -146,6 +146,40 @@ export const PRINT_TYPES = [
     columns: [n.sellerSku, n.fnsku, num(n.quantity)]
   },
   {
+    key: 'ecom.customsDeclaration',
+    module: n.modEcom,
+    name: n.exportDeclaration,
+    fields: [n.shipper, n.shipperCode, n.consignee, n.exportPort, n.declareDate, n.declarationNo, n.transportMode, n.transportNo, n.tradeMode, n.dealTerm, n.destCountry, n.contractNo,
+      n.packageType, n.boxCount, n.grossWeight, n.netWeight, n.broker, n.inboundNos],
+    columns: [n.itemNo, n.hsCode, n.goodsNameCn, n.declareElements, num(n.quantity), n.unit, num(n.unitPrice), num(n.lineTotal), n.currency, n.originCountry, n.destCountry],
+    signs: [n.prepared, n.approved],
+    note: true
+  },
+  {
+    key: 'ecom.commercialInvoice',
+    module: n.modEcom,
+    name: n.commercialInvoice,
+    fields: [n.shipper, n.consignee, n.consigneeAddress, n.contractNo, n.date, n.dealTerm, n.destCountry, n.transportMode],
+    columns: [n.itemNo, n.goodsNameEn, n.goodsNameCn, n.hsCode, n.destHsCode, n.originCountry, num(n.quantity), n.unit, num(n.unitPrice), num(n.lineTotal), n.currency],
+    signs: [n.prepared, n.approved]
+  },
+  {
+    key: 'ecom.exportPackingList',
+    module: n.modEcom,
+    name: n.exportPackingList,
+    fields: [n.shipper, n.consignee, n.consigneeAddress, n.contractNo, n.date, n.destCountry, n.boxCount, n.grossWeight, n.netWeight, n.volumeTotal],
+    columns: [n.boxNo, n.goodsNameEn, n.goodsNameCn, num(n.quantity), n.unit, num(n.boxCount), num(n.netWeight), num(n.grossWeight), n.boxSize],
+    signs: [n.packer, n.prepared]
+  },
+  {
+    key: 'ecom.declareElements',
+    module: n.modEcom,
+    name: n.declareElementsSheet,
+    fields: [n.shipper, n.destCountry, n.contractNo],
+    columns: [n.itemNo, n.hsCode, n.goodsNameCn, n.goodsNameEn, n.brandType, n.exportPreference, n.texture, n.purpose, n.declareElements, n.originCountry],
+    signs: [n.prepared]
+  },
+  {
     key: 'fin.partnerStatement',
     module: n.modFin,
     name: n.partnerStatement,

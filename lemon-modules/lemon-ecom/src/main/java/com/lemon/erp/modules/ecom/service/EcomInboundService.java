@@ -479,6 +479,29 @@ public class EcomInboundService {
     }
 
     /**
+     * 写回头程询价选定的运费、承运商与物流渠道：草稿直接更新，已发运的按补录费用处理（重新分摊单件头程成本）；
+     * 审批中（费用已提交审批）、已签收、已取消的不处理
+     */
+    @Transactional
+    public void applyFreight(Long id, Long channelId, String carrier, BigDecimal freight) {
+        EcomInbound i = require(id);
+        if (i.getStatus() != InboundStatus.DRAFT && i.getStatus() != InboundStatus.SHIPPED) {
+            throw new BizException("ecom.error.freight.inboundNotApplicable", i.getDocNo());
+        }
+        int changed = inboundMapper.update(Wrappers.<EcomInbound>lambdaUpdate().set(EcomInbound::getChannelId, channelId)
+                .set(EcomInbound::getCarrier, carrier).set(EcomInbound::getFreight, Decimals.money(freight))
+                .eq(EcomInbound::getId, id).eq(EcomInbound::getStatus, i.getStatus()));
+        if (changed == 0) {
+            throw new BizException("ecom.error.inboundStatusChanged");
+        }
+        if (i.getStatus() == InboundStatus.SHIPPED) {
+            updateCosts(id, new InboundRequest(i.getStoreId(), i.getShipmentId(), i.getFromWarehouseId(), i.getToWarehouseId(), channelId, carrier,
+                    i.getTrackingNo(), i.getShipDate(), i.getEtaDate(), i.getBoxCount(), i.getWeight(), i.getVolume(), freight, i.getDuty(),
+                    i.getOtherCost(), i.getRemark(), List.of(), i.getImportVat()));
+        }
+    }
+
+    /**
      * 已发运 / 已签收后补录物流信息与头程费用（运费单往往后到），重新分摊单件头程成本；之后出库的平台配送订单按新成本分摊
      */
     @Transactional

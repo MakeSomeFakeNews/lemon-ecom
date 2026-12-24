@@ -7,5 +7,6 @@ export default {
   messages: '我的消息',
   notices: '全部公告',
   mobile: '移动作业',
+  freightQuote: '头程报价',
   notFound: '页面不存在'
 }

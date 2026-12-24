@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.customs.mapper.EcomMaterialCustomsMapper">
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.customs.entity.EcomMaterialCustoms">
+        SELECT c.*, m.code AS material_code, m.name AS material_name, m.spec AS material_spec, m.unit AS material_unit
+        FROM ecom_material_customs c
+        JOIN wms_material m ON m.id = c.material_id
+        <where>
+            <if test="keyword != null and keyword != ''">
+                (m.code LIKE CONCAT('%', #{keyword}, '%') OR m.name LIKE CONCAT('%', #{keyword}, '%')
+                 OR c.name_cn LIKE CONCAT('%', #{keyword}, '%') OR c.name_en LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="hsCode != null and hsCode != ''">AND c.hs_code LIKE CONCAT(#{hsCode}, '%')</if>
+        </where>
+        ORDER BY c.id DESC
+    </select>
+
+</mapper>

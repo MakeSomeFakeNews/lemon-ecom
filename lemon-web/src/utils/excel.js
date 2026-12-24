@@ -42,6 +42,26 @@ export async function writeExcel(name, headers, rows, { withStamp = true } = {})
   )
 }
 
+/**
+ * 导出多个工作表的 xlsx（一套单据），每个工作表上方可带几行说明（如表头字段）
+ * @param {string} name 文件名（不含扩展名，自动加时间）
+ * @param {{name: string, intro?: any[][], headers: {title: string, width?: number}[], rows: any[][]}[]} sheets
+ */
+export async function writeWorkbook(name, sheets) {
+  const ExcelJS = await loadExcel()
+  const wb = new ExcelJS.Workbook()
+  sheets.forEach((s) => {
+    const ws = wb.addWorksheet(s.name.slice(0, 31))
+    ;(s.intro || []).forEach((r) => ws.addRow(r))
+    if (s.intro?.length) ws.addRow([])
+    ws.addRow(s.headers.map((h) => h.title)).font = { bold: true }
+    s.rows.forEach((r) => ws.addRow(r))
+    s.headers.forEach((h, i) => (ws.getColumn(i + 1).width = h.width || Math.max(12, String(h.title).length * 2 + 4)))
+  })
+  const buf = await wb.xlsx.writeBuffer()
+  saveBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name}_${stamp()}.xlsx`)
+}
+
 const cellText = (v) => {
   if (v === null || v === undefined) return undefined
   if (v instanceof Date) {

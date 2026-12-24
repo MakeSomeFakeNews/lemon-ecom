@@ -683,4 +683,24 @@ export default {
   5902: 'Delete Rule', // 删除规则
   5903: 'Test Run', // 试运行
   5910: 'Retry', // 重试
+  // 报关资料与货代询价（物流管理 → 头程物流）
+  620: 'Customs Info', // 物料报关信息
+  621: 'Customs Documents', // 报关单据
+  622: 'Export Tax Refund', // 出口退税测算
+  623: 'Freight RFQ', // 货代询价
+  6200: 'Add Customs Info', // 新增报关信息
+  6201: 'Edit Customs Info', // 修改报关信息
+  6202: 'Delete Customs Info', // 删除报关信息
+  6203: 'Import Customs Info', // 导入报关信息
+  6210: 'Create Customs Documents', // 生成报关单据
+  6211: 'Edit Customs Documents', // 修改报关单据
+  6212: 'Delete Customs Documents', // 删除报关单据
+  6213: 'Declare / Release / Cancel', // 申报 / 放行 / 取消
+  6230: 'Add RFQ', // 新增询价
+  6231: 'Edit RFQ', // 修改询价
+  6232: 'Delete RFQ', // 删除询价
+  6233: 'Send RFQ / Quote Links', // 发出询价 / 报价链接
+  6234: 'Enter Quotes', // 代录报价
+  6235: 'Award Quote', // 选定报价
+  6236: 'Apply to Shipment', // 写回头程货件
 }

@@ -649,6 +649,23 @@ export const CustomFieldType = Object.freeze({
   BOOL: 'BOOL', // 是否
 })
 
+/** com.lemon.erp.modules.ecom.customs.model.CustomsBrandType（字典 ecom_customs_brand_type） */
+export const CustomsBrandType = Object.freeze({
+  NONE: 'NONE', // 无品牌
+  DOMESTIC_OWN: 'DOMESTIC_OWN', // 境内自主品牌
+  DOMESTIC_ACQUIRED: 'DOMESTIC_ACQUIRED', // 境内收购品牌
+  OVERSEAS_OEM: 'OVERSEAS_OEM', // 境外品牌
+  OVERSEAS_OTHER: 'OVERSEAS_OTHER', // 境外品牌
+})
+
+/** com.lemon.erp.modules.ecom.customs.model.CustomsStatus（字典 ecom_customs_status） */
+export const CustomsStatus = Object.freeze({
+  DRAFT: 'DRAFT', // 草稿
+  DECLARED: 'DECLARED', // 已申报
+  RELEASED: 'RELEASED', // 已放行
+  CANCELLED: 'CANCELLED', // 已取消
+})
+
 /** com.lemon.erp.modules.dashboard.model.DashboardBillKind */
 export const DashboardBillKind = Object.freeze({
   AR: 'AR', // 应收
@@ -1032,6 +1049,14 @@ export const ExpenseClaimStatus = Object.freeze({
   PAID: 'PAID', // 已付款
 })
 
+/** com.lemon.erp.modules.ecom.customs.model.ExportPreference（字典 ecom_export_preference） */
+export const ExportPreference = Object.freeze({
+  NO: 'NO', // 出口货物在最终目的国不享受优惠关税
+  YES: 'YES', // 享受优惠关税
+  UNCERTAIN: 'UNCERTAIN', // 不能确定
+  NOT_APPLICABLE: 'NOT_APPLICABLE', // 不适用
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.FbaAgeSource */
 export const FbaAgeSource = Object.freeze({
   REPORT: 'REPORT', // 亚马逊库存规划报告
@@ -1162,6 +1187,34 @@ export const FreightBearer = Object.freeze({
   COMPANY: 'COMPANY', // 本公司承担
   CUSTOMER: 'CUSTOMER', // 客户一方
   SUPPLIER: 'SUPPLIER', // 供应商一方
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightChargeMode（字典 ecom_freight_charge_mode） */
+export const FreightChargeMode = Object.freeze({
+  PER_KG: 'PER_KG', // 按毛重
+  PER_VOLUME_KG: 'PER_VOLUME_KG', // 按体积重
+  PER_SHIPMENT: 'PER_SHIPMENT', // 整票价
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightQuoteSource（字典 ecom_freight_quote_source） */
+export const FreightQuoteSource = Object.freeze({
+  PORTAL: 'PORTAL', // 物流商通过报价链接填写
+  INTERNAL: 'INTERNAL', // 内部人员代录
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightRfqStatus（字典 ecom_freight_rfq_status） */
+export const FreightRfqStatus = Object.freeze({
+  DRAFT: 'DRAFT', // 草稿
+  INQUIRING: 'INQUIRING', // 询价中
+  AWARDED: 'AWARDED', // 已选定
+  CANCELLED: 'CANCELLED', // 已取消
+})
+
+/** com.lemon.erp.modules.ecom.freight.model.FreightRfqSupplierStatus（字典 ecom_freight_rfq_supplier_status） */
+export const FreightRfqSupplierStatus = Object.freeze({
+  PENDING: 'PENDING', // 未发出
+  INVITED: 'INVITED', // 待报价
+  QUOTED: 'QUOTED', // 已报价
 })
 
 /** com.lemon.erp.modules.scm.model.FreightSettle（字典 scm_freight_settle） */
@@ -1809,6 +1862,13 @@ export const RefType = Object.freeze({
   USER: 'USER',
   DEPT: 'DEPT',
   MATERIAL_CATEGORY: 'MATERIAL_CATEGORY', // 物料分类
+})
+
+/** com.lemon.erp.modules.ecom.customs.model.RefundBasis */
+export const RefundBasis = Object.freeze({
+  INVOICE: 'INVOICE', // 已收到增值税专用发票的采购入库不含税均价
+  REF_COST: 'REF_COST', // 没有对应的发票
+  NONE: 'NONE', // 发票和参考成本都没有
 })
 
 /** com.lemon.erp.modules.ecom.model.ReplenishLevel */
