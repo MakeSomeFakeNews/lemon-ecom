@@ -40,6 +40,7 @@ import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderType;
+import com.lemon.erp.modules.ecom.model.EcomPlatform;
 import com.lemon.erp.modules.ecom.model.FulfillmentType;
 import com.lemon.erp.modules.ecom.model.SettlementItemType;
 import jakarta.validation.ConstraintViolation;
@@ -97,6 +98,8 @@ public class EcomOrderService {
     private static final Set<String> NOT_EXCEPTION = Set.of("ecom.error.orderStatusNotAllow", "ecom.error.orderCancelledCannotOutbound",
             "ecom.error.orderUnpaid", "ecom.error.ops.orderHasPackages", "ecom.error.orderNotFound");
     private static final int EXCEPTION_MAX = 255;
+    /** 订单行 ID 在平台内唯一、合并付款后不变的平台 */
+    private static final Set<EcomPlatform> GLOBAL_LINE_ID = EnumSet.of(EcomPlatform.EBAY);
 
     private final EcomOrderMapper orderMapper;
     private final EcomOrderItemMapper itemMapper;
@@ -302,12 +305,14 @@ public class EcomOrderService {
     @Transactional
     public boolean saveDraft(OrderDraft d, boolean updateExisting) {
         EcomStore store = storeService.requireEnabled(d.getStoreId());
+        List<String> truncated = fitColumns(d);
         EcomOrder existing = orderMapper.selectOne(Wrappers.<EcomOrder>lambdaQuery().eq(EcomOrder::getStoreId, store.getId())
                 .eq(EcomOrder::getPlatformOrderNo, d.getPlatformOrderNo()));
         if (existing != null) {
             if (updateExisting) {
                 EcomOrder locked = lock(existing.getId());
                 boolean rerun = d.getStatus() != null && d.getStatus() != locked.getStatus() && syncStatus(locked, d.getStatus());
+                syncCancelRequest(orderMapper.selectById(existing.getId()), d);
                 boolean refreshed = refresh(existing.getId(), store, d);
                 if (rerun && !refreshed) {
                     eventPublisher.publishEvent(new OrderRefreshedEvent(existing.getId()));
@@ -350,17 +355,7 @@ public class EcomOrderService {
         List<EcomOrderItem> items = new ArrayList<>();
         BigDecimal item = BigDecimal.ZERO, shipping = BigDecimal.ZERO, tax = BigDecimal.ZERO, discount = BigDecimal.ZERO;
         for (OrderDraft.Line l : d.getLines()) {
-            EcomOrderItem it = new EcomOrderItem();
-            it.setPlatformLineId(l.getPlatformLineId());
-            it.setSellerSku(l.getSellerSku());
-            it.setPlatformItemId(l.getPlatformItemId());
-            it.setTitle(l.getTitle());
-            it.setQty(Decimals.qty(l.getQty()));
-            it.setPrice(l.getPrice() == null ? BigDecimal.ZERO : l.getPrice());
-            it.setAmount(Decimals.money(l.getAmount() != null ? l.getAmount() : it.getQty().multiply(it.getPrice())));
-            it.setShipping(Decimals.money(Decimals.nz(l.getShipping())));
-            it.setTax(Decimals.money(Decimals.nz(l.getTax())));
-            it.setDiscount(Decimals.money(Decimals.nz(l.getDiscount())));
+            EcomOrderItem it = newItem(l);
             items.add(it);
             item = item.add(it.getAmount());
             shipping = shipping.add(it.getShipping());
@@ -401,6 +396,11 @@ public class EcomOrderService {
         if (o.getOrderType() == EcomOrderType.RESEND && o.getSourceOrderId() != null) {
             logService.log(o.getSourceOrderId(), EcomOrderLogAction.RESEND, EcomOrderLogService.text("ecom.log.resendCreated", o.getPlatformOrderNo()));
         }
+        if (!truncated.isEmpty()) {
+            logService.log(o.getId(), EcomOrderLogAction.CREATE, EcomOrderLogService.text("ecom.log.addressTruncated", String.join(", ", truncated)));
+        }
+        syncCancelRequest(o, d);
+        closeMergedUnpaid(o, store, items);
         applyEarlierSettlement(o);
         // 审单规则（同一事务中同步执行，规则出错不影响写入）
         eventPublisher.publishEvent(new OrderSavedEvent(o.getId()));
@@ -570,10 +570,7 @@ public class EcomOrderService {
                     .set(EcomOrder::getLocalStatus, exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION).eq(EcomOrder::getId, id));
         } else if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD
                 && EcomOrderLogService.text("ecom.text.ops.platformCancelledHold").equals(o.getHoldReason())) {
-            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate()
-                    .set(EcomOrder::getLocalStatus, o.getHoldPrevStatus() == null ? EcomLocalStatus.PENDING : o.getHoldPrevStatus())
-                    .set(EcomOrder::getHoldPrevStatus, null).set(EcomOrder::getHoldReason, null).eq(EcomOrder::getId, id));
-            packageService.recomputeOrder(id);
+            releaseHold(o);
         }
         return true;
     }
@@ -587,6 +584,7 @@ public class EcomOrderService {
     private boolean refresh(Long id, EcomStore store, OrderDraft d) {
         EcomOrder o = orderMapper.selectById(id);
         if (!REFRESH_ALLOWED.contains(o.getLocalStatus()) || packageService.hasActive(id)) {
+            warnLinesChanged(o, d);
             return false;
         }
         List<String> changes = new ArrayList<>();
@@ -633,28 +631,230 @@ public class EcomOrderService {
         return StringUtils.hasText(current) ? current : value;
     }
 
-    /** 按平台更新订单行的件数与金额并重算订单金额；平台这次没有给金额、行对应不上时不改。返回是否有变化 */
-    private boolean refreshAmounts(EcomOrder o, OrderDraft d) {
-        if (d.getLines().stream().allMatch(l -> lineAmount(l).signum() == 0)) {
-            return false;
+    /**
+     * 平台订单行与本地订单行的对应关系：有平台行 ID 时按 ID，没有时按 SKU（每行只对应一次）。
+     * 件数为 0 的行是平台已取消的行
+     *
+     * @param pairs    本地订单行 ID → 平台行
+     * @param added    平台新增的行
+     * @param removed  平台已取消 / 删除的本地行
+     * @param reliable 能否判断增删：两边的行都有平台行 ID；没有 ID 时行对应不上可能只是标识变化，不增删
+     */
+    private record LineDiff(Map<Long, OrderDraft.Line> pairs, List<OrderDraft.Line> added, List<EcomOrderItem> removed, boolean reliable) {
+
+        boolean structural() {
+            return !added.isEmpty() || !removed.isEmpty();
         }
-        allotOrderAmounts(d);
-        List<EcomOrderItem> items = itemMapper.selectByOrderId(o.getId());
+    }
+
+    /** 对比订单行；平台这次没有给出有效的行（没有行、全部行没有金额或件数为 0）时返回 null，不能当成行被取消 */
+    private static LineDiff diff(List<EcomOrderItem> items, OrderDraft d) {
+        List<OrderDraft.Line> lines = d.getLines().stream().filter(l -> l.getQty() == null || l.getQty().signum() > 0).toList();
+        if (lines.isEmpty() || lines.stream().allMatch(l -> lineAmount(l).signum() == 0)) {
+            return null;
+        }
         Map<Long, OrderDraft.Line> pairs = new LinkedHashMap<>();
-        for (OrderDraft.Line l : d.getLines()) {
+        List<OrderDraft.Line> added = new ArrayList<>();
+        for (OrderDraft.Line l : lines) {
             EcomOrderItem it = items.stream().filter(i -> !pairs.containsKey(i.getId()) && (l.getPlatformLineId() != null
                     ? l.getPlatformLineId().equals(i.getPlatformLineId()) : same(l.getSellerSku(), i.getSellerSku()))).findFirst().orElse(null);
             if (it == null) {
-                return false;
+                added.add(l);
+            } else {
+                pairs.put(it.getId(), l);
             }
-            pairs.put(it.getId(), l);
         }
-        if (pairs.size() != items.size()) {
+        List<EcomOrderItem> removed = items.stream().filter(i -> !pairs.containsKey(i.getId())).toList();
+        boolean reliable = d.getLines().stream().allMatch(l -> StringUtils.hasText(l.getPlatformLineId()) && StringUtils.hasText(l.getSellerSku()))
+                && items.stream().allMatch(i -> StringUtils.hasText(i.getPlatformLineId()));
+        return new LineDiff(pairs, added, removed, reliable);
+    }
+
+    /** 行、件数变化的说明：SKU 原件数 → 新件数；没有变化时为空 */
+    private static String describe(LineDiff diff, List<EcomOrderItem> items) {
+        List<String> out = new ArrayList<>();
+        for (EcomOrderItem i : items) {
+            OrderDraft.Line l = diff.pairs().get(i.getId());
+            BigDecimal now = l == null ? BigDecimal.ZERO : l.getQty() == null ? i.getQty() : Decimals.qty(l.getQty());
+            if (now.compareTo(i.getQty()) != 0) {
+                out.add(i.getSellerSku() + " " + plain(i.getQty()) + " → " + plain(now));
+            }
+        }
+        diff.added().forEach(l -> out.add(l.getSellerSku() + " 0 → " + plain(Decimals.nz(l.getQty()))));
+        return String.join(", ", out);
+    }
+
+    private static String plain(BigDecimal v) {
+        return v.signum() == 0 ? "0" : v.stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * 已处理的订单（已生成包裹、已出库）平台修改了订单行：不改本地数据，记日志并提示——还没有发货的挂起，
+     * 由人工取消包裹后按平台重新处理；已出库的写在异常说明中。同一变化只提示一次
+     */
+    private void warnLinesChanged(EcomOrder o, OrderDraft d) {
+        if (o.getLocalStatus() == EcomLocalStatus.SHIPPED || o.getLocalStatus() == EcomLocalStatus.CLOSED) {
+            return;
+        }
+        List<EcomOrderItem> items = itemMapper.selectByOrderId(o.getId());
+        LineDiff diff = diff(items, d);
+        if (diff == null || diff.structural() && !diff.reliable()) {
+            return;
+        }
+        String text = describe(diff, items);
+        if (text.isEmpty()) {
+            return;
+        }
+        String content = cut(EcomOrderLogService.text("ecom.log.platformLinesChanged", text), EXCEPTION_MAX);
+        if (!logService.hasContent(o.getId(), content)) {
+            stopShipping(o, content);
+        }
+    }
+
+    /** 提示并停止发货：待审核到待发货的订单挂起（已挂起的只记日志），已出库的写入异常说明 */
+    private void stopShipping(EcomOrder o, String reason) {
+        logService.log(o.getId(), EcomOrderLogAction.PLATFORM_STATUS, reason);
+        if (CANCEL_DENIED.contains(o.getLocalStatus())) {
+            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, reason).eq(EcomOrder::getId, o.getId()));
+        } else if (o.getLocalStatus() != EcomLocalStatus.ON_HOLD) {
+            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getHoldPrevStatus, o.getLocalStatus())
+                    .set(EcomOrder::getLocalStatus, EcomLocalStatus.ON_HOLD).set(EcomOrder::getHoldReason, reason)
+                    .set(EcomOrder::getHoldRuleId, null).eq(EcomOrder::getId, o.getId()));
+        }
+    }
+
+    /**
+     * 买家申请取消（{@link OrderDraft#isCancelRequested()}）：没有发货的订单挂起并写明原因，由人工同意或拒绝；
+     * 人工取消挂起后，同一次申请不再重复挂起。平台不再返回申请时（买家撤回、卖家已拒绝）自动取消因此产生的挂起
+     */
+    private void syncCancelRequest(EcomOrder o, OrderDraft d) {
+        EcomLocalStatus local = o.getLocalStatus();
+        if (local == EcomLocalStatus.SHIPPED || local == EcomLocalStatus.CLOSED || o.getStatus() == EcomOrderStatus.CANCELLED
+                || o.getStatus() == EcomOrderStatus.REFUNDED) {
+            return;
+        }
+        String requested = EcomOrderLogService.text("ecom.text.ops.buyerCancelRequested");
+        String withdrawn = EcomOrderLogService.text("ecom.text.ops.buyerCancelWithdrawn");
+        boolean open = logService.lastStartsWith(o.getId(), requested, withdrawn);
+        if (d.isCancelRequested() == open) {
+            return;
+        }
+        if (d.isCancelRequested()) {
+            stopShipping(o, cut(requested + (StringUtils.hasText(d.getCancelRequestReason()) ? "：" + d.getCancelRequestReason().trim() : ""), EXCEPTION_MAX)); // i18n-ignore 标点
+            return;
+        }
+        logService.log(o.getId(), EcomOrderLogAction.UNHOLD, withdrawn);
+        if (local == EcomLocalStatus.ON_HOLD && o.getHoldReason() != null && o.getHoldReason().startsWith(requested)) {
+            releaseHold(o);
+        } else if (o.getException() != null && o.getException().startsWith(requested)) {
+            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, null).eq(EcomOrder::getId, o.getId()));
+        }
+    }
+
+    /** 自动取消系统产生的挂起：回到挂起前的状态，有包裹时按包裹汇总 */
+    private void releaseHold(EcomOrder o) {
+        orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate()
+                .set(EcomOrder::getLocalStatus, o.getHoldPrevStatus() == null ? EcomLocalStatus.PENDING : o.getHoldPrevStatus())
+                .set(EcomOrder::getHoldPrevStatus, null).set(EcomOrder::getHoldReason, null).eq(EcomOrder::getId, o.getId()));
+        if (packageService.hasActive(o.getId())) {
+            packageService.recomputeOrder(o.getId());
+        }
+    }
+
+    /**
+     * 合并付款：付款后平台生成新订单号，原来的待付款订单不再返回，一直留在本地。新订单写入后，同店铺中待付款、还没有处理、
+     * 且全部订单行（行 ID、SKU、件数）都在新订单中的旧订单关闭。只用于行 ID 在平台内唯一的平台（eBay）——
+     * 沃尔玛的行号、Ozon 和美客多的商品编号在不同订单中会重复
+     */
+    private void closeMergedUnpaid(EcomOrder created, EcomStore store, List<EcomOrderItem> items) {
+        if (!GLOBAL_LINE_ID.contains(store.getPlatform())) {
+            return;
+        }
+        List<String> lineIds = items.stream().map(EcomOrderItem::getPlatformLineId).filter(StringUtils::hasText).distinct().toList();
+        if (lineIds.isEmpty()) {
+            return;
+        }
+        for (Long id : orderMapper.selectUnpaidByLineIds(store.getId(), lineIds, created.getId())) {
+            EcomOrder old = lock(id);
+            boolean covered = itemMapper.selectByOrderId(id).stream().allMatch(i -> items.stream().anyMatch(n -> i.getPlatformLineId() != null
+                    && i.getPlatformLineId().equals(n.getPlatformLineId()) && same(i.getSellerSku(), n.getSellerSku()) && i.getQty().compareTo(n.getQty()) == 0));
+            if (!covered || old.getStatus() != EcomOrderStatus.PENDING || !REFRESH_ALLOWED.contains(old.getLocalStatus()) || packageService.hasActive(id)) {
+                continue;
+            }
+            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getStatus, EcomOrderStatus.CANCELLED)
+                    .set(EcomOrder::getLocalStatus, EcomLocalStatus.CLOSED).set(EcomOrder::getHoldReason, null).set(EcomOrder::getHoldPrevStatus, null)
+                    .set(EcomOrder::getHoldRuleId, null).eq(EcomOrder::getId, id));
+            logService.log(id, EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.mergedInto", created.getPlatformOrderNo()));
+            logService.log(created.getId(), EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.mergedFrom", old.getPlatformOrderNo()));
+        }
+    }
+
+    /**
+     * 描述性内容按列长度截断，否则整单一直写入失败；订单号、SKU、行 ID 等标识不截断（截断后会对应错，照常报错）。
+     * 邮箱截断后无效，直接清空
+     *
+     * @return 被截断的收件信息（记日志提醒核对），没有时为空
+     */
+    static List<String> fitColumns(OrderDraft d) {
+        List<String> cut = new ArrayList<>();
+        d.setBuyerName(fit(d.getBuyerName(), 64, null, cut));
+        d.setBuyerEmail(d.getBuyerEmail() != null && d.getBuyerEmail().trim().length() > 128 ? null : d.getBuyerEmail());
+        d.setShipName(fit(d.getShipName(), 64, "ecom.label.shipName", cut));
+        d.setShipPhone(fit(d.getShipPhone(), 32, "ecom.label.shipPhone", cut));
+        d.setShipCountry(fit(d.getShipCountry(), 8, "ecom.label.shipCountry", cut));
+        d.setShipState(fit(d.getShipState(), 64, "ecom.label.shipState", cut));
+        d.setShipCity(fit(d.getShipCity(), 64, "ecom.label.shipCity", cut));
+        d.setShipPostcode(fit(d.getShipPostcode(), 16, "ecom.label.shipPostcode", cut));
+        d.setShipAddress(fit(d.getShipAddress(), 255, "ecom.label.shipAddress", cut));
+        d.setNote(fit(d.getNote(), 255, null, cut));
+        d.getLines().forEach(l -> l.setTitle(fit(l.getTitle(), 255, null, cut)));
+        return cut;
+    }
+
+    private static String fit(String v, int max, String label, List<String> cut) {
+        if (v == null || v.length() <= max) {
+            return v;
+        }
+        String t = v.trim();
+        if (t.length() <= max) {
+            return t;
+        }
+        if (label != null) {
+            cut.add(EcomOrderLogService.text(label));
+        }
+        // 不在代理对（表情等）中间截断
+        return t.substring(0, Character.isHighSurrogate(t.charAt(max - 1)) ? max - 1 : max);
+    }
+
+    /** 按平台更新订单行（增加、删除、件数、金额）并重算订单金额；平台这次没有给金额、无法判断增删时不改。返回是否有变化 */
+    private boolean refreshAmounts(EcomOrder o, OrderDraft d) {
+        List<EcomOrderItem> saved = itemMapper.selectByOrderId(o.getId());
+        LineDiff diff = diff(saved, d);
+        if (diff == null || diff.structural() && !diff.reliable()) {
             return false;
         }
+        allotOrderAmounts(d);
+        Map<Long, OrderDraft.Line> pairs = diff.pairs();
+        List<EcomOrderItem> items = new ArrayList<>(saved);
+        if (diff.structural()) {
+            logService.log(o.getId(), EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.platformLinesUpdated", describe(diff, saved)));
+            if (!diff.removed().isEmpty()) {
+                List<Long> ids = diff.removed().stream().map(EcomOrderItem::getId).toList();
+                outboundSupport.deleteParts(ids);
+                itemMapper.deleteByIds(ids);
+                items.removeAll(diff.removed());
+            }
+            for (OrderDraft.Line l : diff.added()) {
+                EcomOrderItem it = newItem(l);
+                it.setOrderId(o.getId());
+                itemMapper.insert(it);
+                pairs.put(it.getId(), l);
+                items.add(it);
+            }
+        }
         BigDecimal item = BigDecimal.ZERO, shipping = BigDecimal.ZERO, tax = BigDecimal.ZERO, discount = BigDecimal.ZERO;
-        boolean changed = false;
-        boolean qtyChanged = false;
+        boolean changed = diff.structural();
+        boolean qtyChanged = diff.structural();
         for (EcomOrderItem it : items) {
             OrderDraft.Line l = pairs.get(it.getId());
             BigDecimal qty = Decimals.qty(l.getQty());
@@ -685,7 +885,16 @@ public class EcomOrderService {
             return false;
         }
         if (qtyChanged) {
-            outboundSupport.matchAndSave(o.getStoreId(), items);
+            // 行、件数变了：原来的缺货、未匹配判断不再适用
+            String exception = outboundSupport.matchAndSave(o.getStoreId(), items);
+            EcomLocalStatus st = exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION;
+            if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD) {
+                o.setHoldPrevStatus(st);
+            } else {
+                o.setLocalStatus(st);
+            }
+            o.setException(exception);
+            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, exception).eq(EcomOrder::getId, o.getId()));
         }
         String currency = StringUtils.hasText(d.getCurrency()) ? d.getCurrency().trim().toUpperCase() : o.getCurrency();
         if (!currency.equals(o.getCurrency())) {
@@ -729,6 +938,21 @@ public class EcomOrderService {
             setter.accept(l, part);
             rest = rest.subtract(part);
         }
+    }
+
+    private static EcomOrderItem newItem(OrderDraft.Line l) {
+        EcomOrderItem it = new EcomOrderItem();
+        it.setPlatformLineId(l.getPlatformLineId());
+        it.setSellerSku(l.getSellerSku());
+        it.setPlatformItemId(l.getPlatformItemId());
+        it.setTitle(l.getTitle());
+        it.setQty(Decimals.qty(l.getQty()));
+        it.setPrice(l.getPrice() == null ? BigDecimal.ZERO : l.getPrice());
+        it.setAmount(Decimals.money(l.getAmount() != null ? l.getAmount() : it.getQty().multiply(it.getPrice())));
+        it.setShipping(Decimals.money(Decimals.nz(l.getShipping())));
+        it.setTax(Decimals.money(Decimals.nz(l.getTax())));
+        it.setDiscount(Decimals.money(Decimals.nz(l.getDiscount())));
+        return it;
     }
 
     private static BigDecimal lineAmount(OrderDraft.Line l) {

@@ -258,11 +258,12 @@ public class EcomPriceChangeService {
         return rows;
     }
 
-    /** 改库存：经订单连接器回传可售数量（整批成功或失败），成功 / 只改本地的更新平台可售数量 */
+    /** 改库存：经订单连接器回传可售数量（整批报错时全部失败，平台返回失败的 SKU 时只有它们失败），成功 / 只改本地的更新平台可售数量 */
     private List<PublishViews.ChangeRow> applyStock(EcomStore store, List<PublishViews.ChangeRow> rows, Map<Long, EcomListing> listings, String batchNo,
                                                    boolean push, boolean lock) {
         PriceChangeStatus status = PriceChangeStatus.LOCAL;
         String message = null;
+        Map<String, String> failures = Map.of();
         ChannelConnector c = support.channelRegistry().find(store.getPlatform()).orElse(null);
         if (push && EcomPublishSupport.isDemoStore(store)) {
             message = Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.pub.demoLocal");
@@ -276,7 +277,7 @@ public class EcomPriceChangeService {
                     updates.add(new InventoryUpdate(l.getSellerSku(), l.getPlatformItemId(), l.getParentItemId(), extra.get(ListingDraft.EXTRA_WAREHOUSE_ID),
                             r.newValue(), extra));
                 }
-                c.pushInventory(ctx, updates);
+                failures = c.pushInventoryBatch(ctx, updates).failures();
                 status = PriceChangeStatus.SUCCESS;
             } catch (BizException e) {
                 status = PriceChangeStatus.FAILED;
@@ -290,20 +291,22 @@ public class EcomPriceChangeService {
         List<EcomPriceChange> history = new ArrayList<>();
         for (PublishViews.ChangeRow r : rows) {
             EcomListing l = listings.get(r.listingId());
+            boolean rejected = failures.containsKey(l.getSellerSku());
+            PriceChangeStatus rowStatus = rejected ? PriceChangeStatus.FAILED : status;
+            String rowMessage = rejected ? PublishSupport.cut(failures.get(l.getSellerSku()), 1000) : message;
             out.add(new PublishViews.ChangeRow(r.listingId(), r.storeId(), r.storeName(), r.sellerSku(), r.title(), r.currency(), r.oldValue(), r.newValue(),
-                    null, status, message));
-            history.add(change(batchNo, l, store, PriceChangeType.STOCK, r.oldValue(), r.newValue(), null, PriceChangeSource.BATCH, status, message, null,
-                    operator));
+                    null, rowStatus, rowMessage));
+            history.add(change(batchNo, l, store, PriceChangeType.STOCK, r.oldValue(), r.newValue(), null, PriceChangeSource.BATCH, rowStatus, rowMessage,
+                    null, operator));
         }
-        PriceChangeStatus finalStatus = status;
         transactionTemplate.executeWithoutResult(s -> {
-            if (finalStatus != PriceChangeStatus.FAILED) {
-                LocalDateTime now = LocalDateTime.now();
-                for (PublishViews.ChangeRow r : out) {
+            LocalDateTime now = LocalDateTime.now();
+            for (PublishViews.ChangeRow r : out) {
+                if (r.status() != PriceChangeStatus.FAILED) {
                     listingMapper.update(Wrappers.<EcomListing>lambdaUpdate().set(EcomListing::getPlatformQty, r.newValue())
                             .set(lock, EcomListing::getStockLocked, 1)
-                            .set(finalStatus == PriceChangeStatus.SUCCESS, EcomListing::getLastPushedQty, r.newValue())
-                            .set(finalStatus == PriceChangeStatus.SUCCESS, EcomListing::getLastPushedTime, now)
+                            .set(r.status() == PriceChangeStatus.SUCCESS, EcomListing::getLastPushedQty, r.newValue())
+                            .set(r.status() == PriceChangeStatus.SUCCESS, EcomListing::getLastPushedTime, now)
                             .eq(EcomListing::getId, r.listingId()));
                 }
             }

@@ -54,6 +54,8 @@ public class EcomListingSyncService {
 
     /** 每次调用平台回传库存接口的 SKU 数 */
     static final int PUSH_BATCH = 50;
+    /** 一次回传中整批报错时最多拆分的次数 */
+    private static final int MAX_SPLITS = 30;
     /** 一次查询在线商品的 SKU 数 */
     private static final int QUERY_BATCH = 500;
 
@@ -307,34 +309,12 @@ public class EcomListingSyncService {
             }
             return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, 0, null);
         }
-        int pushed = 0;
-        String error = null;
-        for (int i = 0; i < changed.size(); i += PUSH_BATCH) {
-            List<EcomListing> batch = changed.subList(i, Math.min(changed.size(), i + PUSH_BATCH));
-            List<InventoryUpdate> updates = batch.stream()
-                    .map(EcomListingSyncService::inventoryUpdate).toList();
-            try {
-                connector.pushInventory(ctx, updates);
-            } catch (RuntimeException e) {
-                if (!(e instanceof BizException)) {
-                    log.warn("Inventory push failed for store {}", store.getCode(), e);
-                }
-                error = error == null ? String.valueOf(e.getMessage()) : error;
-                if (EcomSyncService.transientError(e)) {
-                    break;
-                }
-                continue;
-            }
-            LocalDateTime now = LocalDateTime.now();
-            List<EcomListing> marks = batch.stream().map(l -> {
-                EcomListing m = new EcomListing();
-                m.setId(l.getId());
-                m.setLastPushedQty(l.getPlatformQty());
-                return m;
-            }).toList();
-            channelMapper.updatePushed(marks, now);
-            pushed += batch.size();
+        PushRun run = new PushRun(ctx, connector);
+        for (int i = 0; i < changed.size() && !run.stopped; i += PUSH_BATCH) {
+            pushBatch(run, changed.subList(i, Math.min(changed.size(), i + PUSH_BATCH)));
         }
+        int pushed = run.pushed;
+        String error = run.error();
         if (error != null) {
             String msg = pushed == 0 ? error : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.pushPartial", pushed, error);
             storeService.markSyncMessage(store.getId(), msg);
@@ -343,6 +323,66 @@ public class EcomListingSyncService {
         }
         syncService.writeLog(store.getId(), SyncType.INVENTORY_PUSH, trigger, start, true, candidates.size(), 0, pushed, null);
         return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, pushed, null);
+    }
+
+    /** 一个店铺一次回传的进度 */
+    private static final class PushRun {
+        private final ConnectorContext ctx;
+        private final ChannelConnector connector;
+        /** 失败的 SKU → 原因 */
+        private final Map<String, String> failures = new LinkedHashMap<>();
+        private int pushed;
+        private int splits;
+        /** 授权失效、限流、网络错误：其余批次也会失败，不再继续 */
+        private boolean stopped;
+
+        PushRun(ConnectorContext ctx, ChannelConnector connector) {
+            this.ctx = ctx;
+            this.connector = connector;
+        }
+
+        String error() {
+            return failures.isEmpty() ? null : failures.size() + " SKU: " + failures.entrySet().stream().limit(3)
+                    .map(e -> e.getKey() + " " + e.getValue()).collect(Collectors.joining("; "));
+        }
+    }
+
+    /**
+     * 回传一批并记水位：连接器返回失败的 SKU 时其余的记为成功；整批报错时对半拆分重试，找出失败的 SKU，
+     * 一个 SKU 有问题不影响其他（拆分次数有上限，避免全部失败时反复调用接口）
+     */
+    private void pushBatch(PushRun run, List<EcomListing> batch) {
+        Map<String, String> failed;
+        try {
+            failed = run.connector.pushInventoryBatch(run.ctx, batch.stream().map(EcomListingSyncService::inventoryUpdate).toList()).failures();
+        } catch (RuntimeException e) {
+            if (!(e instanceof BizException)) {
+                log.warn("Inventory push failed for store {}", run.ctx.store().getCode(), e);
+            }
+            run.stopped = EcomSyncService.transientError(e);
+            if (!run.stopped && batch.size() > 1 && run.splits < MAX_SPLITS) {
+                run.splits++;
+                int half = batch.size() / 2;
+                pushBatch(run, batch.subList(0, half));
+                if (!run.stopped) {
+                    pushBatch(run, batch.subList(half, batch.size()));
+                }
+                return;
+            }
+            batch.forEach(l -> run.failures.put(l.getSellerSku(), String.valueOf(e.getMessage())));
+            return;
+        }
+        run.failures.putAll(failed);
+        List<EcomListing> marks = batch.stream().filter(l -> !failed.containsKey(l.getSellerSku())).map(l -> {
+            EcomListing m = new EcomListing();
+            m.setId(l.getId());
+            m.setLastPushedQty(l.getPlatformQty());
+            return m;
+        }).toList();
+        if (!marks.isEmpty()) {
+            channelMapper.updatePushed(marks, LocalDateTime.now());
+            run.pushed += marks.size();
+        }
     }
 
     /**

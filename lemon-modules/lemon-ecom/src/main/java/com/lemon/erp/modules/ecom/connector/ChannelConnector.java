@@ -88,6 +88,15 @@ public interface ChannelConnector {
         throw new BizException("ecom.error.connectorNoCapability", platform().name(), ConnectorCapability.INVENTORY_PUSH.name());
     }
 
+    /**
+     * 回传可售库存并返回平台拒绝的 SKU（框架调用这个方法）。平台逐个返回结果的连接器应覆盖它：把失败的 SKU 放在结果中，
+     * 不抛异常；授权失效、限流、网络错误仍然抛出。默认调用 {@link #pushInventory}，抛出异常表示整批失败（框架会拆分重试找出失败的 SKU）
+     */
+    default InventoryPushResult pushInventoryBatch(ConnectorContext ctx, List<InventoryUpdate> updates) {
+        pushInventory(ctx, updates);
+        return InventoryPushResult.ok();
+    }
+
     /** 拉取在线商品，能力 LISTINGS */
     default List<ListingDraft> fetchListings(ConnectorContext ctx) {
         throw new BizException("ecom.error.connectorNoCapability", platform().name(), ConnectorCapability.LISTINGS.name());
