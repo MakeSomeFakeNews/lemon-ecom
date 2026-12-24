@@ -13,7 +13,12 @@ import com.lemon.erp.modules.ecom.entity.EcomReturn;
 import com.lemon.erp.modules.ecom.entity.EcomReturnItem;
 import com.lemon.erp.modules.ecom.model.EcomReturnStatus;
 import com.lemon.erp.modules.ecom.model.ReturnType;
+import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
+import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
+import com.lemon.erp.modules.ecom.owh.entity.EcomOwhOutbound;
+import com.lemon.erp.modules.ecom.owh.model.OwhOutboundStatus;
+import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhOutboundMapper;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.ReturnCreateRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhViews.SyncResult;
 import com.lemon.erp.modules.ecom.owh.entity.EcomOwhAccount;
@@ -70,6 +75,7 @@ public class EcomOwhReturnService {
     private final EcomOwhDiffService diffService;
     private final com.lemon.erp.modules.ecom.mapper.EcomReturnItemMapper ecomReturnItemMapper;
     private final EcomOwhSupport support;
+    private final EcomOwhOutboundMapper outboundMapper;
     private final EcomReturnService ecomReturnService;
     private final EcomOrderService orderService;
     private final WmsStockDocService stockDocService;
@@ -229,8 +235,19 @@ public class EcomOwhReturnService {
         try {
             EcomReturn er = ecomReturnService.detail(r.getEcomReturnId());
             List<OwhData.Line> lines = r.getItems().stream().map(it -> new OwhData.Line(it.getSku(), it.getMaterialName(), it.getQty())).toList();
-            String no = support.connector(a.getProvider()).createReturn(support.context(a), new OwhData.ReturnDraft(r.getReturnNo(), m.getOwhCode(),
-                    r.getPlatformOrderNo(), r.getCarrier(), r.getTrackingNo(), er.getBuyerName(), m.getCountry(), lines, r.getRemark()));
+            // 原出库单：该账号已发货的那张；寄件人为订单的收件人
+            String outboundNo = outboundMapper.selectByOrderId(er.getOrderId()).stream()
+                    .filter(o -> o.getAccountId().equals(a.getId()) && o.getStatus() == OwhOutboundStatus.SHIPPED).map(EcomOwhOutbound::getOwhOrderNo)
+                    .findFirst().orElse(null);
+            EcomOrder order = orderService.getForReturn(er.getOrderId());
+            OwhData.Receiver sender = new OwhData.Receiver(order.getShipName(), order.getShipPhone(), order.getBuyerEmail(), order.getShipCountry(),
+                    order.getShipState(), order.getShipCity(), order.getShipPostcode(), order.getShipAddress());
+            OwhData.ReturnDraft draft = new OwhData.ReturnDraft(r.getReturnNo(), m.getOwhCode(), outboundNo, r.getPlatformOrderNo(), r.getCarrier(),
+                    r.getTrackingNo(), sender, lines, r.getRemark());
+            OwhConnector connector = support.connector(a.getProvider());
+            OwhContext ctx = support.context(a);
+            String no = EcomOwhSupport.createOnce(r.getErrorMsg() != null, () -> connector.findReturn(ctx, draft.refNo()),
+                    () -> connector.createReturn(ctx, draft), x -> x);
             markPushed(id, no);
         } catch (BizException e) {
             recordError(id, e.getMessage());

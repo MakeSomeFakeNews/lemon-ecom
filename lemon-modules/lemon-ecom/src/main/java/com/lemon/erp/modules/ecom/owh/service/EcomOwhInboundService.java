@@ -11,6 +11,8 @@ import com.lemon.erp.modules.ecom.entity.EcomInboundBox;
 import com.lemon.erp.modules.ecom.entity.EcomInboundBoxItem;
 import com.lemon.erp.modules.ecom.entity.EcomInboundItem;
 import com.lemon.erp.modules.ecom.model.InboundStatus;
+import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
+import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.BoxRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.InboundCreateRequest;
@@ -393,7 +395,10 @@ public class EcomOwhInboundService {
             }
             OwhData.InboundDraft draft = new OwhData.InboundDraft(i.getInboundNo(), i.getOwhCode(), i.getTransportMode(), i.getCarrier(), i.getTrackingNo(),
                     i.getEtaDate(), boxes, i.getRemark());
-            String no = support.connector(a.getProvider()).createInbound(support.context(a), draft);
+            OwhConnector connector = support.connector(a.getProvider());
+            OwhContext ctx = support.context(a);
+            String no = EcomOwhSupport.createOnce(i.getErrorMsg() != null, () -> connector.findInbound(ctx, draft.refNo()),
+                    () -> connector.createInbound(ctx, draft), x -> x);
             transactionTemplate.executeWithoutResult(s -> {
                 EcomOwhInbound locked = inboundMapper.selectForUpdate(id);
                 if (locked.getStatus() != OwhInboundStatus.DRAFT) {

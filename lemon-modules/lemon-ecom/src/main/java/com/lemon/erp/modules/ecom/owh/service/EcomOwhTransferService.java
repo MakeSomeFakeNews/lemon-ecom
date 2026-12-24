@@ -6,6 +6,8 @@ import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.common.util.Decimals;
+import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
+import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.InboundCreateRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.TransferLine;
@@ -196,7 +198,10 @@ public class EcomOwhTransferService {
             List<OwhData.Line> lines = t.getItems().stream().map(it -> new OwhData.Line(skus.get(it.getMaterialId()), it.getMaterialName(), it.getQty())).toList();
             OwhData.OutboundDraft draft = new OwhData.OutboundDraft(t.getTransferNo(), from.getOwhCode(), t.getProductCode(), destination(t), lines, null,
                     null, null, t.getRemark());
-            OwhData.OutboundResult r = support.connector(a.getProvider()).createTransferOut(support.context(a), draft);
+            OwhConnector connector = support.connector(a.getProvider());
+            OwhContext ctx = support.context(a);
+            OwhData.OutboundResult r = EcomOwhSupport.createOnce(t.getErrorMsg() != null, () -> connector.findOutbound(ctx, draft.refNo()),
+                    () -> connector.createTransferOut(ctx, draft), no -> new OwhData.OutboundResult(no, null, null, null));
             markPushed(id, r.owhOrderNo());
             return OwhTransferStatus.OUT_PUSHED;
         } catch (BizException e) {

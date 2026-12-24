@@ -20,8 +20,9 @@ import java.util.Map;
  * 返回 {@code {"result":"1","msg":"...","errors":[...],"data":{...}}}，result 为 1 时成功。
  * <ul>
  *   <li>下单 ds.xms.order.create（v1.1.0，直发委托单 business_type=BDS）：返回 4PX 单号 4px_tracking_no、委托单号 ds_consignment_no、
- *   尾程跟踪号 logistics_channel_no（有尾程号时作为运单号）</li>
- *   <li>面单 ds.xms.label.get（v1.1.0，PDF，100 × 100）：返回面单地址 label_url_info.logistics_label，再下载 PDF</li>
+ *   尾程跟踪号 logistics_channel_no（有尾程号时作为运单号；没有时表示正在异步取号，下单后立即查询一次，仍没有时用 4PX 单号）</li>
+ *   <li>查询 ds.xms.order.get（v1.1.0，按单号或客户单号），用于补取尾程号、下单超时后确认是否已下单（consignment_status = X 为已关闭）</li>
+ *   <li>面单 ds.xms.label.get（v1.1.0，PDF）：返回面单地址 label_url_info.logistics_label，再下载 PDF</li>
  *   <li>取消 ds.xms.order.cancel（v1.0.0）</li>
  *   <li>轨迹 tr.order.tracking.get（v1.0.0）：trackingList 的 occurDatetime / occurLocation / trackingContent；状态按最新一条描述归一
  *       （{@link TrackStatusNormalizer}），4PX 的轨迹节点代码（businessLinkCode）需用真实账号核对后再映射</li>
@@ -70,6 +71,8 @@ public class FourPxConnector implements CarrierConnector {
         body.put("duty_type", "U");
         body.put("cargo_type", "5");
         body.put("logistics_service_info", Map.of("logistics_product_code", ctx.requireService()));
+        // 无法派送时等待客户指令，不自动销毁
+        body.put("return_info", Map.of("is_return_on_domestic", "U", "is_return_on_oversea", "U"));
         Map<String, Object> parcel = new LinkedHashMap<>();
         parcel.put("weight", s.weightKg().multiply(BigDecimal.valueOf(1000)).setScale(0, RoundingMode.CEILING).intValue());
         parcel.put("parcel_value", s.totalValue().setScale(2, RoundingMode.HALF_UP));
@@ -125,8 +128,43 @@ public class FourPxConnector implements CarrierConnector {
         recipient.put("street", r.address());
         body.put("recipient_info", recipient);
         body.put("deliver_type_info", Map.of("deliver_type", "1"));
+        body.put("deliver_to_recipient_info", Map.of("deliver_type", "HOME_DELIVERY"));
 
         JsonNode data = call(ctx, "ds.xms.order.create", "1.1.0", body);
+        CarrierWaybill wb = waybill(data);
+        if (StringUtils.hasText(CarrierHttp.text(data, "logistics_channel_no"))) {
+            return wb;
+        }
+        try {
+            CarrierWaybill latest = findOrder(ctx, s.refNo());
+            return latest == null ? wb : latest;
+        } catch (BizException e) {
+            // 已下单成功，查不到尾程号时先用 4PX 单号
+            return wb;
+        }
+    }
+
+    @Override
+    public CarrierWaybill findOrder(CarrierContext ctx, String refNo) {
+        JsonNode data;
+        try {
+            data = call(ctx, "ds.xms.order.get", "1.1.0", Map.of("request_no", refNo));
+        } catch (BizException e) {
+            if ("ecom.error.ops.carrierRejected".equals(e.getMessageKey())) {
+                return null;
+            }
+            throw e;
+        }
+        for (JsonNode n : data.isArray() ? data : CarrierHttp.MAPPER.createArrayNode().add(data)) {
+            JsonNode info = n.path("consignment_info");
+            if (refNo.equals(CarrierHttp.text(info, "ref_no")) && !"X".equals(CarrierHttp.text(info, "consignment_status"))) {
+                return waybill(info);
+            }
+        }
+        return null;
+    }
+
+    private static CarrierWaybill waybill(JsonNode data) {
         String fourPxNo = CarrierHttp.text(data, "4px_tracking_no");
         String consignment = CarrierHttp.text(data, "ds_consignment_no");
         String channelNo = CarrierHttp.text(data, "logistics_channel_no");
@@ -143,7 +181,6 @@ public class FourPxConnector implements CarrierConnector {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("request_no", waybill.carrierOrderNo());
         body.put("response_label_format", "PDF");
-        body.put("label_size", "label_100x100");
         body.put("is_print_declaration_list", "N");
         body.put("is_print_customer_weight", "N");
         JsonNode data = call(ctx, "ds.xms.label.get", "1.1.0", body);

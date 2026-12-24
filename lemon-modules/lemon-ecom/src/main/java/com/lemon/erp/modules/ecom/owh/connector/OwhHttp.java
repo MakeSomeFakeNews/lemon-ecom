@@ -15,11 +15,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * 海外仓接口的 HTTP 工具：JSON 请求；超时、非 2xx、非 JSON 响应转为业务异常（带服务商返回的前 300 个字符）；以及读取 JSON 字段的辅助方法
@@ -30,6 +34,9 @@ public final class OwhHttp {
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
+    /** 国内服务商返回的时间按北京时间 */
+    public static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final Pattern EPOCH = Pattern.compile("^\\d{10}(\\d{3})?$");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private OwhHttp() {
@@ -97,12 +104,39 @@ public final class OwhHttp {
         return MAPPER.createArrayNode();
     }
 
-    /** 解析 yyyy-MM-dd[ HH:mm:ss] / ISO 时间，无法识别时为 null */
+    /** 是否服务商明确拒绝（不是网络错误、HTTP 错误） */
+    public static boolean isRejected(BizException e) {
+        return "ecom.error.owh.rejected".equals(e.getMessageKey());
+    }
+
+    /** 服务商明确返回失败（查不到）时为 null；网络错误等照常抛出 */
+    static String nullIfRejected(Supplier<String> query) {
+        try {
+            return query.get();
+        } catch (BizException e) {
+            if (isRejected(e)) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    /** 北京时间 → 服务器时区，无法识别时为 null */
+    public static LocalDateTime beijing(String s) {
+        LocalDateTime t = dateTime(s);
+        return t == null || EPOCH.matcher(s.trim()).matches() ? t : t.atZone(BEIJING).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    /** 解析 yyyy-MM-dd[ HH:mm:ss] / ISO 时间 / 10、13 位时间戳，无法识别时为 null */
     public static LocalDateTime dateTime(String s) {
         if (!StringUtils.hasText(s)) {
             return null;
         }
         String v = s.trim();
+        if (EPOCH.matcher(v).matches()) {
+            long n = Long.parseLong(v);
+            return LocalDateTime.ofInstant(v.length() == 10 ? Instant.ofEpochSecond(n) : Instant.ofEpochMilli(n), ZoneId.systemDefault());
+        }
         try {
             if (v.length() == 10) {
                 return LocalDate.parse(v).atStartOfDay();
