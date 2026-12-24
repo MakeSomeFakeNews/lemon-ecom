@@ -29,7 +29,7 @@
 - **权限**：接口级 `@PreAuthorize`、按钮级 `v-perm`、菜单动态路由；修改角色/菜单后立即生效
 - **登录会话**：JWT + 服务端会话，退出登录、强制下线、停用用户、重置密码后 token 立即失效
 - **多语言**：简体中文 / 英文，界面、菜单、字典、后端提示、打印按语言显示，一键切换（见「多语言」）
-- **小程序**：微信小程序（`lemon-mp`）——审批、消息、通知公告、工作台、商品速查、快速开单 / 快速入库、单据草稿、库存查询与扫码作业，微信绑定已有账号后免密登录（见「小程序」）
+- **小程序**：微信小程序（`lemon-mp`）——经营数据、平台订单、扫描发货、头程签收、退货退款、审批、消息、通知公告、工作台、商品速查、快速开单 / 快速入库、单据草稿、库存查询与扫码作业，微信绑定已有账号后免密登录（见「小程序」）
 - **界面**：多标签页、面包屑、全屏、固定页头且只有表格滚动、表格列设置/密度、字典标签、图标选择器；**界面设置**（顶栏「界面设置」按钮）：浅色 / 深色 / 跟随系统、主题色（预设色块或自定义取色）、四种布局（顶部模块 + 侧边菜单、侧边菜单、顶部菜单、双栏）、多标签页开关、紧凑模式、界面语言，每个用户一份保存在服务端，换浏览器 / 设备登录后恢复
 
 ## 快速开始
@@ -1343,20 +1343,25 @@ const ai = useAiPrefill('supplier', (data) => drawer.openCreate(data), () => dra
 
 ## 小程序
 
-`lemon-mp` 是 uni-app（Vue 3）项目，编译为微信小程序，只放随时随地、操作轻、能用上手机能力（扫码、拨号、振动）的功能，接口与 Web 端共用。功能取舍、开发命令和前端约定见 [lemon-mp/README.md](../lemon-mp/README.md)。
+`lemon-mp` 是 uni-app（Vue 3）项目，编译为微信小程序，只放随时随地、操作轻、能用上手机能力（扫码、拨号、振动）的功能，接口与 Web 端共用。功能取舍、开发命令、设计规范和前端约定见 [lemon-mp/README.md](../lemon-mp/README.md)。
 
 | 功能区 | 页面 | 后端接口 | 入口权限 |
 | --- | --- | --- | --- |
 | 审批 | 底部导航「审批」：待办 / 已办 / 我发起的 / 抄送我的；详情（业务信息或表单字段、审批记录），同意、拒绝、转交、撤回；发起申请（按设计器表单渲染，支持全部字段类型） | `/workflow/task/*`、`/workflow/instance/*`、`/workflow/copy`、`/workflow/start/*`、`/workflow/identity/users` | `wf:task:todo` / `wf:task:done` / `wf:instance:mine` / `wf:copy:list`；发起 `wf:start:list` |
-| 工作台、消息 | 经营概览、首页待办（点击按链接转到小程序页面，没有对应页面的提示在电脑端处理）、功能入口；站内消息与未读数；通知公告（工作台入口、消息页的未读公告提示，列表与详情，`pkg-notice`，正文用 `rich-text` 显示，附件下载后打开） | `/dashboard/business`、`/dashboard/todos`、`/system/message/*`、`/system/notice/my*` | 登录即可 |
+| 电商（`pkg-ecom`） | 经营数据（区间指标、实时销量、趋势、店铺 / SKU 排行、平台占比）；平台订单列表与详情（审核、挂起 / 取消挂起、备注、重新回传发货）；扫描发货；头程货件与签收；退货退款的收货与退款 | `/ecom/dashboard/*`、`/ecom/report/trend`、`/ecom/order/*`、`/ecom/package/scan`、`/ecom/inbound/*`、`/ecom/return/*` | `ecom:dashboard:list`（排行还要 `ecom:report:list`）、`ecom:order:list`、`ecom:package:ship`、`ecom:inbound:list`、`ecom:return:list`，操作按钮的权限与 Web 端相同 |
+| 工作台、消息 | 今日 / 昨日 / 本月销售概览（`ecom:dashboard:list`）、经营概览、首页待办（点击按链接转到小程序页面，没有对应页面的提示在电脑端处理）、功能入口；站内消息与未读数；通知公告（工作台入口、消息页的未读公告提示，列表与详情，`pkg-notice`，正文用 `rich-text` 显示，附件下载后打开） | `/dashboard/business`、`/dashboard/todos`、`/system/message/*`、`/system/notice/my*` | 登录即可 |
 | 销售 | 快速开单（销售出库直接开单）；商品速查（库存与价格、图片、库存分布、售价 / 进价历史）；单据草稿（销售出库、采购入库草稿的审核记账、删除） | 快速开单 `/scm/salesOut`、`/scm/pricing/default`、`/scm/pricing/reference`、`/wms/material/{id}/units`；单据草稿 `/scm/{salesOut,purchaseIn}/drafts/*`；商品速查 `/scm/quick-lookup/*`、`/profile/settings/quickLookup` | 快速开单 `scm:salesOut:add`（且业务参数 `scm.directDoc.enabled` 开启）；商品速查 `scm:quickLookup:list`；单据草稿 `scm:salesOut:list` / `scm:purchaseIn:list`（且业务参数 `scm.tradeDoc.draft` 开启），审核 `scm:{kind}:post`、删除 `scm:{kind}:add` |
 | 扫码作业 | 库存查询（有 `wms:stock:cost` 时显示均价、库存金额）与经营历史（`/wms/stock/history`）、扫码收货、快速入库（采购入库直接开单）、上架、盘点（与 Web 端移动作业 `/m` 逻辑一致，盘盈行可填成本价） | `/wms/*`、`/scm/purchaseIn`、`/scm/supplier/options` | `wms:stock:list`、`scm:purchaseIn:add`（快速入库还要业务参数 `scm.directDoc.enabled` 开启）、`wms:transfer:add`、`wms:check:edit` |
 
-入口在 `src/config/entries/<区>.js` 中登记（`approval`、`notice`、`wms`），按权限、业务参数显示；首页待办、消息中的链接按登记的 Web 端路由前缀转到小程序页面。
+入口在 `src/config/entries/<区>.js` 中登记（`ecom`、`approval`、`notice`、`wms`），图标颜色按分组统一；按权限、业务参数显示；首页待办、消息中的链接按登记的 Web 端路由前缀转到小程序页面。
 
 **快速开单**（`pkg-wms/sale`）：与 Web 端销售出库「直接开单」相同的接口和规则（隐式订单、信用额度、整单优惠分摊、应收、成本都由后端处理）。选客户、仓库（记住上次选择）、业务员（默认客户负责人，没有时为制单人），扫码（物料条码 / 包装条码按换算比例累加）或搜索商品，单价按 `/scm/pricing/default` 带出并显示价格来源，可选发票类型（业务字典 `scm_invoice_kind`，选择后明细税率统一调整为该税率，每行可再修改税率），新明细的税率为发票类型的税率，没有时为业务参数「默认税率」；「价格参考」只取 `/scm/pricing/reference` 的销售历史（该客户的历史售价、全部客户的最近售价，点击使用）；每行按先到期先出自动选择库位批次（可改），序列号物料扫描序列号；物料有辅助单位时每行可选录入单位（`/wms/material/{id}/units`，扫包装条码新增的行默认该包装单位，序列号物料只按基本单位），数量、单价按所选单位录入，默认价、价格参考、库存比较和提交都折算为基本单位（基本数量 = 数量 × 换算率，基本单价 = 单价 ÷ 换算率，行金额按基本数量 × 基本单价显示，与后端一致），`unitName` 透传到隐式订单明细；业务参数 `scm.salesOut.lineWarehouse` 开启时每行可另选仓库（默认同表头，库位批次按本行仓库加载，只在与表头不同时提交）；整单优惠可直接录入或抹分 / 抹角 / 抹元；可填写运费（`pkg-wms/sale/SaleFreight.vue`，与 Web 端销售出库相同：本公司承担 / 代垫运费，现付选付款账户 `/fin/account/options` + `/fin/account/scopes`，月结选承运商 `/scm/supplier/carrier-options`）。工作台入口登记了 `rule: 'scm.directDoc.enabled'`：小程序的入口可按布尔型业务参数隐藏（`store/bizRules.js` 读取 `/system/biz-rule/values`，只能读后端 `publicKeys` 声明的参数），页面打开时再检查一次。审批详情中整单优惠类变量（`wholeDiscount*`）全部为 0 时不显示。
 
-**商品速查**（`pkg-wms/lookup`）：接口、价格权限、个人设置与 Web 端「商品速查」相同（见供应链「商品速查」）。顶部搜索框输入名称 / 规格 / 简拼（防抖搜索、触底加载），右上「价格 ▾」打开查询价格设置（`LookupSettingSheet`，按进货类 / 成本 / 销售类分组，没有权限的置灰）。小程序没有双击，交互改为：点击商品描述看商品图片（`LookupImageSheet`，列表中显示主图缩略图，点击放大）、点击库存看各仓库 / 批次（`LookupStockSheet`，有 `wms:stock:list` 时可转到经营历史）、点击价格看历史参考（`LookupPriceSheet`，售价 / 进价分段按权限显示，底部【更多交易历史】`lookup/trades`、【更多内容】`lookup/reference`），长按一行弹出全部联查（含售价、进价历史和经营历史）。**语音输入**：小程序没有内置语音识别 API，默认使用输入法的语音输入（微信键盘、系统输入法的麦克风，无需配置）；需要「按住说话」时接入微信官方「同声传译」插件（`pkg-wms/lookup/voice.js`，在小程序后台添加插件并在 `pages.json` 的 pkg-wms 分包声明 `plugins.WechatSI` 后自动出现按钮，见 lemon-mp/README.md；未添加就声明会导致无法编译，所以默认不声明）。
+**商品速查**（`pkg-wms/lookup`）：接口、价格权限、个人设置与 Web 端「商品速查」相同（见供应链「商品速查」）。顶部搜索框输入名称 / 规格 / 简拼（防抖搜索、触底加载），「显示价格」打开查询价格设置（`LookupSettingSheet`，按进货类 / 成本 / 销售类分组，没有权限的置灰）。每个商品有「库存」「价格」两块，点击打开同一个详情弹层（`LookupDetailSheet`）并定位到对应分段：库存（各仓库 / 批次，有 `wms:stock:list` 时可转到经营历史）、售价 / 进价（历史参考，按权限显示，可进入交易历史 `lookup/trades`、价格参考 `lookup/reference`）、图片（点击放大）。**语音输入**：小程序没有内置语音识别 API，默认使用输入法的语音输入（微信键盘、系统输入法的麦克风，无需配置）；需要「按住说话」时接入微信官方「同声传译」插件（`pkg-wms/lookup/voice.js`，在小程序后台添加插件并在 `pages.json` 的 pkg-wms 分包声明 `plugins.WechatSI` 后自动出现按钮，见 lemon-mp/README.md；未添加就声明会导致无法编译，所以默认不声明）。
+
+**扫描发货**（`pkg-ecom/scan-ship`）：摄像头连续扫描或扫码枪 / 手工输入，扫到即调用 `/ecom/package/scan` 发货，不再二次确认。处理中扫到的码排队依次提交，本次已发货的码不重复提交；网络中断、结果不明时提示再扫一次，由后端返回是否已发货。发货要等平台回传，请求超时放宽到 45 秒（`utils/request.js` 的 `timeout`）。
+
+**盘点**：没有扫描库位就扫商品，而该商品的账面库存都在具体库位上时，提示先扫库位，避免记成「未指定库位」的盘盈；账面没有库位的商品不受影响。
 
 **手机开单的保存、草稿与打印**：快速开单、快速入库、扫码收货的保存按钮统一由 `pkg-wms/tradeSave.js` 决定（与 Web 端出入库表单一致）：业务参数「进销存单据先存草稿」关闭时只有「保存」（保存即审核）；开启且有审核权限（`scm:{kind}:post`）时为「存草稿」+「保存并审核」，没有审核权限只有「存草稿」。**快速入库**（`pkg-wms/purchase`）：采购入库直接开单（`POST /scm/purchaseIn`，`orderId` 为空 + 供应商 `partnerId`），选供应商（`/scm/supplier/options` 分页搜索）、仓库（记住上次选择）、发票类型、入库日期，扫码 / 搜索商品（扫库位条码设为当前库位），含税单价按 `/scm/pricing/default`（`kind=PURCHASE`：供货价 → 最近进价 → 参考成本价）带出，可选辅助单位（折算规则同快速开单，复用 `pkg-wms/sale/lines.js`），批次物料必须填批次号（可填有效期），序列号物料扫描序列号，库位不选时保存前按上架策略推荐（`fillPutaway`）。**单据草稿**（`pkg-wms/draft`）：分段列出销售出库 / 采购入库的草稿（按列表权限显示分段，可按单据号搜索），详情显示表头和明细，「审核记账」调用 `POST /scm/{kind}/drafts/{id}/post`、「删除」调用 `DELETE /scm/{kind}/drafts/{id}`。**打印 / 分享 PDF**（`pkg-wms/print.js`）：保存并审核、草稿审核成功后询问是否打印（需要 `scm:{kind}:list` 读取单据详情）；按 Web 端 `TradeDocDetail` 的打印内容组装单据（匹配键取 Web 端语言包 `zh-CN/print.js` 的打印名称，显示名称按界面语言），套用打印模板（`/system/print-template`，隐藏 / 排序 / 改名 / 纸张；上传了 JRXML 的由后端按 JRXML）。**打印格式**与 Web 端一致：读取 `/system/print-template/formats`，该单据只有一份启用的格式时直接按它生成，有多份时先用 action sheet 选择（上次使用的格式排在最前并标注「上次使用」，没有时为默认格式；微信 action sheet 最多 6 项，超过时每页 5 项加「更多格式…」），选择保存在个人设置 `printFormats`（与 Web 端共用），按所选格式的配置组装并在请求中带 `formatId`（后端取该格式的 JRXML）；没有保存过格式的单据按默认版式。调用 `POST /system/print/pdf` 生成 PDF，写入 `wx.env.USER_DATA_PATH` 后用 `uni.openDocument({ showMenu: true })` 打开，用户在右上角菜单转发或用其他应用打开打印（小程序不能直接连接打印机）；H5 调试时在新窗口打开。采购订单、电商平台订单的手机录入暂未提供（字段多、需审批或由导入 / 同步产生，仍在电脑端），订单入库可用扫码收货。
 
