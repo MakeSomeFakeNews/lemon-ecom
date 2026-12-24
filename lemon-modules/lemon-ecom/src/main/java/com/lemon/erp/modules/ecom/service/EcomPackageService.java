@@ -32,6 +32,7 @@ import com.lemon.erp.modules.ecom.mapper.EcomOrderMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomPackageItemMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomPackageMapper;
 import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
+import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
@@ -45,8 +46,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.io.ByteArrayOutputStream;
@@ -110,7 +111,7 @@ public class EcomPackageService {
     private final StockReservationService reservationService;
     private final DocNoService docNoService;
     private final FileStorageService fileStorageService;
-    private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
     private final ApplicationEventPublisher eventPublisher;
     private final com.lemon.erp.modules.ecom.owh.service.OwhPackageGuard owhGuard;
     private final EcomOrderLogService logService;
@@ -154,9 +155,36 @@ public class EcomPackageService {
         return activeOf(orderId).stream().findAny().isPresent();
     }
 
-    /** 订单是否有已打单未发货的包裹（内部） */
+    /** 订单是否有已打单（或已推送海外仓）未发货的包裹（内部）：不能直接释放，需要先取消面单 / 海外仓出库单 */
     public boolean hasLabeled(Long orderId) {
-        return activeOf(orderId).stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.LABELED);
+        return activeOf(orderId).stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.LABELED
+                || p.getStatus() == EcomPackageStatus.WAIT_LABEL && owhGuard.pushed(p.getId()));
+    }
+
+    /** 订单修改收件信息后更新它的待打单包裹上的收件人、国家（运费试算用；合并的包裹取第一个订单）（内部） */
+    public void refreshReceiver(EcomOrder o) {
+        for (EcomPackage p : activeOf(o.getId())) {
+            if (p.getStatus() == EcomPackageStatus.WAIT_LABEL
+                    && o.getId().equals(packageOrderIds(p.getId()).stream().min(Comparator.naturalOrder()).orElse(null))) {
+                packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate().set(EcomPackage::getShipName, o.getShipName())
+                        .set(EcomPackage::getShipCountry, o.getShipCountry()).eq(EcomPackage::getId, p.getId()));
+            }
+        }
+    }
+
+    /**
+     * 锁定包裹及其中的订单：先订单（按 ID）、后包裹，与订单侧的加锁顺序一致，避免死锁（事务中调用）
+     */
+    private EcomPackage lockPackage(Long id) {
+        List<Long> orderIds = packageOrderIds(id);
+        if (!orderIds.isEmpty()) {
+            orderMapper.selectByIdsForUpdate(orderIds);
+        }
+        EcomPackage p = packageMapper.selectForUpdate(id);
+        if (p == null) {
+            throw new BizException("ecom.error.ops.packageNotFound");
+        }
+        return p;
     }
 
     private List<EcomPackage> activeOf(Long orderId) {
@@ -183,11 +211,10 @@ public class EcomPackageService {
         if (need.isEmpty()) {
             return List.of();
         }
+        // 锁定物料：不同订单同时审核同一物料时逐个分配，不会都按同一份空闲库存通过
+        reservationService.lockMaterials(need.keySet());
         Map<Long, BigDecimal> free = reservationService.free(warehouseId, need.keySet());
-        Map<Long, BigDecimal> reserved = new HashMap<>();
-        for (Map<String, Object> row : packageMapper.selectReserved(warehouseId, need.keySet(), excludeIds)) {
-            reserved.put(((Number) row.get("materialId")).longValue(), Decimals.nz(dec(row.get("qty"))));
-        }
+        Map<Long, BigDecimal> reserved = reserved(warehouseId, need.keySet(), excludeIds);
         List<String> out = new ArrayList<>();
         need.forEach((m, q) -> {
             BigDecimal avail = Decimals.nz(free.get(m)).subtract(Decimals.nz(reserved.get(m)));
@@ -196,6 +223,32 @@ public class EcomPackageService {
                         Decimals.qty(avail.max(BigDecimal.ZERO)).stripTrailingZeros().toPlainString()));
             }
         });
+        return out;
+    }
+
+    /** 仓库中未发货包裹占用的物料数量：多个店铺共用仓库，按全部店铺统计（不受当前用户的店铺权限限制） */
+    private Map<Long, BigDecimal> reserved(Long warehouseId, Collection<Long> materialIds, Collection<Long> excludeIds) {
+        return byMaterial(EcomStoreScope.unrestricted(() -> packageMapper.selectReserved(warehouseId, materialIds, excludeIds)));
+    }
+
+    private static Map<Long, BigDecimal> byMaterial(List<Map<String, Object>> rows) {
+        Map<Long, BigDecimal> out = new HashMap<>();
+        rows.forEach(row -> out.put(((Number) row.get("materialId")).longValue(), Decimals.nz(dec(row.get("qty")))));
+        return out;
+    }
+
+    /**
+     * 还可以销售的数量（回传平台库存用）：空闲库存 − 未发货包裹占用 − 已下单但还没有分配包裹的自发货订单需求。
+     * 按仓库统计全部店铺的占用，共用库存的店铺一个卖出后其他店铺随之减少
+     */
+    public Map<Long, BigDecimal> sellable(Long warehouseId, Collection<Long> materialIds) {
+        if (materialIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BigDecimal> out = new HashMap<>(reservationService.free(warehouseId, materialIds));
+        reserved(warehouseId, materialIds, List.of()).forEach((m, q) -> out.computeIfPresent(m, (k, v) -> v.subtract(q)));
+        byMaterial(EcomStoreScope.unrestricted(() -> packageMapper.selectUnallocated(warehouseId, materialIds)))
+                .forEach((m, q) -> out.computeIfPresent(m, (k, v) -> v.subtract(q.max(BigDecimal.ZERO))));
         return out;
     }
 
@@ -330,7 +383,9 @@ public class EcomPackageService {
                 .anyMatch(it -> it.getQty().compareTo(Decimals.nz(alloc.get(it.getId()))) > 0);
         EcomLocalStatus st;
         if (pkgs.isEmpty()) {
-            st = EcomLocalStatus.PENDING;
+            // 平台已取消 / 退款的订单，包裹都取消后关闭，不再回到待审核
+            boolean stopped = o.getStatus() == EcomOrderStatus.CANCELLED || o.getStatus() == EcomOrderStatus.REFUNDED;
+            st = stopped && o.getLocalStatus() != EcomLocalStatus.ON_HOLD ? EcomLocalStatus.CLOSED : EcomLocalStatus.PENDING;
         } else if (pkgs.stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.SHIPPED)) {
             boolean allShipped = pkgs.stream().allMatch(p -> p.getStatus() == EcomPackageStatus.SHIPPED);
             st = allShipped && !uncovered ? EcomLocalStatus.SHIPPED : EcomLocalStatus.PARTIAL;
@@ -359,7 +414,7 @@ public class EcomPackageService {
      */
     public void releaseOrder(Long orderId) {
         for (EcomPackage p : activeOf(orderId)) {
-            if (p.getStatus() != EcomPackageStatus.WAIT_LABEL) {
+            if (p.getStatus() != EcomPackageStatus.WAIT_LABEL || owhGuard.pushed(p.getId())) {
                 continue;
             }
             Set<Long> orders = packageItemMapper.selectByPackageIds(List.of(p.getId())).stream().map(EcomPackageItem::getOrderId).collect(Collectors.toSet());
@@ -405,6 +460,7 @@ public class EcomPackageService {
                 if (p.getStatus() != EcomPackageStatus.WAIT_LABEL) {
                     throw new BizException("ecom.error.ops.mergeLabeled", o.getPlatformOrderNo(), p.getPackageNo());
                 }
+                owhGuard.checkCancel(p);
                 if (warehouse != null && !warehouse.equals(p.getWarehouseId())) {
                     throw new BizException("ecom.error.ops.mergeWarehouseDiffers", o.getPlatformOrderNo());
                 }
@@ -462,6 +518,7 @@ public class EcomPackageService {
             if (merged) {
                 throw new BizException("ecom.error.ops.splitMergedPackage", p.getPackageNo());
             }
+            owhGuard.checkCancel(p);
             setStatus(p.getId(), EcomPackageStatus.CANCELLED);
             released.add(p.getId());
         }
@@ -564,23 +621,48 @@ public class EcomPackageService {
         BigDecimal cost = p.getShippingCost() != null ? p.getShippingCost() : logisticsService.estimate(ch, p.getShipCountry(), w);
         String carrierName = StringUtils.hasText(channel.getProvider()) ? channel.getProvider().trim() : connector.info().displayName();
         String error = labelError;
-        transactionTemplate.executeWithoutResult(s -> {
-            EcomPackage locked = packageMapper.selectForUpdate(id);
-            if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL) {
-                throw new BizException("ecom.error.ops.packageStatusNotAllow", locked.getPackageNo());
-            }
-            packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate()
-                    .set(EcomPackage::getChannelId, ch).set(EcomPackage::getCarrier, channel.getCarrier()).set(EcomPackage::getCarrierName, carrierName)
-                    .set(EcomPackage::getCarrierOrderNo, wb.carrierOrderNo()).set(EcomPackage::getTrackingNo, wb.trackingNo())
-                    .set(EcomPackage::getLabelFile, file).set(EcomPackage::getLabelTime, LocalDateTime.now()).set(EcomPackage::getWeight, w)
-                    .set(EcomPackage::getShippingCost, cost).set(EcomPackage::getStatus, EcomPackageStatus.LABELED)
-                    .set(EcomPackage::getErrorMsg, error == null ? null : abbreviate(error))
-                    .eq(EcomPackage::getId, id));
-            orders.forEach(o -> recomputeOrder(o.getId()));
-            logService.log(orderIds(orders), EcomOrderLogAction.LABEL, EcomOrderLogService.text("ecom.log.label", p.getPackageNo(), carrierName,
-                    Objects.toString(wb.trackingNo(), "-")));
-        });
+        try {
+            tx.run(() -> saveLabel(p, channel, ch, w, carrierName, wb, file, cost, error));
+        } catch (RuntimeException e) {
+            // 申请期间包裹被取消，或重复点击已由另一个请求打单：作废刚申请的运单，避免物流商多出一单
+            voidWaybill(connector, ctx, id, wb);
+            throw e;
+        }
         return error == null ? null : Messages.get("ecom.text.ops.labelFetchFailed", error);
+    }
+
+    private void saveLabel(EcomPackage p, EcomLogisticsChannel channel, Long ch, BigDecimal w, String carrierName, CarrierWaybill wb, String file,
+                           BigDecimal cost, String error) {
+        Long id = p.getId();
+        EcomPackage locked = lockPackage(id);
+        if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL) {
+            throw new BizException("ecom.error.ops.packageStatusNotAllow", locked.getPackageNo());
+        }
+        List<EcomOrder> orders = ordersOf(packageItemMapper.selectByPackageIds(List.of(id)));
+        packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate()
+                .set(EcomPackage::getChannelId, ch).set(EcomPackage::getCarrier, channel.getCarrier()).set(EcomPackage::getCarrierName, carrierName)
+                .set(EcomPackage::getCarrierOrderNo, wb.carrierOrderNo()).set(EcomPackage::getTrackingNo, wb.trackingNo())
+                .set(EcomPackage::getLabelFile, file).set(EcomPackage::getLabelTime, LocalDateTime.now()).set(EcomPackage::getWeight, w)
+                .set(EcomPackage::getShippingCost, cost).set(EcomPackage::getStatus, EcomPackageStatus.LABELED)
+                .set(EcomPackage::getErrorMsg, error == null ? null : abbreviate(error))
+                .eq(EcomPackage::getId, id));
+        orders.forEach(o -> recomputeOrder(o.getId()));
+        logService.log(orderIds(orders), EcomOrderLogAction.LABEL, EcomOrderLogService.text("ecom.log.label", p.getPackageNo(), carrierName,
+                Objects.toString(wb.trackingNo(), "-")));
+    }
+
+    /** 作废没有保存到包裹的运单；物流商对同一客户单号返回同一运单（包裹上已保存）时不处理 */
+    private void voidWaybill(CarrierConnector connector, CarrierContext ctx, Long packageId, CarrierWaybill wb) {
+        try {
+            EcomPackage now = packageMapper.selectById(packageId);
+            boolean saved = now != null && now.getStatus() != EcomPackageStatus.CANCELLED && (Objects.equals(now.getCarrierOrderNo(), wb.carrierOrderNo())
+                    || now.getTrackingNo() != null && now.getTrackingNo().equals(wb.trackingNo()));
+            if (!saved) {
+                connector.cancel(ctx, wb);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Voiding unused waybill {} of package {} failed: {}", wb.carrierOrderNo(), packageId, e.getMessage());
+        }
     }
 
     /** 已在物流商下单、面单获取失败的包裹重新获取面单 */
@@ -598,12 +680,9 @@ public class EcomPackageService {
     }
 
     /** 手工填写运单号（渠道没有对接物流商，在物流商后台下单后填写）：包裹为待发货 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void manualTracking(Long id, TrackingRequest req) {
-        EcomPackage p = packageMapper.selectForUpdate(id);
-        if (p == null) {
-            throw new BizException("ecom.error.ops.packageNotFound");
-        }
+        EcomPackage p = lockPackage(id);
         boolean online = p.getStatus() == EcomPackageStatus.LABELED && p.getCarrierOrderNo() != null;
         if (p.getStatus() != EcomPackageStatus.WAIT_LABEL && (p.getStatus() != EcomPackageStatus.LABELED || online)) {
             throw new BizException("ecom.error.ops.packageStatusNotAllow", p.getPackageNo());
@@ -831,10 +910,13 @@ public class EcomPackageService {
         Map<String, String> failures = new LinkedHashMap<>();
         for (Long id : ids) {
             try {
-                transactionTemplate.executeWithoutResult(s -> shipOne(id, shipTime));
-            } catch (BizException e) {
+                tx.run(() -> shipOne(id, shipTime));
+            } catch (RuntimeException e) {
+                if (!(e instanceof BizException)) {
+                    log.warn("Shipping package {} failed", id, e);
+                }
                 EcomPackage p = packageMapper.selectById(id);
-                failures.put(p == null ? String.valueOf(id) : p.getPackageNo(), e.getMessage());
+                failures.put(p == null ? String.valueOf(id) : p.getPackageNo(), String.valueOf(e.getMessage()));
             }
         }
         return failures;
@@ -859,7 +941,7 @@ public class EcomPackageService {
             throw new BizException("ecom.error.ops.scanNotLabeled", first.getPackageNo());
         }
         Long id = p.getId();
-        transactionTemplate.executeWithoutResult(s -> shipOne(id, null));
+        tx.run(() -> shipOne(id, null));
         return detail(id);
     }
 
@@ -868,10 +950,7 @@ public class EcomPackageService {
      * 订单记录运单号并按包裹汇总状态；全部发完的订单平台状态改为已发货，事务提交后回传平台（每个订单分别回传同一运单号）
      */
     private void shipOne(Long id, LocalDateTime shipTime) {
-        EcomPackage p = packageMapper.selectForUpdate(id);
-        if (p == null) {
-            throw new BizException("ecom.error.ops.packageNotFound");
-        }
+        EcomPackage p = lockPackage(id);
         if (p.getStatus() != EcomPackageStatus.LABELED || !StringUtils.hasText(p.getTrackingNo())) {
             throw new BizException(p.getStatus() == EcomPackageStatus.SHIPPED ? "ecom.error.ops.packageShipped" : "ecom.error.ops.packageNotLabeled",
                     p.getPackageNo());
@@ -1011,8 +1090,9 @@ public class EcomPackageService {
             carrierRegistry.require(p.getCarrier()).cancel(logisticsService.carrierContext(channel),
                     new CarrierWaybill(p.getCarrierOrderNo(), p.getTrackingNo(), null));
         }
-        transactionTemplate.executeWithoutResult(s -> {
-            EcomPackage locked = packageMapper.selectForUpdate(id);
+        tx.run(() -> {
+            EcomPackage locked = lockPackage(id);
+            owhGuard.checkCancel(locked);
             if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL && locked.getStatus() != EcomPackageStatus.LABELED) {
                 throw new BizException("ecom.error.ops.packageStatusNotAllow", locked.getPackageNo());
             }

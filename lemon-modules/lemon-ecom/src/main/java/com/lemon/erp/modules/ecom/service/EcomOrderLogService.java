@@ -5,6 +5,7 @@ import com.lemon.erp.framework.security.SecurityUtils;
 import com.lemon.erp.modules.ecom.entity.EcomOrderLog;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderLogMapper;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -27,6 +28,11 @@ public class EcomOrderLogService {
     /** 订单的操作日志（新的在前） */
     public List<EcomOrderLog> list(Long orderId) {
         return logMapper.selectByOrderId(orderId);
+    }
+
+    /** 订单是否有过某个动作 */
+    public boolean has(Long orderId, EcomOrderLogAction action) {
+        return logMapper.exists(Wrappers.<EcomOrderLog>lambdaQuery().eq(EcomOrderLog::getOrderId, orderId).eq(EcomOrderLog::getAction, action));
     }
 
     /** 记录一张订单的动作，content 可为空 */

@@ -23,7 +23,6 @@ import com.lemon.erp.modules.ecom.model.SyncType;
 import com.lemon.erp.modules.wms.entity.WmsMaterial;
 import com.lemon.erp.modules.wms.entity.WmsWarehouse;
 import com.lemon.erp.modules.wms.model.WarehouseType;
-import com.lemon.erp.modules.wms.service.StockReservationService;
 import com.lemon.erp.modules.wms.service.WmsMaterialService;
 import com.lemon.erp.modules.wms.service.WmsWarehouseService;
 import lombok.RequiredArgsConstructor;
@@ -65,7 +64,7 @@ public class EcomListingSyncService {
     private final EcomChannelMapper channelMapper;
     private final WmsMaterialService materialService;
     private final WmsWarehouseService warehouseService;
-    private final StockReservationService reservationService;
+    private final EcomPackageService packageService;
     private final TransactionTemplate transactionTemplate;
     private final EcomBundleService bundleService;
 
@@ -81,7 +80,7 @@ public class EcomListingSyncService {
         List<SyncResult> results = new ArrayList<>();
         for (EcomStore store : storeService.syncable()) {
             if (supports(store, ConnectorCapability.LISTINGS)) {
-                results.add(syncListings(store, EcomSyncService.JOB));
+                results.add(guarded(store, () -> syncListings(store, EcomSyncService.JOB)));
             }
         }
         return results;
@@ -117,7 +116,10 @@ public class EcomListingSyncService {
         int[] counts;
         try {
             counts = transactionTemplate.execute(status -> upsert(store, bySku));
-        } catch (BizException e) {
+        } catch (RuntimeException e) {
+            if (!(e instanceof BizException)) {
+                log.warn("Saving listings failed for store {}", store.getCode(), e);
+            }
             return failed(store, SyncType.LISTINGS, trigger, start, e.getMessage());
         }
         syncService.writeLog(store.getId(), SyncType.LISTINGS, trigger, start, true, bySku.size(), counts[0], counts[1], null);
@@ -269,14 +271,15 @@ public class EcomListingSyncService {
         List<SyncResult> results = new ArrayList<>();
         for (EcomStore store : storeService.inventorySyncable()) {
             if (supports(store, ConnectorCapability.INVENTORY_PUSH)) {
-                results.add(pushInventory(store, EcomSyncService.JOB, false));
+                results.add(guarded(store, () -> pushInventory(store, EcomSyncService.JOB, false)));
             }
         }
         return results;
     }
 
     /**
-     * 可售数 = 默认发货仓的空闲库存（库存 − 冻结 − 已预留，不小于 0）÷ 多件装 − 店铺保留数量，向下取整、不小于 0。
+     * 可售数 = 默认发货仓的空闲库存（库存 − 冻结 − 已预留 − 未发货包裹占用 − 未分配包裹的订单需求，不小于 0）÷ 多件装 − 店铺保留数量，
+     * 向下取整、不小于 0。一批失败时继续回传其余批次（授权、限流、网络错误除外），失败的下次重试。
      * 定时任务没有变化时不写日志，避免每 15 分钟一条
      */
     private SyncResult pushInventory(EcomStore store, String trigger, boolean all) {
@@ -305,6 +308,7 @@ public class EcomListingSyncService {
             return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, 0, null);
         }
         int pushed = 0;
+        String error = null;
         for (int i = 0; i < changed.size(); i += PUSH_BATCH) {
             List<EcomListing> batch = changed.subList(i, Math.min(changed.size(), i + PUSH_BATCH));
             List<InventoryUpdate> updates = batch.stream()
@@ -315,11 +319,11 @@ public class EcomListingSyncService {
                 if (!(e instanceof BizException)) {
                     log.warn("Inventory push failed for store {}", store.getCode(), e);
                 }
-                String msg = pushed == 0 ? e.getMessage()
-                        : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.pushPartial", pushed, e.getMessage());
-                storeService.markSyncMessage(store.getId(), msg);
-                syncService.writeLog(store.getId(), SyncType.INVENTORY_PUSH, trigger, start, false, candidates.size(), 0, pushed, msg);
-                return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, pushed, msg);
+                error = error == null ? String.valueOf(e.getMessage()) : error;
+                if (EcomSyncService.transientError(e)) {
+                    break;
+                }
+                continue;
             }
             LocalDateTime now = LocalDateTime.now();
             List<EcomListing> marks = batch.stream().map(l -> {
@@ -330,6 +334,12 @@ public class EcomListingSyncService {
             }).toList();
             channelMapper.updatePushed(marks, now);
             pushed += batch.size();
+        }
+        if (error != null) {
+            String msg = pushed == 0 ? error : Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.hub.pushPartial", pushed, error);
+            storeService.markSyncMessage(store.getId(), msg);
+            syncService.writeLog(store.getId(), SyncType.INVENTORY_PUSH, trigger, start, false, candidates.size(), 0, pushed, msg);
+            return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, pushed, msg);
         }
         syncService.writeLog(store.getId(), SyncType.INVENTORY_PUSH, trigger, start, true, candidates.size(), 0, pushed, null);
         return new SyncResult(store.getId(), store.getName(), candidates.size(), 0, pushed, null);
@@ -351,7 +361,7 @@ public class EcomListingSyncService {
         Map<Long, List<com.lemon.erp.modules.ecom.dto.BundleComponent>> comps = bundleService.componentsOf(list.stream().map(EcomListing::getId).toList());
         Set<Long> materialIds = comps.values().stream().flatMap(List::stream).map(com.lemon.erp.modules.ecom.dto.BundleComponent::materialId)
                 .collect(Collectors.toSet());
-        Map<Long, BigDecimal> free = materialIds.isEmpty() ? Map.of() : reservationService.free(store.getWarehouseId(), materialIds);
+        Map<Long, BigDecimal> free = packageService.sellable(store.getWarehouseId(), materialIds);
         BigDecimal buffer = Decimals.nz(store.getInventoryBuffer());
         List<EcomListing> out = new ArrayList<>();
         for (EcomListing l : list) {
@@ -388,6 +398,16 @@ public class EcomListingSyncService {
         BigDecimal pack = packQty == null || packQty.signum() <= 0 ? BigDecimal.ONE : packQty;
         BigDecimal qty = f.divide(pack, 0, RoundingMode.DOWN).subtract(Decimals.nz(buffer)).setScale(0, RoundingMode.DOWN);
         return qty.max(BigDecimal.ZERO);
+    }
+
+    /** 定时任务：一个店铺出现意外错误（如授权信息无法解密）不影响其他店铺 */
+    private static SyncResult guarded(EcomStore store, java.util.function.Supplier<SyncResult> action) {
+        try {
+            return action.get();
+        } catch (RuntimeException e) {
+            log.warn("Channel job failed for store {}", store.getCode(), e);
+            return SyncResult.failed(store.getId(), store.getName(), String.valueOf(e.getMessage()));
+        }
     }
 
     private boolean supports(EcomStore store, ConnectorCapability capability) {

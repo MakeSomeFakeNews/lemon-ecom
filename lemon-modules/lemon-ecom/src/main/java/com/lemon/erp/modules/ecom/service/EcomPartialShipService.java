@@ -94,6 +94,28 @@ public class EcomPartialShipService {
         }
     }
 
+    /**
+     * 订单上「重新回传」：多包裹订单在支持部分发货的平台按包裹回传（没有回传成功的包裹，都成功过时全部重传），
+     * 其他情况整单回传
+     */
+    public void retryOrder(Long orderId) {
+        List<EcomPackage> packages = packageMapper.selectByOrderId(orderId).stream().filter(p -> p.getStatus() != EcomPackageStatus.CANCELLED).toList();
+        List<EcomPackage> shipped = packages.stream().filter(p -> p.getStatus() == EcomPackageStatus.SHIPPED).toList();
+        EcomOrder order = orderMapper.selectById(orderId);
+        if (packages.size() <= 1 || shipped.isEmpty() || order == null || !partial(storeService.get(order.getStoreId()))) {
+            syncService.retryShipment(orderId);
+            return;
+        }
+        List<EcomPackage> pending = shipped.stream().filter(p -> !Integer.valueOf(1).equals(p.getShipConfirm())).toList();
+        for (EcomPackage p : pending.isEmpty() ? shipped : pending) {
+            handle(orderId, p.getId(), false, MANUAL, true);
+        }
+    }
+
+    private boolean partial(EcomStore store) {
+        return registry.find(store.getPlatform()).map(c -> c.supports(ConnectorCapability.SHIP_CONFIRM) && c.partialShipment()).orElse(false);
+    }
+
     private void handle(Long orderId, Long packageId, boolean allShipped, String trigger, boolean strict) {
         EcomOrder order = orderMapper.selectById(orderId);
         EcomPackage pkg = packageMapper.selectById(packageId);

@@ -39,6 +39,11 @@ public interface EcomPackageMapper extends BaseMapper<EcomPackage> {
     List<Map<String, Object>> selectReserved(@Param("warehouseId") Long warehouseId, @Param("materialIds") Collection<Long> materialIds,
                                              @Param("excludeIds") Collection<Long> excludeIds);
 
+    /**
+     * 发货仓中已下单、还没有分配到包裹的自发货订单需求（待付款 / 待发货，未审核、挂起、异常、缺货或部分分配）：[{ materialId, qty }]
+     */
+    List<Map<String, Object>> selectUnallocated(@Param("warehouseId") Long warehouseId, @Param("materialIds") Collection<Long> materialIds);
+
     /** 拣货库位：仓库中有可用库存的库位（按区域、拣货顺序、编码排序）：[{ materialId, locationCode, zone, qty }] */
     List<Map<String, Object>> selectPickLocations(@Param("warehouseId") Long warehouseId, @Param("materialIds") Collection<Long> materialIds);
 }

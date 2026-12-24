@@ -59,6 +59,13 @@ public class StockReservationService {
         return map;
     }
 
+    /** 锁定物料（调用方的事务中）：业务模块按空闲库存自行分配时，串行化同一物料的并发分配 */
+    public void lockMaterials(Collection<Long> materialIds) {
+        if (!materialIds.isEmpty()) {
+            materialMapper.lockByIds(materialIds);
+        }
+    }
+
     /** 已预留数量，warehouseId 为空表示全部仓库 */
     public BigDecimal reserved(Long warehouseId, Long materialId) {
         return Decimals.sum(reservationMapper.selectList(Wrappers.<WmsReservation>lambdaQuery()

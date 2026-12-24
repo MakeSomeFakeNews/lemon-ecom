@@ -33,6 +33,7 @@ import com.lemon.erp.modules.ecom.mapper.EcomChannelMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomOrderSyncFailureMapper;
 import com.lemon.erp.modules.ecom.mapper.EcomSyncLogMapper;
+import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderLogAction;
 import com.lemon.erp.modules.ecom.model.StoreAuthStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderType;
@@ -51,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -81,6 +83,7 @@ public class EcomSyncService {
     private final EcomPackageService packageService;
     private final EcomChannelMapper channelMapper;
     private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
     private final EcomOrderLogService orderLogService;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
@@ -263,7 +266,13 @@ public class EcomSyncService {
     public List<SyncResult> syncAll() {
         List<SyncResult> results = new ArrayList<>();
         for (EcomStore store : storeService.orderSyncable()) {
-            results.add(syncStore(store, null, JOB));
+            try {
+                results.add(syncStore(store, null, JOB));
+            } catch (RuntimeException e) {
+                // 意外错误（如授权信息无法解密）只影响这个店铺
+                log.warn("Order sync aborted for store {}", store.getCode(), e);
+                results.add(failed(store, LocalDateTime.now(), JOB, String.valueOf(e.getMessage())));
+            }
         }
         return results;
     }
@@ -333,11 +342,12 @@ public class EcomSyncService {
     }
 
     /** 限流、授权、平台故障、网络错误与续拉位置无关，恢复后可以继续 */
-    private static boolean transientError(BizException e) {
+    static boolean transientError(RuntimeException e) {
         if (e instanceof ConnectorHttpException h) {
             return h.statusCode() == 429 || h.statusCode() == 401 || h.statusCode() == 403 || h.statusCode() >= 500;
         }
-        return "ecom.error.connectorIoError".equals(e.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(e.getMessageKey());
+        return e instanceof BizException b
+                && ("ecom.error.connectorIoError".equals(b.getMessageKey()) || "ecom.error.connectorAuthFailed".equals(b.getMessageKey()));
     }
 
     private static final class SaveStat {
@@ -351,7 +361,7 @@ public class EcomSyncService {
         d.setStoreId(store.getId());
         String no = d.getPlatformOrderNo();
         try {
-            boolean created = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            boolean created = Boolean.TRUE.equals(tx.call(() -> {
                 boolean isNew = orderService.saveDraft(d, true);
                 failureMapper.delete(failureOf(store.getId(), no));
                 return isNew;
@@ -384,7 +394,7 @@ public class EcomSyncService {
 
     /** 重试之前没有写入的订单（本次重新取到的除外，以新内容为准） */
     private void retryFailures(EcomStore store, List<OrderDraft> drafts, SaveStat stat) {
-        List<String> fetched = drafts.stream().map(OrderDraft::getPlatformOrderNo).toList();
+        Set<String> fetched = drafts.stream().map(OrderDraft::getPlatformOrderNo).collect(Collectors.toSet());
         for (EcomOrderSyncFailure f : failureMapper.selectList(Wrappers.<EcomOrderSyncFailure>lambdaQuery()
                 .eq(EcomOrderSyncFailure::getStoreId, store.getId()).orderByAsc(EcomOrderSyncFailure::getId))) {
             if (!fetched.contains(f.getPlatformOrderNo())) {
@@ -530,8 +540,12 @@ public class EcomSyncService {
         return t.length() <= max ? t : t.substring(0, max);
     }
 
-    /** 手工重新回传发货 */
+    /** 手工重新回传发货（整单）：部分发货的订单还有件数没有发出，不能整单回传 */
     public void retryShipment(Long orderId) {
+        EcomOrder o = orderService.detail(orderId);
+        if (o.getLocalStatus() == EcomLocalStatus.PARTIAL) {
+            throw new BizException("ecom.error.orderPartlyShipped", o.getPlatformOrderNo());
+        }
         confirmShipment(orderId, MANUAL, true);
     }
 

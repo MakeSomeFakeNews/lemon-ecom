@@ -14,12 +14,25 @@
         </foreach>
     </insert>
 
-    <!-- 挂订单的明细按平台订单号 + 类型汇总，由 SettlementItemType.orderFeeColumn 决定回写到订单的哪一栏 -->
+    <!-- 挂订单的明细按平台订单号 + 类型 + 币种累计（本结算单中的订单，含之前已确认的结算单），由 SettlementItemType.orderFeeColumn 决定回写到订单的哪一栏 -->
     <select id="selectOrderFees" resultType="map">
-        SELECT platform_order_no AS "platformOrderNo", item_type AS "itemType", SUM(amount) AS amount
-        FROM ecom_settlement_item
-        WHERE settlement_id = #{settlementId} AND platform_order_no IS NOT NULL AND platform_order_no &lt;&gt; ''
-        GROUP BY platform_order_no, item_type
+        SELECT si.platform_order_no AS "platformOrderNo", si.item_type AS "itemType", st.currency AS "currency",
+               SUM(si.amount) AS "amount", SUM(si.amount * st.exchange_rate) AS "amountBase"
+        FROM (SELECT DISTINCT i.platform_order_no FROM ecom_settlement_item i
+              WHERE i.settlement_id = #{settlementId} AND i.platform_order_no IS NOT NULL AND i.platform_order_no &lt;&gt; '') x
+        JOIN ecom_settlement_item si ON si.platform_order_no = x.platform_order_no
+        JOIN ecom_settlement st ON st.id = si.settlement_id
+        WHERE st.store_id = #{storeId} AND (st.id = #{settlementId} OR st.status = 'CONFIRMED')
+        GROUP BY si.platform_order_no, si.item_type, st.currency
+        ORDER BY si.platform_order_no
+    </select>
+
+    <select id="selectSettledRefunds" resultType="map">
+        SELECT st.currency AS "currency", SUM(si.amount) AS "amount", SUM(si.amount * st.exchange_rate) AS "amountBase"
+        FROM ecom_settlement_item si
+        JOIN ecom_settlement st ON st.id = si.settlement_id
+        WHERE si.platform_order_no = #{orderNo} AND si.item_type = 'REFUND' AND st.store_id = #{storeId} AND st.status = 'CONFIRMED'
+        GROUP BY st.currency
     </select>
 
     <!-- 不挂订单（没有平台订单号，或订单不在系统中）的明细：需要分摊到 SKU 的费用 -->

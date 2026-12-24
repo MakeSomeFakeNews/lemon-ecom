@@ -233,18 +233,15 @@ public class EcomSettlementService {
         }
         // 订单可能在导入结算单之后才写入：按当前的订单重新分摊不挂订单的费用，避免与回写到订单的费用重复
         allocationService.allocate(s);
-        Map<String, Map<SettlementItemType.OrderFee, BigDecimal>> fees = new LinkedHashMap<>();
-        for (Map<String, Object> fee : itemMapper.selectOrderFees(id)) {
-            SettlementItemType type = SettlementItemType.valueOf((String) fee.get("itemType"));
-            SettlementItemType.OrderFee col = type.orderFeeColumn();
+        Map<String, List<EcomOrderService.SettledFee>> fees = new LinkedHashMap<>();
+        for (Map<String, Object> fee : itemMapper.selectOrderFees(id, s.getStoreId())) {
+            SettlementItemType.OrderFee col = SettlementItemType.valueOf((String) fee.get("itemType")).orderFeeColumn();
             if (col != null) {
-                fees.computeIfAbsent((String) fee.get("platformOrderNo"), k -> new java.util.EnumMap<>(SettlementItemType.OrderFee.class))
-                        .merge(col, dec(fee.get("amount")), BigDecimal::add);
+                fees.computeIfAbsent((String) fee.get("platformOrderNo"), k -> new ArrayList<>())
+                        .add(new EcomOrderService.SettledFee(col, (String) fee.get("currency"), dec(fee.get("amount")), dec(fee.get("amountBase"))));
             }
         }
-        fees.forEach((no, f) -> orderService.applySettlementFees(s.getStoreId(), no, f.get(SettlementItemType.OrderFee.COMMISSION),
-                f.get(SettlementItemType.OrderFee.FULFILLMENT), f.get(SettlementItemType.OrderFee.REFUND), f.get(SettlementItemType.OrderFee.RETURN_FEE),
-                f.get(SettlementItemType.OrderFee.OTHER)));
+        fees.forEach((no, f) -> orderService.applySettlementFees(s.getStoreId(), no, f));
         // 净额不是正数时没有收款：平台费用照常入账，应收余额留待以后的回款冲抵
         boolean collectible = s.getNetBase().signum() > 0;
         Long finId = accountId == null || !collectible ? null : receipt(s, accountId);

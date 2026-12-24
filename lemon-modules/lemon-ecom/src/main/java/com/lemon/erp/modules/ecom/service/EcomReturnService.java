@@ -35,6 +35,7 @@ import com.lemon.erp.modules.wms.service.DocNoService;
 import com.lemon.erp.modules.wms.service.StockCostService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -98,8 +99,9 @@ public class EcomReturnService {
         return EcomStoreScope.require(() -> returnMapper.selectById(id), "ecom.error.returnNotFound");
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long create(ReturnRequest req) {
+        orderService.lock(req.orderId());
         EcomOrder order = orderService.getForReturn(req.orderId());
         if (order.getLocalStatus() == EcomLocalStatus.CLOSED) {
             throw new BizException("ecom.error.orderClosed", order.getPlatformOrderNo());
@@ -124,9 +126,14 @@ public class EcomReturnService {
             if (oi == null) {
                 throw new BizException("ecom.error.orderLineNotFound");
             }
-            BigDecimal available = Decimals.nz(oi.getQty()).subtract(returned.getOrDefault(oi.getId(), BigDecimal.ZERO));
+            // 同一行分多条提交时累计；仅退款不占用可退件数，件数不超过购买件数
+            BigDecimal available = Decimals.nz(oi.getQty()).subtract(req.returnType() == ReturnType.REFUND_ONLY ? BigDecimal.ZERO
+                    : returned.getOrDefault(oi.getId(), BigDecimal.ZERO));
             if (ri.qty().compareTo(available) > 0) {
                 throw new BizException("ecom.error.returnQtyExceeds", oi.getSellerSku(), available);
+            }
+            if (req.returnType() == ReturnType.RETURN_REFUND) {
+                returned.merge(oi.getId(), ri.qty(), BigDecimal::add);
             }
             EcomReturnItem it = new EcomReturnItem();
             it.setOrderItemId(oi.getId());
@@ -138,6 +145,11 @@ public class EcomReturnService {
             items.add(it);
             refund = refund.add(it.getRefundAmount());
         }
+        BigDecimal amount = req.refundAmount() != null ? Decimals.money(req.refundAmount()) : refund;
+        BigDecimal refundable = Decimals.nz(order.getTotalAmount()).subtract(Decimals.nz(itemMapper.sumOpenRefund(order.getId()))).max(BigDecimal.ZERO);
+        if (amount.compareTo(refundable) > 0) {
+            throw new BizException("ecom.error.refundExceeds", order.getPlatformOrderNo(), order.getCurrency() + " " + refundable.toPlainString());
+        }
         EcomReturn r = new EcomReturn();
         r.setDocNo(docNoService.next(EcomDocNos.RETURN));
         r.setStoreId(order.getStoreId());
@@ -147,14 +159,14 @@ public class EcomReturnService {
         r.setReason(req.reason());
         r.setCurrency(order.getCurrency());
         r.setExchangeRate(order.getExchangeRate());
-        r.setRefundAmount(req.refundAmount() != null ? Decimals.money(req.refundAmount()) : refund);
+        r.setRefundAmount(amount);
         if (req.returnType() == ReturnType.RETURN_REFUND) {
             r.setWarehouseId(req.warehouseId() != null ? req.warehouseId() : store.getWarehouseId());
         }
         r.setStatus(EcomReturnStatus.PENDING);
         r.setRemark(req.remark());
         LoginUser user = SecurityUtils.getLoginUser();
-        r.setDeptId(user.deptId());
+        r.setDeptId(user == null ? null : user.deptId());
         returnMapper.insert(r);
         items.forEach(i -> i.setReturnId(r.getId()));
         itemMapper.insertBatch(items);
@@ -168,12 +180,13 @@ public class EcomReturnService {
      * 退货入库：生成销售退货单（引用订单出库时的隐式订单明细，数量按多件装折为物料数量），库存增加、红字应收，冲减订单成本。
      * 多包裹订单按包裹的发货单分别生成销售退货（{@link EcomReturnAllocator}），单号都记在 tradeDocNos
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void receive(Long id, LocalDate date) {
         EcomReturn r = require(id);
         if (r.getReturnType() != ReturnType.RETURN_REFUND || r.getStatus() != EcomReturnStatus.PENDING) {
             throw new BizException("ecom.error.returnStatusNotAllow", r.getDocNo());
         }
+        orderService.lock(r.getOrderId());
         EcomOrder order = orderService.getForReturn(r.getOrderId());
         Map<Long, EcomOrderItem> orderItems = order.getItems().stream().collect(Collectors.toMap(EcomOrderItem::getId, Function.identity()));
         List<EcomReturnItem> returnItems = itemMapper.selectByReturnId(id);
@@ -203,7 +216,9 @@ public class EcomReturnService {
             }
         }
         if (cost.signum() > 0) {
-            orderService.subtractCost(order.getId(), cost);
+            Map<Long, BigDecimal> qtyByItem = new HashMap<>();
+            returnItems.forEach(it -> qtyByItem.merge(it.getOrderItemId(), it.getQty(), BigDecimal::add));
+            orderService.subtractCost(order.getId(), cost, qtyByItem);
         }
         String nos = String.join(",", docNos);
         StatusTransitions.change(returnMapper, EcomReturn::getId, id, EcomReturn::getStatus, EcomReturnStatus.PENDING, EcomReturnStatus.RECEIVED,
@@ -260,7 +275,7 @@ public class EcomReturnService {
     }
 
     /** 登记退款：仅退款的待处理单、退货退款已入库的单 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void refund(Long id) {
         EcomReturn r = require(id);
         EcomReturnStatus from = r.getReturnType() == ReturnType.REFUND_ONLY ? EcomReturnStatus.PENDING : EcomReturnStatus.RECEIVED;
@@ -269,7 +284,7 @@ public class EcomReturnService {
         }
         StatusTransitions.change(returnMapper, EcomReturn::getId, id, EcomReturn::getStatus, from, EcomReturnStatus.REFUNDED,
                 w -> w.set(EcomReturn::getRefundTime, LocalDateTime.now()), "ecom.error.returnStatusChanged");
-        orderService.addRefund(r.getOrderId(), r.getRefundAmount());
+        orderService.refreshRefund(r.getOrderId());
         logService.log(r.getOrderId(), EcomOrderLogAction.REFUND, EcomOrderLogService.text("ecom.log.refunded", r.getDocNo(),
                 r.getCurrency() + " " + r.getRefundAmount().toPlainString()));
     }

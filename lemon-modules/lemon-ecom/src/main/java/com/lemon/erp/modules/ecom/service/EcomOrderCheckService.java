@@ -26,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -200,9 +201,9 @@ public class EcomOrderCheckService {
     }
 
     /** 重新检查（详情「重新校验」）：重新校验地址、匹配黑名单、预估利润，返回结果 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderEnhanceViews.CheckResult recheck(Long orderId) {
-        EcomOrder o = orderService.require(orderId);
+        EcomOrder o = orderService.lock(orderId);
         Facts f = check(o, itemsOf(orderId), false);
         if (o.getLocalStatus() == EcomLocalStatus.EXCEPTION && Integer.valueOf(1).equals(o.getAddressInvalid()) && !f.addressInvalid()) {
             orderService.rematch(orderId);
@@ -246,9 +247,9 @@ public class EcomOrderCheckService {
     }
 
     /** 修改收件地址：其余可修改的信息保持不变，保存后自动重新校验 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateAddress(Long orderId, OrderEnhanceViews.AddressRequest req) {
-        EcomOrder o = orderService.require(orderId);
+        EcomOrder o = orderService.lock(orderId);
         orderService.update(orderId, new OrderEditRequest(req.shipName(), req.shipPhone(), req.shipCountry(), req.shipState(), req.shipCity(),
                 req.shipPostcode(), req.shipAddress(), o.getFulfillment(), o.getRemark(), o.getWeight()));
     }

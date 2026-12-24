@@ -189,8 +189,8 @@ public class EcomOwhOutboundService {
             try {
                 pushOne(id, null);
                 out.add(new SyncResult(p.getPackageNo(), 1, null));
-            } catch (BizException e) {
-                out.add(new SyncResult(p.getPackageNo(), 0, e.getMessage()));
+            } catch (RuntimeException e) {
+                out.add(new SyncResult(p.getPackageNo(), 0, String.valueOf(e.getMessage())));
             }
         }
         return out;
@@ -382,9 +382,9 @@ public class EcomOwhOutboundService {
             syncOne(id);
             EcomOwhOutbound after = outboundMapper.selectById(id);
             return new SyncResult(no, 1, after == null ? null : after.getStatus() == OwhOutboundStatus.OUTBOUND ? after.getErrorMsg() : null);
-        } catch (BizException e) {
-            recordError(id, e.getMessage());
-            return new SyncResult(no, 0, e.getMessage());
+        } catch (RuntimeException e) {
+            recordError(id, String.valueOf(e.getMessage()));
+            return new SyncResult(no, 0, String.valueOf(e.getMessage()));
         }
     }
 

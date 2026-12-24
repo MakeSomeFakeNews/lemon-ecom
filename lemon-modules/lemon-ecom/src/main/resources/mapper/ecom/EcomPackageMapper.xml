@@ -96,6 +96,30 @@
         GROUP BY pi.material_id
     </select>
 
+    <sql id="openOrders">
+        JOIN ecom_order o ON o.id = x.order_id
+        JOIN ecom_store s ON s.id = o.store_id
+        WHERE o.local_status IN ('PENDING', 'ON_HOLD', 'EXCEPTION', 'OUT_OF_STOCK', 'AUDITED', 'PARTIAL')
+          AND o.status IN ('PENDING', 'UNSHIPPED') AND o.fulfillment = 'SELLER'
+          AND COALESCE(o.warehouse_id, s.warehouse_id) = #{warehouseId}
+          AND x.material_id IN <foreach collection="materialIds" item="m" open="(" separator="," close=")">#{m}</foreach>
+    </sql>
+
+    <!-- 订单行（组合商品按组件）的需求减去已分配到包裹的数量 -->
+    <select id="selectUnallocated" resultType="java.util.Map">
+        SELECT t.material_id AS "materialId", SUM(t.qty) AS "qty"
+        FROM (
+            SELECT x.material_id, SUM(x.material_qty) AS qty FROM ecom_order_item x <include refid="openOrders"/> GROUP BY x.material_id
+            UNION ALL
+            SELECT x.material_id, SUM(x.material_qty) AS qty FROM ecom_order_item_part x <include refid="openOrders"/> GROUP BY x.material_id
+            UNION ALL
+            SELECT x.material_id, -SUM(x.material_qty) AS qty FROM ecom_package_item x
+            JOIN ecom_package p ON p.id = x.package_id AND p.status &lt;&gt; 'CANCELLED'
+            <include refid="openOrders"/> GROUP BY x.material_id
+        ) t
+        GROUP BY t.material_id
+    </select>
+
     <!-- 只读关联库存与库位（wms），按拣货路径排序 -->
     <select id="selectPickLocations" resultType="java.util.Map">
         SELECT st.material_id AS "materialId", l.code AS "locationCode", l.zone AS "zone", l.sort AS "sort", st.qty - st.frozen_qty AS "qty"
