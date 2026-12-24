@@ -7,13 +7,13 @@
       <a-form-item :label="$t('ecomFba.report.reportType')" name="reportType" :rules="[{ required: true, message: $t('ecomFba.report.selectType') }]">
         <a-select v-model:value="form.reportType" :options="typeOptions" />
       </a-form-item>
-      <a-form-item :label="$t('ecomFba.upload.file')" :extra="$t('ecomFba.upload.fileTip')">
-        <a-upload :before-upload="pick" :show-upload-list="false" accept=".txt,.tsv,.csv,.tab">
+      <a-form-item :label="$t('ecomFba.upload.file')" :extra="fileTip || $t('ecomFba.upload.fileTip')">
+        <a-upload :before-upload="pick" :show-upload-list="false" accept=".txt,.tsv,.csv,.tab,.json">
           <a-button><template #icon><UploadOutlined /></template>{{ $t('ecomFba.upload.pickFile') }}</a-button>
         </a-upload>
         <span v-if="fileName" class="file-name">{{ fileName }}</span>
       </a-form-item>
-      <a-form-item :label="$t('ecomFba.upload.snapshotDate')" :extra="$t('ecomFba.upload.snapshotTip')">
+      <a-form-item v-if="STOCK_TYPES.includes(form.reportType)" :label="$t('ecomFba.upload.snapshotDate')" :extra="$t('ecomFba.upload.snapshotTip')">
         <a-date-picker v-model:value="form.snapshotDate" value-format="YYYY-MM-DD" class="full" />
       </a-form-item>
     </a-form>
@@ -34,9 +34,16 @@ import { t } from '@/locales'
 /**
  * 上传亚马逊报告文件（没有接口授权时使用）：读取为文本后提交 /ecom/amz-report/upload，后端按报告类型解析写入。
  * - types：可选的报告类型（默认全部）
- * ref 调用 open(storeId?, type?)；@success(taskId) 处理完成后触发
+ * - uploader：提交的接口（默认 /ecom/amz-report/upload），fileTip：文件说明
+ * ref 调用 open(storeId?, type?)；@success(接口返回值，默认为任务 ID) 处理完成后触发
  */
-const props = defineProps({ types: { type: Array, default: () => Object.values(AmzReportType) } })
+const props = defineProps({
+  types: { type: Array, default: () => Object.values(AmzReportType) },
+  uploader: { type: Function, default: uploadAmzReport },
+  fileTip: { type: String, default: '' }
+})
+/** 没有日期列、按快照日期记录的报告 */
+const STOCK_TYPES = [AmzReportType.FBA_INVENTORY_PLANNING, AmzReportType.FBA_MYI_INVENTORY]
 const emit = defineEmits(['success'])
 const dict = useDict('ecom_amz_report_type')
 
@@ -73,10 +80,10 @@ async function submit() {
   }
   saving.value = true
   try {
-    const id = await uploadAmzReport({ ...form.value, content: content.value })
+    const res = await props.uploader({ ...form.value, content: content.value })
     message.success(t('common.msg.operationSuccess'))
     visible.value = false
-    emit('success', id)
+    emit('success', res)
   } finally {
     saving.value = false
   }

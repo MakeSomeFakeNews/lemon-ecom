@@ -35,6 +35,8 @@ public class EcomAmzReport extends BaseEntity {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime nextPollTime;
     private String message;
+    /** 报告写入的单据编号（结算报告为结算编号） */
+    private String refNo;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime finishTime;
     private Long createBy;

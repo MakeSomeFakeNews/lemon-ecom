@@ -683,4 +683,9 @@ export default {
   5902: 'Delete Rule', // 删除规则
   5903: 'Test Run', // 试运行
   5910: 'Retry', // 重试
+
+  // 亚马逊报告：流量转化、平台仓库存同步
+  600: 'Traffic & Conversion', // 流量转化
+  6000: 'Sync Traffic Data', // 同步流量数据
+  6001: 'Sync Platform Inventory', // 同步平台库存
 }

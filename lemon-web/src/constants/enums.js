@@ -209,6 +209,8 @@ export const AmzReportType = Object.freeze({
   REIMBURSEMENTS: 'REIMBURSEMENTS', // 赔偿
   REMOVAL_ORDERS: 'REMOVAL_ORDERS', // 移除订单详情
   ESTIMATED_FEES: 'ESTIMATED_FEES', // 预估 FBA 费用
+  SETTLEMENT: 'SETTLEMENT', // 结算报告
+  SALES_TRAFFIC: 'SALES_TRAFFIC', // 销售与流量
 })
 
 /** com.lemon.erp.modules.workflow.model.ApprovalAction（字典 wf_task_action） */
@@ -2089,6 +2091,15 @@ export const TradeKind = Object.freeze({
   PURCHASE_RETURN: 'PURCHASE_RETURN',
   SALES_OUT: 'SALES_OUT',
   SALES_RETURN: 'SALES_RETURN',
+})
+
+/** com.lemon.erp.modules.ecom.traffic.model.TrafficSort */
+export const TrafficSort = Object.freeze({
+  SESSIONS: 'SESSIONS', // 访客数
+  PAGE_VIEWS: 'PAGE_VIEWS', // 浏览量
+  UNITS: 'UNITS', // 订购件数
+  SALES: 'SALES', // 订购销售额
+  CONVERSION: 'CONVERSION', // 转化率
 })
 
 /** com.lemon.erp.modules.fin.model.VoucherSource（字典 fin_voucher_source） */

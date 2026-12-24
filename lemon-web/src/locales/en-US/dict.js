@@ -928,6 +928,8 @@ export default {
     'REIMBURSEMENTS': 'Reimbursements', // 赔偿
     'REMOVAL_ORDERS': 'Removal Order Detail', // 移除订单详情
     'ESTIMATED_FEES': 'Estimated FBA Fees', // 预估 FBA 费用
+    'SETTLEMENT': 'Settlement', // 结算报告
+    'SALES_TRAFFIC': 'Sales and Traffic', // 销售与流量
   },
   // 报告任务状态
   ecom_amz_report_status: {

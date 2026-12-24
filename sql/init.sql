@@ -6,6 +6,7 @@
 SET NAMES utf8mb4;
 
 DROP TABLE IF EXISTS sys_schema_upgrade;
+DROP TABLE IF EXISTS ecom_traffic_daily;
 DROP TABLE IF EXISTS ecom_platform_stock;
 DROP TABLE IF EXISTS ecom_return_item;
 DROP TABLE IF EXISTS ecom_return;
@@ -8961,6 +8962,88 @@ FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_
 INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, builtin, status, create_time, update_time)
 SELECT 'ecom_inbound_cost_alloc', '按货值', 'VALUE', 'default', 4, 1, 1, NOW(), NOW()
 FROM (SELECT 1 AS x) t WHERE NOT EXISTS (SELECT 1 FROM sys_dict_data WHERE dict_type = 'ecom_inbound_cost_alloc' AND dict_value = 'VALUE');
+-- ===== 亚马逊报告：结算报告自动拉取、流量与转化、平台仓库存同步 =====
+-- 流量与转化：销售与流量报告（GET_SALES_AND_TRAFFIC_REPORT）按 店铺 × 日期 × 子 ASIN 保存，asin 为空的行是全店合计
+CREATE TABLE ecom_traffic_daily (
+    id                   BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id            BIGINT         NOT NULL DEFAULT 1 COMMENT '租户ID',
+    store_id             BIGINT         NOT NULL COMMENT '店铺',
+    traffic_date         DATE           NOT NULL COMMENT '日期（站点当地日期）',
+    asin                 VARCHAR(32)    NOT NULL DEFAULT '' COMMENT '子 ASIN，空为全店合计（访客数跨 ASIN 去重，不等于各 ASIN 之和）',
+    parent_asin          VARCHAR(32)             DEFAULT NULL COMMENT '父 ASIN',
+    sessions             INT            NOT NULL DEFAULT 0 COMMENT '访客数（sessions）',
+    page_views           INT            NOT NULL DEFAULT 0 COMMENT '浏览量（pageViews）',
+    buy_box_percent      DECIMAL(9, 2)           DEFAULT NULL COMMENT '购买按钮赢得率（%）',
+    units_ordered        INT            NOT NULL DEFAULT 0 COMMENT '订购件数',
+    order_items          INT            NOT NULL DEFAULT 0 COMMENT '订购商品笔数（totalOrderItems）',
+    ordered_sales        DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '订购销售额',
+    currency             VARCHAR(8)              DEFAULT NULL COMMENT '币种',
+    unit_session_percent DECIMAL(12, 2)          DEFAULT NULL COMMENT '转化率（%，unitSessionPercentage = 订购件数 ÷ 访客数）',
+    create_time          DATETIME                DEFAULT NULL COMMENT '创建时间',
+    update_time          DATETIME                DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_traffic_daily (store_id, traffic_date, asin, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '流量与转化日报（亚马逊销售与流量报告）';
+ALTER TABLE ecom_amz_report ADD COLUMN ref_no VARCHAR(64) DEFAULT NULL COMMENT '报告写入的单据编号（结算报告为结算编号）';
+-- 内置费用映射补充：亚马逊结算报告 V2 的 amount-type / amount-description
+INSERT INTO ecom_fee_mapping (platform, raw_type, raw_key, item_type, builtin, status, create_time, update_time) VALUES
+('AMAZON', 'ExportCharge', 'exportcharge', 'ORDER', 1, 1, NOW(), NOW()),
+('AMAZON', 'Goodwill', 'goodwill', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'RestockingFee', 'restockingfee', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'ReturnShipping', 'returnshipping', 'REFUND', 1, 1, NOW(), NOW()),
+('AMAZON', 'ItemWithheldTax', 'itemwithheldtax', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-Giftwrap', 'marketplacefacilitatortax-giftwrap', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-RestockingFee', 'marketplacefacilitatortax-restockingfee', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorTax-Other', 'marketplacefacilitatortax-other', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'MarketplaceFacilitatorVAT-Giftwrap', 'marketplacefacilitatorvat-giftwrap', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'LowValueGoodsTax-Shipping', 'lowvaluegoodstax-shipping', 'MARKETPLACE_TAX', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingHB', 'shippinghb', 'COMMISSION', 1, 1, NOW(), NOW()),
+('AMAZON', 'SalesTaxServiceFee', 'salestaxservicefee', 'COMMISSION', 1, 1, NOW(), NOW()),
+('AMAZON', 'GiftwrapChargeback', 'giftwrapchargeback', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Shipment-Fees', 'shipment-fees', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Shipping label purchase', 'shipping label purchase', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingServices', 'shippingservices', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'ShippingServicesRefund', 'shippingservicesrefund', 'FULFILLMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBACustomerReturnPerOrderFee', 'fbacustomerreturnperorderfee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBACustomerReturnWeightBasedFee', 'fbacustomerreturnweightbasedfee', 'RETURN_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inbound Placement Service Fee', 'fba inbound placement service fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Manual Processing Fee', 'manual processing fee', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Manual Processing Fee Reimbursement', 'manual processing fee reimbursement', 'INBOUND_FEE', 1, 1, NOW(), NOW()),
+('AMAZON', 'LightningDealFee Special', 'lightningdealfee special', 'DEAL', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inventory Reimbursement', 'fba inventory reimbursement', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'FBA Inventory Reimbursement - Customer Return', 'fba inventory reimbursement - customer return', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'WAREHOUSE_DAMAGE_EXCEPTION', 'warehouse_damage_exception', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'COMPENSATED_CLAWBACK', 'compensated_clawback', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'INCORRECT_FEES_ITEMS', 'incorrect_fees_items', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'INCORRECT_FEES_NON_ITEMIZED', 'incorrect_fees_non_itemized', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'CS_ERROR_ITEMS', 'cs_error_items', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_DAMAGED', 'multichannel_order_damaged', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_LATE', 'multichannel_order_late', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'MULTICHANNEL_ORDER_LOST', 'multichannel_order_lost', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'REMOVAL_ORDER_DAMAGED', 'removal_order_damaged', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Refund Reimbursal', 'refund reimbursal', 'REIMBURSEMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'BalanceAdjustment', 'balanceadjustment', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Balance Adjustment', 'balance adjustment', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'NonSubscriptionFeeAdj', 'nonsubscriptionfeeadj', 'ADJUSTMENT', 1, 1, NOW(), NOW()),
+('AMAZON', 'Failed Disbursement', 'failed disbursement', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Payable to Amazon', 'payable to amazon', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Successful charge', 'successful charge', 'RESERVE', 1, 1, NOW(), NOW()),
+('AMAZON', 'Amazon Capital Services', 'amazon capital services', 'RESERVE', 1, 1, NOW(), NOW());
+-- 菜单：运营管理 → 数据分析 → 流量转化；平台仓库存的同步按钮
+INSERT INTO sys_menu (id, parent_id, name, type, path, component, perms, icon, sort, visible, status, create_time, update_time) VALUES
+(600, 996, '流量转化', 'C', '/ecom/traffic', 'ecom/traffic/index', 'ecom:traffic:list', 'FundViewOutlined', 6, 1, 1, NOW(), NOW()),
+(6000, 600, '同步流量数据', 'F', NULL, NULL, 'ecom:traffic:sync', NULL, 1, 1, 1, NOW(), NOW()),
+(6001, 426, '同步平台库存', 'F', NULL, NULL, 'ecom:platformStock:sync', NULL, 2, 1, 1, NOW(), NOW());
+INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, status, builtin, create_time, update_time) VALUES
+('ecom_amz_report_type', '结算报告', 'SETTLEMENT', 'gold', 7, 1, 1, NOW(), NOW()),
+('ecom_amz_report_type', '销售与流量', 'SALES_TRAFFIC', 'magenta', 8, 1, 1, NOW(), NOW());
+-- 内置角色：超级管理员、电商运营全部，总经理只读
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (23, 996, 600, 6000, 6001)
+WHERE r.id IN (1, 5) AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
+INSERT INTO sys_role_menu (role_id, menu_id)
+SELECT r.id, m.id FROM sys_role r JOIN sys_menu m ON m.id IN (23, 996, 600)
+WHERE r.id = 3 AND NOT EXISTS (SELECT 1 FROM sys_role_menu x WHERE x.role_id = r.id AND x.menu_id = m.id);
 
 -- ===== 数据库升级记录：init.sql 已包含的升级脚本（lemon-admin/src/main/resources/db/upgrade），新建的库不再执行。新增脚本时在这里登记 =====
 CREATE TABLE sys_schema_upgrade (
@@ -8971,3 +9054,4 @@ CREATE TABLE sys_schema_upgrade (
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_01_order_sync.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_02_job_lock.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261224_03_settlement_landed_timezone.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_01_amz_reports.sql', NOW());
