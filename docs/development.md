@@ -765,6 +765,8 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 **演示数据**：`fba/demo/FbaDemoContributor`（order 120）基于亚马逊美国 / 德国 / 日本演示店铺，使用内置费率：平台仓 SKU 的尺寸（按结算实扣反推，约三分之一多收）、库存规划与 FBA 库存报告（超龄、冗余、滞销）、移除订单（草稿、已提交、处理中、待收货、已收货含不良品、弃置已出库、已取消）、库存分类账（丢失 / 找到 / 损坏）、货件短少、退货未退回、多收配送费索赔与各种处理状态、赔偿报告自动匹配，以及失败 / 已取消的报告任务。
 
+亚马逊扩展与报关的演示数据：`customs/demo/CustomsFreightDemoContributor`（order 125）写入物料报关信息、四张报关单据（已放行、已申报、草稿）和三张货代询价单；`fba/inbound/demo/FbaInboundDemoContributor`（order 126）写入草稿、待分仓、待选运输、已完成的入库计划各一个，方案快照直接写入；`notify/demo/AmazonExtraDemoContributor`（order 135）由演示订单反推 60 天流量，并写入通知日志、多渠道配送单、德国站 VAT 发票、透明码与 A+ 页面。平台返回的内容直接写入，队列为停用，不使用定时任务会查询的状态，所以不会访问平台。
+
 **测试**：集成测试 `EcomFbaTests`（本地桩服务模拟 LWA、createReport、getReport 轮询、getReportDocument 与 GZIP 文件；库龄 / 冗余 / 仓储费计算与按头程推算；移除订单同步、分批收货、不良品仓、弃置出库；索赔识别与赔偿匹配；费用核查与生成索赔；欧洲 / 日本站的试算、费用核查与仓储费；演示数据），单元测试 `FbaCalcTest`（TSV 解析、解码、配送费分段与续重、三边合计与实重判断、先进先出库龄、仓储费、超龄附加费按库龄段折算、建议、赔偿原因映射）。
 
 ### 亚马逊结算报告
