@@ -24,6 +24,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -48,23 +49,32 @@ import java.util.Map;
  * PENDING / FAILED → 待付款；orderFulfillmentStatus = FULFILLED → 已发货；其余（NOT_STARTED、IN_PROGRESS 部分发货）→ 待发货。
  * fulfillmentStartInstructions 的类型为 FULFILLED_BY_EBAY 时为平台仓配送，其余为自发货。
  * 明细：sellerSku 取 lineItem.sku（卖家设置的自定义标签），没有 SKU 的老刊登退回 legacyItemId（有变体时为 legacyItemId:legacyVariationId）；
- * platformItemId = legacyItemId，有变体时编码为 {@code legacyItemId:legacyVariationId}；金额取 lineItemCost（单价 × 数量），
- * 运费 deliveryCost.shippingCost，税为 taxes 与 ebayCollectAndRemitTaxes 之和（代扣代缴税由 eBay 收取，仅作记录），
- * 折扣为 appliedPromotions 之和。
+ * platformItemId = legacyItemId，有变体时编码为 {@code legacyItemId:legacyVariationId}。
+ * 金额：商品取 lineItemCost（单价 × 数量，未扣优惠），优惠取 lineItemCost − discountedLineItemCost 并与 pricingSummary.priceDiscount、
+ * adjustment（卖家改价）对齐；运费取 pricingSummary 的 deliveryCost − deliveryDiscount + fee；税取 taxes 与 ebayCollectAndRemitTaxes 中较大的一个——
+ * eBay 代收代缴的税会同时出现在两处，相加会重复。
  * <p>
- * <b>发货</b>：POST /sell/fulfillment/v1/order/{orderId}/shipping_fulfillment（lineItems + 承运商代码 + 运单号），
- * 承运商代码要用 eBay 支持的名称（如 USPS、UPS、FedEx）。
+ * <b>收件地址</b>：国际运输计划（ebaySupportedFulfillment，GSP / eBay International Shipping）与鉴定服务的订单寄往 eBay 的国内仓，
+ * shipTo 即该仓地址，面单上必须在街道地址之前写明 Reference #（shipToReferenceId），已拼在地址开头。
+ * <p>
+ * <b>合并付款</b>：买家合并付款后 eBay 生成新的订单号（包含多个订单行），原来各自的待付款订单不再返回；已付款的订单不会再合并。
+ * <p>
+ * <b>发货</b>：POST /sell/fulfillment/v1/order/{orderId}/shipping_fulfillment，每个包裹调用一次（订单行 + 件数 + 承运商代码 + 运单号）；
+ * 承运商代码为 eBay 的枚举（ShippingCarrierCodeType），匹配不上的用 Other；运单号只能是字母和数字，其他字符会去掉。
+ * <p>
+ * <b>数字签名</b>：只有欧盟、英国卖家的 Finances API、issueRefund 等接口要求（developer.ebay.com 的 digital-signatures-for-apis），这里用到的接口都不需要。
  * <p>
  * <b>库存与商品</b>：只覆盖用 Inventory API 创建的库存商品（Trading API / 网页刊登的老商品不在 inventory_item 中，需迁移或改用 Trading API）。
  * 回传库存：POST /sell/inventory/v1/bulk_update_price_quantity，每次最多 25 个 SKU，按 SKU 更新 shipToLocationAvailability.quantity；
- * 拉取商品：GET /sell/inventory/v1/inventory_item，每页 100 条按 offset 分页（最多 50 页），platformItemId 为 SKU
+ * 刊登的可售数是它与 offer.availableQuantity 中较小的一个，附加 ID 中有 offerId 时同时更新 offer 的数量；
+ * 拉取商品：GET /sell/inventory/v1/inventory_item，每页 100 条，按响应中的 next 链接翻页（这个接口的 offset 是页码而不是条数），platformItemId 为 SKU
  * （inventory_item 不含刊登 ID 与价格，价格在 offer 中，未逐个查询）。
  * <p>
  * 说明：按 eBay 公开文档实现，尚未用真实卖家账号联调。需要真实账号联调确认：
  * <ul>
  *   <li>RuName 的 accept URL 配置为本系统回调地址后，回调参数（code、state）是否原样带回</li>
  *   <li>getOrders 的 lastmodifieddate 过滤与 offset 上限；FULFILLED_BY_EBAY 订单的识别</li>
- *   <li>shipping_fulfillment 的 shippingCarrierCode 取值（需使用 eBay 承运商枚举，ERP 承运商名称可能不匹配）</li>
+ *   <li>买家申请取消（cancelState = IN_PROGRESS）的订单仍为待发货，需要卖家在 eBay 后台处理</li>
  *   <li>Trading API / 网页刊登的老商品不在 Inventory API 中：拉取商品、回传库存都覆盖不到</li>
  *   <li>ebayCollectAndRemitTaxes 计入订单税额是否符合财务口径（该税由 eBay 代收代缴）</li>
  * </ul>
@@ -84,7 +94,20 @@ public class EbayConnector implements ChannelConnector {
     private static final int ORDER_PAGE_SIZE = 200;
     private static final int LISTING_PAGE_SIZE = 100;
     private static final int MAX_PAGES = 50;
+    private static final int MAX_LISTING_PAGES = 200;
     private static final int INVENTORY_BATCH = 25;
+    /** 在线商品附加 ID：刊登的 offer（由刊登写入） */
+    static final String EXTRA_OFFER_ID = "offerId";
+    /** eBay 承运商代码（ShippingCarrierCodeType）中的常用值，其他用 Other */
+    private static final List<String> CARRIERS = List.of("UPS", "USPS", "FedEx", "FedExSmartPost", "DHL", "DHLEXPRESS", "DHLGlobalMail", "DHLEKB", "TNT",
+            "TNTPost", "DPD", "GLS", "Hermes", "Yodel", "RoyalMail", "Parcelforce", "CollectPlus", "UKMail", "CityLink", "AustraliaPost", "StarTrack",
+            "Toll", "Fastway", "TEMANDO", "SMARTSEND", "CanPar", "CPC", "DeutschePost", "iLoxx", "Colissimo", "Chronopost", "LAPOSTE", "MondialRelay",
+            "PosteItaliane", "Bartolini", "SDA", "Correos", "Seur", "MRW", "Nacex", "PostNL", "BPost", "SwissPost", "AnPost", "PocztaPolska", "Siodemka",
+            "ChinaPost", "HongKongPost", "ChunghwaPost", "JapanPost", "KoreaPost", "SINGAPOREPOST", "THAILANDPOST", "MALAYSIAPOST", "IndiaPost",
+            "IndonesiaPost", "VietnamPost", "Philpost", "IsraelPost", "FourPX", "YANWEN", "CHUKOU1", "FLYT", "FLYTExpress", "SFC", "UBI", "Winit",
+            "WNdirect", "Landmark", "ARAMEX", "APC", "UPSMailInnovations", "ONTRACK", "SpeeDee", "Pilot", "SAIA", "ABF", "YRC", "ODFL", "CEVA", "DBSchenker");
+    private static final Map<String, String> CARRIER_ALIASES = Map.of("4px", "FourPX", "ontrac", "ONTRACK", "canadapost", "CPC", "dhlecommerce", "DHLGlobalMail",
+            "flytexpress", "FLYTExpress", "evri", "Hermes", "brt", "Bartolini");
     private static final DateTimeFormatter FILTER_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'");
     private static final ConnectorInfo INFO = new ConnectorInfo(EcomPlatform.EBAY, AuthType.OAUTH, List.of(
             CredentialField.text("clientId", "ecom.label.cred.ebayClientId", true),
@@ -195,8 +218,18 @@ public class EbayConnector implements ChannelConnector {
                 ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
                 break;
             }
-            JsonNode resp = HttpJson.get(base + "/sell/fulfillment/v1/order?filter=" + filter + "&limit=" + ORDER_PAGE_SIZE + "&offset=" + offset,
-                    headers, PLATFORM);
+            JsonNode resp;
+            try {
+                resp = HttpJson.get(base + "/sell/fulfillment/v1/order?filter=" + filter + "&limit=" + ORDER_PAGE_SIZE + "&offset=" + offset,
+                        headers, PLATFORM);
+            } catch (ConnectorHttpException e) {
+                if (drafts.isEmpty() || e.statusCode() != 429) {
+                    throw e;
+                }
+                // 持续被限流：保留已取到的订单，下次从这一页继续（重叠一页）
+                ctx.continueOrdersAt(String.valueOf(Math.max(0, offset - ORDER_PAGE_SIZE)));
+                break;
+            }
             JsonNode orders = resp.path("orders");
             for (JsonNode o : orders) {
                 drafts.add(toDraft(ctx.store(), o));
@@ -225,6 +258,7 @@ public class EbayConnector implements ChannelConnector {
         }
         JsonNode buyer = o.path("buyer");
         d.setBuyerName(HttpJson.text(buyer, "username"));
+        d.setNote(cut(HttpJson.text(o, "buyerCheckoutNotes"), 255));
         d.setBuyerEmail(HttpJson.text(buyer.path("buyerRegistrationAddress"), "email"));
         d.setFulfillment(FulfillmentType.SELLER);
         JsonNode instructions = o.path("fulfillmentStartInstructions");
@@ -239,10 +273,12 @@ public class EbayConnector implements ChannelConnector {
             d.setShipName(HttpJson.text(shipTo, "fullName"));
             d.setShipPhone(HttpJson.text(shipTo.path("primaryPhone"), "phoneNumber"));
             d.setShipCountry(HttpJson.text(addr, "countryCode"));
-            d.setShipState(HttpJson.text(addr, "stateOrProvince"));
+            d.setShipState(ConnectorJson.firstNonBlank(HttpJson.text(addr, "stateOrProvince"), HttpJson.text(addr, "county")));
             d.setShipCity(HttpJson.text(addr, "city"));
             d.setShipPostcode(HttpJson.text(addr, "postalCode"));
-            d.setShipAddress(ConnectorJson.join(HttpJson.text(addr, "addressLine1"), HttpJson.text(addr, "addressLine2")));
+            String reference = HttpJson.text(fi.path("shippingStep"), "shipToReferenceId");
+            d.setShipAddress(cut(ConnectorJson.join(HttpJson.text(shipTo, "companyName"), reference == null || reference.isBlank() ? null : "Reference #" + reference,
+                    HttpJson.text(addr, "addressLine1"), HttpJson.text(addr, "addressLine2")), 255));
             if (d.getBuyerEmail() == null) {
                 d.setBuyerEmail(HttpJson.text(shipTo, "email"));
             }
@@ -255,7 +291,37 @@ public class EbayConnector implements ChannelConnector {
             }
             d.getLines().add(l);
         }
+        setTotals(d, o.path("pricingSummary"));
         return d;
+    }
+
+    /** 订单级的运费与优惠以 pricingSummary 为准（其中的折扣为负数），明细之和与它不一致的差额记在第一行 */
+    private static void setTotals(OrderDraft d, JsonNode summary) {
+        BigDecimal delivery = HttpJson.decimal(summary, "deliveryCost", "value");
+        if (delivery != null) {
+            d.setShippingAmount(delivery.subtract(abs(summary, "deliveryDiscount")).add(nz(HttpJson.decimal(summary, "fee", "value"))));
+        }
+        if (d.getLines().isEmpty() || !summary.has("priceSubtotal")) {
+            return;
+        }
+        BigDecimal lines = d.getLines().stream().map(l -> nz(l.getDiscount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal expected = abs(summary, "priceDiscount").subtract(nz(HttpJson.decimal(summary, "adjustment", "value")));
+        if (lines.compareTo(expected) != 0) {
+            OrderDraft.Line first = d.getLines().get(0);
+            first.setDiscount(nz(first.getDiscount()).add(expected).subtract(lines));
+        }
+    }
+
+    private static BigDecimal abs(JsonNode node, String field) {
+        return nz(HttpJson.decimal(node, field, "value")).abs();
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
     }
 
     private static OrderDraft.Line toLine(JsonNode li) {
@@ -267,21 +333,24 @@ public class EbayConnector implements ChannelConnector {
         l.setPlatformItemId(platformItemId);
         String sku = HttpJson.text(li, "sku");
         l.setSellerSku(sku == null || sku.isBlank() ? platformItemId : sku);
-        l.setTitle(HttpJson.text(li, "title"));
+        l.setTitle(cut(HttpJson.text(li, "title"), 255));
         BigDecimal qty = HttpJson.decimal(li, "quantity");
         l.setQty(qty == null || qty.signum() == 0 ? BigDecimal.ONE : qty);
         BigDecimal amount = HttpJson.decimal(li, "lineItemCost", "value");
         l.setAmount(amount);
         l.setPrice(amount == null ? BigDecimal.ZERO : amount.divide(l.getQty(), 4, RoundingMode.HALF_UP));
         l.setShipping(HttpJson.decimal(li, "deliveryCost", "shippingCost", "value"));
-        l.setTax(sum(sum(null, li.path("taxes"), "amount"), li.path("ebayCollectAndRemitTaxes"), "amount"));
-        l.setDiscount(sum(null, li.path("appliedPromotions"), "discountAmount"));
+        BigDecimal taxes = sum(li.path("taxes"), "amount");
+        BigDecimal remitted = sum(li.path("ebayCollectAndRemitTaxes"), "amount");
+        l.setTax(taxes == null || remitted != null && remitted.compareTo(taxes) > 0 ? remitted : taxes);
+        BigDecimal discounted = HttpJson.decimal(li, "discountedLineItemCost", "value");
+        l.setDiscount(discounted != null && amount != null ? amount.subtract(discounted) : sum(li.path("appliedPromotions"), "discountAmount"));
         return l;
     }
 
-    /** 数组中各元素 field.value 之和（加到 base 上），都没有时返回 base */
-    private static BigDecimal sum(BigDecimal base, JsonNode array, String field) {
-        BigDecimal total = base;
+    /** 数组中各元素 field.value 之和，都没有时为 null */
+    private static BigDecimal sum(JsonNode array, String field) {
+        BigDecimal total = null;
         for (JsonNode n : array) {
             BigDecimal v = HttpJson.decimal(n, field, "value");
             if (v != null) {
@@ -319,26 +388,67 @@ public class EbayConnector implements ChannelConnector {
         if (order.getFulfillment() == FulfillmentType.PLATFORM) {
             return ShipmentResult.skipped("FULFILLED_BY_EBAY");
         }
-        if (order.getTrackingNo() == null || order.getTrackingNo().isBlank()) {
+        String tracking = order.getTrackingNo() == null ? "" : order.getTrackingNo().replaceAll("[^A-Za-z0-9]", "");
+        if (tracking.isEmpty()) {
             throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "tracking number missing");
         }
         Map<String, String> headers = headers(ctx);
-        List<Map<String, Object>> lines = new ArrayList<>();
+        // 同一订单行只能出现一次
+        Map<String, Integer> quantities = new LinkedHashMap<>();
         for (EcomOrderItem it : items) {
             if (it.getPlatformLineId() == null) {
                 throw new BizException("ecom.error.connectorLineIdMissing", order.getPlatformOrderNo());
             }
-            lines.add(Map.of("lineItemId", it.getPlatformLineId(), "quantity", it.getQty() == null ? 1 : Math.max(1, it.getQty().intValue())));
+            quantities.merge(it.getPlatformLineId(), it.getQty() == null ? 1 : Math.max(1, it.getQty().intValue()), Integer::sum);
         }
+        List<Map<String, Object>> lines = new ArrayList<>();
+        quantities.forEach((id, qty) -> lines.add(Map.of("lineItemId", id, "quantity", qty)));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("lineItems", lines);
         body.put("shippedDate", (order.getShipTime() == null ? LocalDateTime.now() : order.getShipTime())
                 .atZone(ZoneId.systemDefault()).withZoneSameInstant(ZoneOffset.UTC).format(FILTER_TS));
-        body.put("shippingCarrierCode", order.getCarrier());
-        body.put("trackingNumber", order.getTrackingNo());
-        HttpJson.postJson(ctx.baseUrl(INFO) + "/sell/fulfillment/v1/order/" + ConnectorSigns.enc(order.getPlatformOrderNo()) + "/shipping_fulfillment",
-                headers, body, PLATFORM);
+        body.put("shippingCarrierCode", carrierCode(order.getCarrier()));
+        body.put("trackingNumber", tracking);
+        String url = ctx.baseUrl(INFO) + "/sell/fulfillment/v1/order/" + ConnectorSigns.enc(order.getPlatformOrderNo()) + "/shipping_fulfillment";
+        try {
+            HttpJson.postJson(url, headers, body, PLATFORM);
+        } catch (BizException e) {
+            // 上次回传实际已成功（超时后重试）：该运单号的发货已包含这些订单行就不算失败
+            if (!alreadyShipped(url, headers, tracking, quantities)) {
+                throw e;
+            }
+            return ShipmentResult.skipped("already shipped with tracking number " + tracking);
+        }
         return ShipmentResult.confirmed(order.getTrackingNo(), order.getCarrier());
+    }
+
+    private static boolean alreadyShipped(String url, Map<String, String> headers, String tracking, Map<String, Integer> quantities) {
+        JsonNode resp;
+        try {
+            resp = HttpJson.get(url, headers, PLATFORM);
+        } catch (BizException e) {
+            return false;
+        }
+        Map<String, Integer> shipped = new HashMap<>();
+        for (JsonNode f : resp.path("fulfillments")) {
+            if (tracking.equalsIgnoreCase(HttpJson.text(f, "shipmentTrackingNumber"))) {
+                for (JsonNode l : f.path("lineItems")) {
+                    shipped.merge(HttpJson.text(l, "lineItemId"), l.path("quantity").asInt(1), Integer::sum);
+                }
+            }
+        }
+        return quantities.entrySet().stream().allMatch(q -> shipped.getOrDefault(q.getKey(), 0) >= q.getValue());
+    }
+
+    /** ERP 的承运商名称 → eBay 承运商代码：忽略大小写、空格和标点匹配，匹配不上的用 Other */
+    static String carrierCode(String carrier) {
+        String key = carrierKey(carrier);
+        String alias = CARRIER_ALIASES.get(key);
+        return alias != null ? alias : CARRIERS.stream().filter(c -> carrierKey(c).equals(key)).findFirst().orElse("Other");
+    }
+
+    private static String carrierKey(String name) {
+        return name == null ? "" : name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     // ---------------------------------------------------------------- 库存与商品
@@ -347,22 +457,29 @@ public class EbayConnector implements ChannelConnector {
     public void pushInventory(ConnectorContext ctx, List<InventoryUpdate> updates) {
         Map<String, String> headers = headers(ctx);
         String url = ctx.baseUrl(INFO) + "/sell/inventory/v1/bulk_update_price_quantity";
+        List<String> failed = new ArrayList<>();
         for (int i = 0; i < updates.size(); i += INVENTORY_BATCH) {
             List<Map<String, Object>> requests = new ArrayList<>();
             for (InventoryUpdate u : updates.subList(i, Math.min(updates.size(), i + INVENTORY_BATCH))) {
-                requests.add(Map.of("sku", u.sellerSku(), "shipToLocationAvailability", Map.of("quantity", u.intQty())));
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("sku", u.sellerSku());
+                r.put("shipToLocationAvailability", Map.of("quantity", u.intQty()));
+                if (u.extra(EXTRA_OFFER_ID) != null) {
+                    r.put("offers", List.of(Map.of("offerId", u.extra(EXTRA_OFFER_ID), "availableQuantity", u.intQty())));
+                }
+                requests.add(r);
             }
             JsonNode resp = HttpJson.postJson(url, headers, Map.of("requests", requests), PLATFORM);
-            List<String> failed = new ArrayList<>();
             for (JsonNode r : resp.path("responses")) {
                 int code = r.path("statusCode").asInt(200);
                 if (code < 200 || code >= 300) {
                     failed.add(HttpJson.text(r, "sku") + " " + r.path("errors"));
                 }
             }
-            if (!failed.isEmpty()) {
-                throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(String.join("; ", failed)));
-            }
+        }
+        // 全部批次发完再报错，非 Inventory API 创建的商品（SKU 不存在）不影响其他商品
+        if (!failed.isEmpty()) {
+            throw new BizException("ecom.error.connectorCallFailed", PLATFORM, HttpJson.abbreviate(String.join("; ", failed)));
         }
     }
 
@@ -371,13 +488,13 @@ public class EbayConnector implements ChannelConnector {
         Map<String, String> headers = headers(ctx);
         String base = ctx.baseUrl(INFO);
         List<ListingDraft> listings = new ArrayList<>();
-        int offset = 0;
-        for (int page = 0; ; page++) {
-            if (page >= MAX_PAGES) {
-                ConnectorJson.warnPageLimit(PLATFORM, "inventory items", MAX_PAGES);
+        String query = "?limit=" + LISTING_PAGE_SIZE + "&offset=0";
+        for (int page = 0; query != null; page++) {
+            if (page >= MAX_LISTING_PAGES) {
+                ConnectorJson.warnPageLimit(PLATFORM, "inventory items", MAX_LISTING_PAGES);
                 break;
             }
-            JsonNode resp = HttpJson.get(base + "/sell/inventory/v1/inventory_item?limit=" + LISTING_PAGE_SIZE + "&offset=" + offset, headers, PLATFORM);
+            JsonNode resp = HttpJson.get(base + "/sell/inventory/v1/inventory_item" + query, headers, PLATFORM);
             JsonNode items = resp.path("inventoryItems");
             for (JsonNode it : items) {
                 String sku = HttpJson.text(it, "sku");
@@ -387,10 +504,11 @@ public class EbayConnector implements ChannelConnector {
                 BigDecimal qty = HttpJson.decimal(it, "availability", "shipToLocationAvailability", "quantity");
                 listings.add(new ListingDraft(sku, sku, null, HttpJson.text(product, "title"), null, null, null, qty, null, null, image, null));
             }
-            offset += LISTING_PAGE_SIZE;
-            if (items.size() < LISTING_PAGE_SIZE || offset >= resp.path("total").asInt(0)) {
-                break;
-            }
+            // 只取 next 中的查询串，地址仍用本店铺的
+            String next = HttpJson.text(resp, "next");
+            int q = next == null ? -1 : next.indexOf('?');
+            String nextQuery = q < 0 || items.isEmpty() ? null : next.substring(q);
+            query = query.equals(nextQuery) ? null : nextQuery;
         }
         return listings;
     }

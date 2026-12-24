@@ -25,7 +25,7 @@ import java.util.Set;
  *   <li>发布：Inventory API —— 每个 SKU 先 PUT /sell/inventory/v1/inventory_item/{sku}（商品信息、条码、图片、库存）；多变体时再
  *       PUT /sell/inventory/v1/inventory_item_group/{父 SKU}（variesBy 规格）；然后每个 SKU POST /sell/inventory/v1/offer
  *       （站点、一口价、类目、listingPolicies：运费 fulfillmentPolicyId = 运费模板、退货 returnPolicyId = 退货政策、付款 paymentPolicyId、
- *       merchantLocationKey 取其他参数），最后发布：单品 POST /offer/{offerId}/publish，多变体 POST /offer/publish_by_inventory_item_group，返回 listingId</li>
+ *       merchantLocationKey 取其他参数；不设置 availableQuantity，刊登数量跟随库存商品的数量，否则之后回传的库存不会超过发布时的数量），最后发布：单品 POST /offer/{offerId}/publish，多变体 POST /offer/publish_by_inventory_item_group，返回 listingId</li>
  *   <li>改价：POST /sell/inventory/v1/bulk_update_price_quantity（每批 25 个，offerId 取在线商品附加信息，没有时按 SKU 查询 GET /offer?sku=）；
  *       下架：POST /offer/{offerId}/withdraw（多变体 withdraw_by_inventory_item_group）</li>
  * </ul>
@@ -35,7 +35,7 @@ import java.util.Set;
  * 说明：按 eBay 开发者文档实现，尚未用真实卖家账号联调。需要真实账号联调确认：
  * <ul>
  *   <li>卖家需要先开通 Business Policies 并在后台建好运费 / 退货 / 付款政策，以及 inventory location（merchantLocationKey）</li>
- *   <li>同一 SKU 已有 offer 时 createOffer 返回错误 25002，需要改用 updateOffer（代码按已有 offer 查询后继续发布）</li>
+ *   <li>同一 SKU 已有 offer 时 createOffer 返回错误 25002，此时按 SKU 查到原 offer 后用 updateOffer 整体替换（价格、类目、政策），再发布</li>
  * </ul>
  */
 @Component
@@ -47,10 +47,19 @@ public class EbayPublishConnector implements PublishConnector {
     static final String TAXONOMY = "/commerce/taxonomy/v1";
     static final String INVENTORY = "/sell/inventory/v1";
     static final int PRICE_BATCH = 25;
+    /** 一个刊登最多 24 张图片 */
+    static final int MAX_IMAGES = 24;
     public static final String EXTRA_OFFER_ID = "offerId";
     private static final Map<String, String> MARKETPLACES = Map.ofEntries(Map.entry("US", "EBAY_US"), Map.entry("UK", "EBAY_GB"),
             Map.entry("GB", "EBAY_GB"), Map.entry("DE", "EBAY_DE"), Map.entry("FR", "EBAY_FR"), Map.entry("IT", "EBAY_IT"), Map.entry("ES", "EBAY_ES"),
-            Map.entry("AU", "EBAY_AU"), Map.entry("CA", "EBAY_CA"), Map.entry("AT", "EBAY_AT"), Map.entry("CH", "EBAY_CH"), Map.entry("NL", "EBAY_NL"));
+            Map.entry("AU", "EBAY_AU"), Map.entry("CA", "EBAY_CA"), Map.entry("AT", "EBAY_AT"), Map.entry("CH", "EBAY_CH"), Map.entry("NL", "EBAY_NL"),
+            Map.entry("PL", "EBAY_PL"), Map.entry("IE", "EBAY_IE"), Map.entry("BE", "EBAY_BE"), Map.entry("HK", "EBAY_HK"), Map.entry("SG", "EBAY_SG"),
+            Map.entry("MY", "EBAY_MY"), Map.entry("PH", "EBAY_PH"));
+    /** 站点 → 请求内容的语言（Content-Language），其他站点为 en-US */
+    private static final Map<String, String> LANGUAGES = Map.ofEntries(Map.entry("EBAY_GB", "en-GB"), Map.entry("EBAY_AU", "en-AU"), Map.entry("EBAY_CA", "en-CA"),
+            Map.entry("EBAY_DE", "de-DE"), Map.entry("EBAY_AT", "de-AT"), Map.entry("EBAY_CH", "de-CH"), Map.entry("EBAY_FR", "fr-FR"), Map.entry("EBAY_IT", "it-IT"),
+            Map.entry("EBAY_ES", "es-ES"), Map.entry("EBAY_NL", "nl-NL"), Map.entry("EBAY_PL", "pl-PL"), Map.entry("EBAY_IE", "en-IE"),
+            Map.entry("EBAY_BE", "nl-BE"), Map.entry("EBAY_HK", "zh-HK"));
 
     @Override
     public EcomPlatform platform() {
@@ -162,12 +171,12 @@ public class EbayPublishConnector implements PublishConnector {
                 String key = "EAN".equals(p.barcodeType()) ? "ean" : "ISBN".equals(p.barcodeType()) ? "isbn" : "upc";
                 product.put(key, List.of(s.barcode().trim()));
             }
-            product.put("imageUrls", p.images());
+            product.put("imageUrls", p.images().subList(0, Math.min(p.images().size(), MAX_IMAGES)));
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("availability", Map.of("shipToLocationAvailability", Map.of("quantity", s.qty())));
             item.put("condition", "NEW");
             item.put("product", product);
-            HttpJson.putJson(base(ctx) + INVENTORY + "/inventory_item/" + path(s.sellerSku()), headers(ctx), item, PLATFORM);
+            HttpJson.putJson(base(ctx) + INVENTORY + "/inventory_item/" + path(s.sellerSku()), headers(ctx, marketplace), item, PLATFORM);
         }
         if (p.multiVariant()) {
             Map<String, List<String>> specs = new LinkedHashMap<>();
@@ -182,11 +191,11 @@ public class EbayPublishConnector implements PublishConnector {
             Map<String, Object> group = new LinkedHashMap<>();
             group.put("title", PublishSupport.cut(p.title(), 80));
             group.put("description", TikTokPublishConnector.html(p));
-            group.put("imageUrls", p.images());
+            group.put("imageUrls", p.images().subList(0, Math.min(p.images().size(), MAX_IMAGES)));
             group.put("aspects", aspects);
             group.put("variantSKUs", p.skus().stream().map(PublishSku::sellerSku).toList());
             group.put("variesBy", Map.of("specifications", specs.entrySet().stream().map(e -> Map.of("name", e.getKey(), "values", e.getValue())).toList()));
-            HttpJson.putJson(base(ctx) + INVENTORY + "/inventory_item_group/" + path(p.parentSku()), headers(ctx), group, PLATFORM);
+            HttpJson.putJson(base(ctx) + INVENTORY + "/inventory_item_group/" + path(p.parentSku()), headers(ctx, marketplace), group, PLATFORM);
         }
         Map<String, Map<String, String>> extra = new LinkedHashMap<>();
         Map<String, String> skuIds = new LinkedHashMap<>();
@@ -198,9 +207,9 @@ public class EbayPublishConnector implements PublishConnector {
             skuIds.put(s.sellerSku(), s.sellerSku());
         }
         JsonNode published = p.multiVariant()
-                ? HttpJson.postJson(base(ctx) + INVENTORY + "/offer/publish_by_inventory_item_group", headers(ctx),
+                ? HttpJson.postJson(base(ctx) + INVENTORY + "/offer/publish_by_inventory_item_group", headers(ctx, marketplace),
                 Map.of("inventoryItemGroupKey", p.parentSku(), "marketplaceId", marketplace), PLATFORM)
-                : HttpJson.postJson(base(ctx) + INVENTORY + "/offer/" + path(firstOffer) + "/publish", headers(ctx), Map.of(), PLATFORM);
+                : HttpJson.postJson(base(ctx) + INVENTORY + "/offer/" + path(firstOffer) + "/publish", headers(ctx, marketplace), Map.of(), PLATFORM);
         String listingId = HttpJson.text(published, "listingId");
         return PublishResult.success(listingId, listingId == null ? null : "https://www.ebay.com/itm/" + listingId, skuIds, extra, null);
     }
@@ -210,7 +219,6 @@ public class EbayPublishConnector implements PublishConnector {
         offer.put("sku", s.sellerSku());
         offer.put("marketplaceId", marketplace);
         offer.put("format", "FIXED_PRICE");
-        offer.put("availableQuantity", s.qty());
         offer.put("categoryId", p.categoryId());
         offer.put("listingDescription", TikTokPublishConnector.html(p));
         Map<String, Object> policies = new LinkedHashMap<>();
@@ -229,16 +237,17 @@ public class EbayPublishConnector implements PublishConnector {
             offer.put("merchantLocationKey", p.extra("merchantLocationKey"));
         }
         try {
-            String id = HttpJson.text(HttpJson.postJson(base(ctx) + INVENTORY + "/offer", headers(ctx), offer, PLATFORM), "offerId");
+            String id = HttpJson.text(HttpJson.postJson(base(ctx) + INVENTORY + "/offer", headers(ctx, marketplace), offer, PLATFORM), "offerId");
             if (id != null) {
                 return id;
             }
         } catch (BizException e) {
-            // 已有 offer（错误 25002）时按 SKU 查询沿用
+            // 已有 offer（错误 25002）时按 SKU 查询，用本次的内容替换
             String existing = findOffer(ctx, s.sellerSku(), marketplace);
             if (existing == null) {
                 throw e;
             }
+            HttpJson.putJson(base(ctx) + INVENTORY + "/offer/" + path(existing), headers(ctx, marketplace), offer, PLATFORM);
             return existing;
         }
         throw new BizException("ecom.error.connectorCallFailed", PLATFORM, "offerId missing");
@@ -334,8 +343,12 @@ public class EbayPublishConnector implements PublishConnector {
     }
 
     private static Map<String, String> headers(ConnectorContext ctx) {
+        return headers(ctx, marketplace(ctx, null));
+    }
+
+    private static Map<String, String> headers(ConnectorContext ctx, String marketplace) {
         return Map.of("Authorization", "Bearer " + ctx.credentials().require("accessToken"), "Accept", "application/json",
-                "Content-Language", "en-US");
+                "Content-Language", LANGUAGES.getOrDefault(marketplace, "en-US"));
     }
 
     private static String path(String s) {

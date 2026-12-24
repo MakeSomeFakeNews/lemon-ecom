@@ -536,8 +536,8 @@ public void onOrderApproved(FlowFinishedEvent e) {
 | 虾皮 | get_category / get_attributes；media_space/upload_image 上传图片（商户级签名）→ add_item（属性值按名称换 value_id）→ init_tier_variation 建规格（后续增加规格用 add_model）；unlist_item 下架、update_price 改价 |
 | TikTok Shop | 202309 categories / attributes；images/upload（multipart 签名不含请求体）→ products 创建（skus、sales_attributes、product_attributes）；prices/update 改价、products/deactivate 下架 |
 | eBay | Taxonomy（get_category_suggestions 搜索、get_category_subtree 浏览、get_item_aspects_for_category）；Inventory API inventory_item → inventory_item_group（多变体）→ offer（运费 / 退货 / 付款政策、发货地点）→ publish / publish_by_inventory_item_group；bulk_update_price_quantity 改价、offer withdraw 下架 |
-| Shopify | 无平台类目；productSet（一次带选项、变体、图片与库存）发布、productVariantsBulkUpdate 改价、productUpdate 改为 DRAFT 下架 |
-| 沃尔玛 | MP_ITEM feed 发布（异步，定时查询 feed 结果）、PUT /v3/price 改价、DELETE /v3/items 下架；类目填商品类型 |
+| Shopify | 无平台类目；productSet（一次带选项、变体、图片与库存，重新发布时带商品 ID 更新原商品）发布，新商品再用 publishablePublish 上架到 Online Store、productVariantsBulkUpdate 改价、productUpdate 改为 DRAFT 下架 |
+| 沃尔玛 | 仅美国站；MP_ITEM feed 发布（Item Spec 5.0，版本号过期后在其他参数 specVersion 中填写新版本；异步，定时查询 feed 结果）、PUT /v3/price 改价、DELETE /v3/items 下架；类目填商品类型 |
 | Lazada | category/tree、category/attributes；image/migrate → product/create；price_quantity/update 改价、product/deactivate 下架 |
 | 速卖通 | TOP 协议：seller.category.tree.query 类目、product.schema.get 属性；aliexpress.solution.product.post 发布（之后平台审核）；batch.product.price.update 改价、offline.redefining.offlineaeproduct 下架 |
 | Temu | 半托管 / 本土店铺：bg.goods.cats.get / bg.goods.attrs.get；bg.goods.image.upload → bg.goods.add；bg.local.goods.sku.list.price.update 改价、bg.local.goods.sale.status.set 下架（全托管不适用） |
