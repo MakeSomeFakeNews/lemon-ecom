@@ -720,4 +720,26 @@ export default {
   6234: 'Enter Quotes', // 代录报价
   6235: 'Award Quote', // 选定报价
   6236: 'Apply to Shipment', // 写回头程货件
+  // 亚马逊消息通知
+  630: 'Amazon Notifications', // 亚马逊通知
+  6300: 'Manage Queues & Subscriptions', // 维护队列与订阅
+  6301: 'Receive / Reprocess Notifications', // 收取 / 重新处理通知
+  // 亚马逊多渠道配送（MCF）
+  631: 'Multi-Channel Fulfillment', // 多渠道配送
+  6310: 'Submit / Sync Fulfillment', // 提交 / 同步配送
+  6311: 'Cancel / Handle Exceptions', // 取消 / 处理异常
+  // VAT 发票
+  632: 'VAT Invoices', // VAT 发票
+  6320: 'Issue Invoices / Credit Notes', // 开票 / 贷项发票
+  6321: 'Upload to Amazon', // 上传到亚马逊
+  6322: 'Manage Seller VAT Numbers', // 维护卖家税号
+  // 亚马逊透明计划
+  633: 'Transparency', // 透明计划
+  6330: 'Enroll SKUs', // 登记 SKU
+  6331: 'Import / Void Codes', // 导入 / 作废透明码
+  6332: 'Allocate & Print', // 分配打印
+  // 亚马逊 A+ 页面
+  634: 'A+ Content', // A+ 页面
+  6340: 'Edit / Sync', // 编辑 / 同步
+  6341: 'Save to Amazon / Submit', // 保存到亚马逊 / 提交审核
 }

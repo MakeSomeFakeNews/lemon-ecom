@@ -88,6 +88,8 @@ public class AmazonSpConnector implements ChannelConnector {
     private static final String ORDER_DATA = "BUYER,RECIPIENT,PROCEEDS,FULFILLMENT";
     private static final int ORDER_PAGE_SIZE = 100;
     private static final int MAX_ORDER_PAGES = 20;
+    /** 本系统提交的多渠道配送单号前缀（sellerFulfillmentOrderId） */
+    public static final String MCF_ORDER_PREFIX = "LMCF-";
     /** 提前刷新访问令牌的秒数 */
     private static final long TOKEN_SKEW_SECONDS = 60;
     /** 商品详情页域名（按 marketplaceId，未列出的不生成链接） */
@@ -142,7 +144,9 @@ public class AmazonSpConnector implements ChannelConnector {
                 throw e;
             }
             for (JsonNode o : resp.path("orders")) {
-                drafts.add(toDraft(store, o));
+                if (!ownMcf(o)) {
+                    drafts.add(toDraft(store, o));
+                }
             }
             token = HttpJson.text(resp.path("pagination"), "nextToken");
             pages++;
@@ -152,6 +156,17 @@ public class AmazonSpConnector implements ChannelConnector {
             ctx.continueOrdersAt(token);
         }
         return drafts;
+    }
+
+    /** 本系统提交的多渠道配送单在亚马逊也是一张订单：原平台订单已从平台仓出库，不再作为亚马逊订单导入，避免重复扣减库存 */
+    static boolean ownMcf(JsonNode o) {
+        for (JsonNode a : o.path("orderAliases")) {
+            String id = HttpJson.text(a, "aliasId");
+            if ("SELLER_ORDER_ID".equals(HttpJson.text(a, "aliasType")) && id != null && id.startsWith(MCF_ORDER_PREFIX)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static OrderDraft toDraft(EcomStore store, JsonNode o) {
@@ -391,6 +406,18 @@ public class AmazonSpConnector implements ChannelConnector {
     /** SP-API 请求头（含有效的访问令牌，快过期时先刷新） */
     public Map<String, String> apiHeaders(ConnectorContext ctx) {
         return headers(ctx);
+    }
+
+    /** 免授权（grantless）接口的请求头：client_credentials 按 scope 换取令牌，只用于少量管理操作，不缓存 */
+    public Map<String, String> grantlessHeaders(ConnectorContext ctx, String scope) {
+        StoreCredentials c = ctx.credentials();
+        JsonNode resp = HttpJson.postForm(tokenUrl(ctx), Map.of(), "grant_type=client_credentials&scope=" + enc(scope) + "&client_id="
+                + enc(c.require("clientId")) + "&client_secret=" + enc(c.require("clientSecret")), PLATFORM);
+        String token = HttpJson.text(resp, "access_token");
+        if (token == null) {
+            throw new BizException("ecom.error.connectorAuthFailed", PLATFORM, HttpJson.abbreviate(resp.toString()));
+        }
+        return Map.of("x-amz-access-token", token, "Accept", "application/json");
     }
 
     private Map<String, String> headers(ConnectorContext ctx) {

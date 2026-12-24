@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lemon.erp.modules.ecom.vat.mapper.EcomVatInvoiceMapper">
+
+    <sql id="columns">
+        i.id, i.invoice_no, i.invoice_type, i.store_id, i.order_id, i.platform_order_no, i.origin_id, i.return_id, i.marketplace, i.seller_name,
+        i.seller_vat_no, i.seller_address, i.buyer_name, i.buyer_address, i.buyer_country, i.buyer_vat_no, i.currency, i.vat_rate, i.net_amount,
+        i.vat_amount, i.gross_amount, i.invoice_date, i.reason, i.note, i.pdf_file, i.upload_status, i.transaction_id, i.feed_id, i.upload_msg,
+        i.upload_time, i.next_time, i.poll_count, i.create_by, i.create_time, i.update_time, s.name AS store_name, s.platform,
+        (SELECT x.invoice_no FROM ecom_vat_invoice x WHERE x.id = i.origin_id) AS origin_no,
+        (SELECT SUM(c.gross_amount) FROM ecom_vat_invoice c WHERE c.origin_id = i.id) AS credited_amount
+    </sql>
+
+    <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.vat.entity.EcomVatInvoice">
+        SELECT <include refid="columns"/>
+        FROM ecom_vat_invoice i
+        LEFT JOIN ecom_store s ON s.id = i.store_id
+        <where>
+            <if test="q.storeId != null">i.store_id = #{q.storeId}</if>
+            <if test="q.invoiceType != null">AND i.invoice_type = #{q.invoiceType}</if>
+            <if test="q.uploadStatus != null">AND i.upload_status = #{q.uploadStatus}</if>
+            <if test="q.beginDate != null">AND i.invoice_date &gt;= #{q.beginDate}</if>
+            <if test="q.endDate != null">AND i.invoice_date &lt;= #{q.endDate}</if>
+            <if test="q.keyword != null and q.keyword != ''">
+                AND (i.invoice_no LIKE CONCAT('%', #{q.keyword}, '%') OR i.platform_order_no LIKE CONCAT('%', #{q.keyword}, '%')
+                     OR i.buyer_name LIKE CONCAT('%', #{q.keyword}, '%'))
+            </if>
+        </where>
+        ORDER BY i.id DESC
+    </select>
+
+    <select id="selectDetail" resultType="com.lemon.erp.modules.ecom.vat.entity.EcomVatInvoice">
+        SELECT <include refid="columns"/>, i.lines_json
+        FROM ecom_vat_invoice i
+        LEFT JOIN ecom_store s ON s.id = i.store_id
+        WHERE i.id = #{id}
+    </select>
+
+    <select id="selectPending" resultType="com.lemon.erp.modules.ecom.vat.dto.VatViews$PendingOrder">
+        SELECT o.id, o.store_id, s.name AS store_name, s.platform, s.marketplace, o.platform_order_no, o.order_time, o.buyer_name, o.ship_country,
+               o.currency, o.total_amount, o.refund_amount, o.tax_type, o.vat_rate,
+               CASE WHEN EXISTS (SELECT 1 FROM ecom_vat_profile p WHERE p.status = 1 AND p.marketplace = s.marketplace
+                                 AND (p.store_id IS NULL OR p.store_id = o.store_id)) THEN 1 ELSE 0 END AS has_profile
+        FROM ecom_order o
+        JOIN ecom_store s ON s.id = o.store_id
+        WHERE o.status = 'SHIPPED' AND o.tax_type IN ('VAT', 'GST') AND COALESCE(o.tax_facilitator, 0) = 0 AND o.total_amount &gt; 0
+          AND NOT EXISTS (SELECT 1 FROM ecom_vat_invoice i WHERE i.order_id = o.id AND i.invoice_type = 'INVOICE')
+        <if test="storeId != null">AND o.store_id = #{storeId}</if>
+        <if test="keyword != null">AND (o.platform_order_no LIKE CONCAT('%', #{keyword}, '%') OR o.buyer_name LIKE CONCAT('%', #{keyword}, '%'))</if>
+        <if test="from != null">AND o.order_time &gt;= #{from}</if>
+        <if test="to != null">AND o.order_time &lt; #{to}</if>
+        ORDER BY o.order_time DESC, o.id DESC
+    </select>
+
+    <select id="sumCredited" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(gross_amount), 0) FROM ecom_vat_invoice WHERE origin_id = #{originId}
+    </select>
+
+</mapper>

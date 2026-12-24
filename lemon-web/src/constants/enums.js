@@ -192,6 +192,25 @@ export const Ali1688OrderStatus = Object.freeze({
   TERMINATED: 'TERMINATED', // 交易终止
 })
 
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationStatus（字典 ecom_amz_notification_status） */
+export const AmzNotificationStatus = Object.freeze({
+  PENDING: 'PENDING', // 待处理
+  DONE: 'DONE', // 已处理
+  IGNORED: 'IGNORED', // 无需处理
+  FAILED: 'FAILED', // 处理失败
+})
+
+/** com.lemon.erp.modules.ecom.notify.model.AmzNotificationType（字典 ecom_amz_notification_type） */
+export const AmzNotificationType = Object.freeze({
+  ORDER_CHANGE: 'ORDER_CHANGE', // 订单变化
+  ANY_OFFER_CHANGED: 'ANY_OFFER_CHANGED', // 报价变化
+  REPORT_PROCESSING_FINISHED: 'REPORT_PROCESSING_FINISHED', // 报告完成
+  FEED_PROCESSING_FINISHED: 'FEED_PROCESSING_FINISHED', // Feed 处理完成
+  FBA_INVENTORY_AVAILABILITY_CHANGES: 'FBA_INVENTORY_AVAILABILITY_CHANGES', // FBA 库存变化
+  LISTINGS_ITEM_STATUS_CHANGE: 'LISTINGS_ITEM_STATUS_CHANGE', // 在线商品状态变化
+  FULFILLMENT_ORDER_STATUS: 'FULFILLMENT_ORDER_STATUS', // 多渠道配送状态变化
+})
+
 /** com.lemon.erp.modules.ecom.fba.model.AmzReportStatus（字典 ecom_amz_report_status） */
 export const AmzReportStatus = Object.freeze({
   SUBMITTED: 'SUBMITTED', // 已提交
@@ -211,6 +230,16 @@ export const AmzReportType = Object.freeze({
   ESTIMATED_FEES: 'ESTIMATED_FEES', // 预估 FBA 费用
   SETTLEMENT: 'SETTLEMENT', // 结算报告
   SALES_TRAFFIC: 'SALES_TRAFFIC', // 销售与流量
+})
+
+/** com.lemon.erp.modules.ecom.aplus.model.AplusStatus（字典 ecom_aplus_status） */
+export const AplusStatus = Object.freeze({
+  LOCAL: 'LOCAL', // 本地草稿
+  DRAFT: 'DRAFT', // 草稿
+  SUBMITTED: 'SUBMITTED', // 审核中
+  APPROVED: 'APPROVED', // 已通过
+  REJECTED: 'REJECTED', // 未通过
+  REMOVED: 'REMOVED', // 亚马逊上已不存在
 })
 
 /** com.lemon.erp.modules.workflow.model.ApprovalAction（字典 wf_task_action） */
@@ -1533,6 +1562,24 @@ export const MarginGroup = Object.freeze({
   MONTH: 'MONTH',
 })
 
+/** com.lemon.erp.modules.ecom.mcf.model.McfSpeed（字典 ecom_mcf_speed） */
+export const McfSpeed = Object.freeze({
+  STANDARD: 'STANDARD', // 标准
+  EXPEDITED: 'EXPEDITED', // 加急
+  PRIORITY: 'PRIORITY', // 优先
+})
+
+/** com.lemon.erp.modules.ecom.mcf.model.McfStatus（字典 ecom_mcf_status） */
+export const McfStatus = Object.freeze({
+  SUBMITTING: 'SUBMITTING', // 提交中
+  SUBMITTED: 'SUBMITTED', // 已提交
+  OUTBOUND: 'OUTBOUND', // 亚马逊已发货
+  SHIPPED: 'SHIPPED', // 已发货
+  EXCEPTION: 'EXCEPTION', // 需人工处理
+  CANCELLED: 'CANCELLED', // 已取消
+  FAILED: 'FAILED', // 失败
+})
+
 /** com.lemon.erp.modules.system.model.MenuType（字典 sys_menu_type） */
 export const MenuType = Object.freeze({
   M: 'M', // 目录
@@ -2278,6 +2325,34 @@ export const TrafficSort = Object.freeze({
   UNITS: 'UNITS', // 订购件数
   SALES: 'SALES', // 订购销售额
   CONVERSION: 'CONVERSION', // 转化率
+})
+
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyBatchType（字典 ecom_transparency_batch_type） */
+export const TransparencyBatchType = Object.freeze({
+  IMPORT: 'IMPORT', // 导入
+  PRINT: 'PRINT', // 分配打印
+})
+
+/** com.lemon.erp.modules.ecom.transparency.model.TransparencyCodeStatus（字典 ecom_transparency_code_status） */
+export const TransparencyCodeStatus = Object.freeze({
+  AVAILABLE: 'AVAILABLE', // 可用
+  USED: 'USED', // 已使用
+  VOID: 'VOID', // 已作废
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatInvoiceType（字典 ecom_vat_invoice_type） */
+export const VatInvoiceType = Object.freeze({
+  INVOICE: 'INVOICE', // 发票
+  CREDIT_NOTE: 'CREDIT_NOTE', // 贷项发票
+})
+
+/** com.lemon.erp.modules.ecom.vat.model.VatUploadStatus（字典 ecom_vat_upload_status） */
+export const VatUploadStatus = Object.freeze({
+  NONE: 'NONE', // 未上传
+  PENDING: 'PENDING', // 待上传
+  SUBMITTED: 'SUBMITTED', // 处理中
+  DONE: 'DONE', // 已上传
+  FAILED: 'FAILED', // 上传失败
 })
 
 /** com.lemon.erp.modules.fin.model.VoucherSource（字典 fin_voucher_source） */

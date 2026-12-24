@@ -1495,4 +1495,70 @@ export default {
     'PORTAL': 'Forwarder', // 物流商填写
     'INTERNAL': 'Entered Internally', // 内部代录
   },
+  // 亚马逊通知类型
+  ecom_amz_notification_type: {
+    'ORDER_CHANGE': 'Order Changed', // 订单变化
+    'ANY_OFFER_CHANGED': 'Offer Changed', // 报价变化
+    'REPORT_PROCESSING_FINISHED': 'Report Finished', // 报告完成
+    'FBA_INVENTORY_AVAILABILITY_CHANGES': 'FBA Inventory Changed', // FBA 库存变化
+    'LISTINGS_ITEM_STATUS_CHANGE': 'Listing Status Changed', // 商品状态变化
+    'FULFILLMENT_ORDER_STATUS': 'Fulfillment Status Changed', // 配送状态变化
+    'FEED_PROCESSING_FINISHED': 'Feed Processed', // 文件处理完成
+  },
+  // 通知处理状态
+  ecom_amz_notification_status: {
+    'PENDING': 'Pending', // 待处理
+    'DONE': 'Done', // 已处理
+    'IGNORED': 'Ignored', // 已忽略
+    'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送状态
+  ecom_mcf_status: {
+    'SUBMITTING': 'Submitting', // 提交中
+    'SUBMITTED': 'Submitted', // 已提交
+    'OUTBOUND': 'Shipped by Amazon', // 亚马逊已发货
+    'SHIPPED': 'Shipped', // 已发货
+    'EXCEPTION': 'Needs Attention', // 需人工处理
+    'CANCELLED': 'Cancelled', // 已取消
+    'FAILED': 'Failed', // 失败
+  },
+  // 多渠道配送时效
+  ecom_mcf_speed: {
+    'STANDARD': 'Standard', // 标准
+    'EXPEDITED': 'Expedited', // 加急
+    'PRIORITY': 'Priority', // 优先
+  },
+  // VAT 发票类型
+  ecom_vat_invoice_type: {
+    'INVOICE': 'Invoice', // 发票
+    'CREDIT_NOTE': 'Credit Note', // 贷项发票
+  },
+  // VAT 发票上传状态
+  ecom_vat_upload_status: {
+    'NONE': 'Not Uploaded', // 未上传
+    'PENDING': 'Queued', // 待上传
+    'SUBMITTED': 'Processing', // 处理中
+    'DONE': 'Uploaded', // 已上传
+    'FAILED': 'Failed', // 失败
+  },
+  // 透明码状态
+  ecom_transparency_code_status: {
+    'AVAILABLE': 'Available', // 可用
+    'USED': 'Used', // 已使用
+    'VOID': 'Void', // 已作废
+  },
+  // 透明码批次类型
+  ecom_transparency_batch_type: {
+    'IMPORT': 'Import', // 导入
+    'PRINT': 'Print', // 打印
+  },
+  // A+ 页面状态
+  ecom_aplus_status: {
+    'LOCAL': 'Local Draft', // 本地草稿
+    'DRAFT': 'Amazon Draft', // 亚马逊草稿
+    'SUBMITTED': 'In Review', // 审核中
+    'APPROVED': 'Published', // 已发布
+    'REJECTED': 'Rejected', // 未通过
+    'REMOVED': 'Removed on Amazon', // 亚马逊已删除
+  },
 }

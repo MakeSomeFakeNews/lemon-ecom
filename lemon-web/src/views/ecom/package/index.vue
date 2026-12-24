@@ -66,7 +66,8 @@
             </a-tooltip>
           </template>
           <template v-else-if="column.key === 'owh'">
-            <OwhPackageCell :info="owhMap[record.id]" />
+            <OwhPackageCell v-if="owhMap[record.id] || !mcfMap[record.id]" :info="owhMap[record.id]" />
+            <McfPackageCell v-else :info="mcfMap[record.id]" />
           </template>
           <template v-else-if="column.key === 'tracking'">
             <div>{{ record.trackingNo || '-' }}</div>
@@ -99,6 +100,7 @@
     <LabelModal ref="labelModal" @done="afterChange" />
     <TrackingModal ref="trackingModal" @done="afterChange" />
     <OwhPushModal ref="owhPushModal" @done="afterChange" />
+    <McfModal ref="mcfModal" @done="afterChange" />
   </div>
 </template>
 
@@ -108,6 +110,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Modal } from 'ant-design-vue'
 import {
+  AmazonOutlined,
   CarOutlined,
   CloudUploadOutlined,
   EditOutlined,
@@ -135,6 +138,9 @@ import TrackingModal from './TrackingModal.vue'
 import OwhPushModal from '../owh-outbound/PushModal.vue'
 import OwhPackageCell from '@/components/ecom/owh/OwhPackageCell.vue'
 import { useOwhPackages } from '@/components/ecom/owh/owhPackages'
+import McfModal from '../mcf/McfModal.vue'
+import McfPackageCell from '../mcf/McfPackageCell.vue'
+import { mcfOccupied, useMcfPackages } from '../mcf/mcfPackages'
 import { owhAllMappings } from '@/api/ecom/owh'
 import {
   cancelEcomPackage,
@@ -250,6 +256,9 @@ const trackingModal = ref()
 const owhPushModal = ref()
 // 海外仓：包裹的海外仓出库状态；发货仓是海外仓的包裹推送海外仓出库单（不在本地打单）
 const owhMap = useOwhPackages(list)
+// 多渠道配送：由亚马逊 FBA 库存配送的包裹的状态
+const mcfModal = ref()
+const mcfMap = useMcfPackages(list)
 async function pushOwh() {
   const mappings = (await owhAllMappings()) || []
   const rows = list.value.filter((r) => selectedKeys.value.includes(r.id))
@@ -325,6 +334,15 @@ const rowActions = (record) => [
   { key: 'label', label: t('ecomOrder.pkg.label'), icon: ThunderboltOutlined, perm: 'ecom:package:label', show: canLabel(record), onClick: () => labelModal.value.open([record.id]) },
   { key: 'viewLabel', label: t('ecomOrder.pkg.viewLabel'), icon: FilePdfOutlined, perm: 'ecom:package:list', show: !!record.hasLabel, onClick: () => viewLabel(record) },
   { key: 'ship', label: t('ecomOrder.pkg.ship'), icon: CarOutlined, perm: 'ecom:package:ship', show: canShipPackage(record), more: true, onClick: () => shipIds([record.id]) },
+  {
+    key: 'mcf',
+    label: t('ecomMcf.action'),
+    icon: AmazonOutlined,
+    perm: 'ecom:mcf:add',
+    show: record.status === EcomPackageStatus.WAIT_LABEL && !mcfOccupied(mcfMap.value[record.id]),
+    more: true,
+    onClick: () => mcfModal.value.open({ packageId: record.id })
+  },
   { key: 'tracking', label: t('ecomOrder.pkg.tracking'), icon: NumberOutlined, perm: 'ecom:package:label', show: canTracking(record), more: true, onClick: () => trackingModal.value.openTracking(record) },
   { key: 'edit', label: t('ecomOrder.pkg.edit'), icon: EditOutlined, perm: 'ecom:package:label', show: canEditPackage(record), more: true, onClick: () => trackingModal.value.openEdit(record) },
   { key: 'refetch', label: t('ecomOrder.pkg.refetch'), icon: ReloadOutlined, perm: 'ecom:package:label', show: canRefetch(record), more: true, onClick: () => refetch(record.id) },

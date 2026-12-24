@@ -959,6 +959,68 @@ public void onOrderApproved(FlowFinishedEvent e) {
 - 演示数据：`AutoDemoContributor`（order 190）从模板创建 12 条启用的规则（限定演示店铺）和 2 条自定义规则（且 / 或条件、停用的 Webhook），用演示数据中的真实对象生成近 14 天的执行日志（成功、部分成功、失败、防抖跳过、条件不满足、达到上限）和待办；日志只是历史记录，不实际执行动作。
 - 测试：`EcomAutomationTests`（目录与模板、校验与密钥加密、条件且 / 或与范围、订单写入后异步执行与 Webhook 签名重试、单个动作失败不影响其他与重试、防抖与上限、调价 / 仅建议、采购计划、广告动作、新差评建工单、监控预警、试运行无副作用、扫描类立即执行）。
 
+### 亚马逊消息通知
+
+代码在 `ecom/notify`，接口 `/ecom/amz-notify`，页面 `views/ecom/amz-notify`（菜单「运营管理 → 店铺管理 → 亚马逊通知」，权限 `ecom:amzNotify:*`），语言包 `ecomNotify.js`。亚马逊把变化投递到卖家自己的 SQS 队列，系统每分钟收取一次，订单、报告、报价、库存不必等定时同步。
+
+- **队列**（`ecom_amz_notify_channel`，每个店铺一个）：队列 ARN、区域、访问密钥（`CredentialCipher` 加密，只写不读）。队列必须是标准队列，访问策略允许亚马逊账号 `437568002678` 执行 `sqs:SendMessage`、`sqs:GetQueueAttributes`；访问密钥只需要该队列的 `sqs:ReceiveMessage`、`sqs:DeleteMessage`、`sqs:GetQueueAttributes`。SaaS 模式下不同租户不能共用一个队列（通知只会被先收取的租户处理）。
+- **目的地与订阅**（`AmazonNotificationsClient`，Notifications API v1）：目的地、取消订阅是免授权接口，用 `client_credentials` + `sellingpartnerapi::notifications` 换取令牌（`AmazonSpConnector.grantlessHeaders`），创建订阅用店铺授权。订阅属于卖家账号，同一账号的多个站点店铺配置一个队列即可；该类型已投递到其他目的地时不接管，提示先取消。`LISTINGS_ITEM_STATUS_CHANGE` 亚马逊只支持 EventBridge，订阅后要在 AWS 中关联合作伙伴事件源，并建规则转发到同一个队列（报文外层的 `detail` 会自动去掉）。
+- **SQS**：没有引入 AWS SDK，`SqsClient` 直接用 JSON 协议，`AwsSigV4` 签名（`AwsSigV4Tests` 用 AWS 公开的签名测试向量验证）。长轮询只等 1 秒，队列取空即结束。
+- **处理**（`AmzNotificationService`，定时任务 `ecom.amzNotifyPoll`）：按通知 ID 去重写入 `ecom_amz_notification` → 按店铺 + 类型合并交给 `AmzNotificationHandler` → 处理完成才从队列删除。店铺按通知中的卖家 ID + 站点 ID 查找（`AmzStoreLocator`）；失败的隔 2、4、8、16 分钟重试，5 次后只能在页面重新处理；`latestOnly` 的类型同一对象只处理最新的一条（SQS 不保证顺序）。日志默认保留 30 天（`ecom.amzNotifyClean`）。
+
+| 通知 | 处理 |
+|---|---|
+| ORDER_CHANGE | `EcomSyncService.sync` 增量同步：同一批每个店铺只同步一次，距离上次同步不到 3 分钟时推迟（searchOrders 限速），事件之后已同步过的不再同步 |
+| ANY_OFFER_CHANGED | 写竞品价格快照（`EcomCompetitorPriceService.saveApi`），更新 ASIN 监控的卖家数、售价，卖家数增加时按跟卖预警 |
+| REPORT_PROCESSING_FINISHED | 立即 `AmzReportService.poll`，非本系统创建的报告忽略 |
+| FEED_PROCESSING_FINISHED | 立即查询 VAT 发票上传的结果，非本系统提交的忽略 |
+| FBA_INVENTORY_AVAILABILITY_CHANGES | 按站点更新平台仓库存快照和 FBA 库存健康的数量 |
+| LISTINGS_ITEM_STATUS_CHANGE | 更新在线商品状态 |
+| FULFILLMENT_ORDER_STATUS | 立即同步对应的多渠道配送单 |
+
+新增一种通知：在 `AmzNotificationType` 登记（报文版本、是否 EventBridge、是否只取最新）和字典 `ecom_amz_notification_type`，在 `AmzMessage.parse` 中取对象标识，实现一个 `AmzNotificationHandler`（要能重复执行）。
+
+### 亚马逊多渠道配送
+
+代码在 `ecom/mcf`，接口 `/ecom/mcf`，页面 `views/ecom/mcf`（菜单「物流管理 → FBA → 多渠道配送」，权限 `ecom:mcf:*`），语言包 `ecomMcf.js`。其他平台的自发货订单（以及手工单、补发单）用某个亚马逊店铺的 FBA 库存配送，入口在「包裹打单」（待打单的包裹）和「平台订单」（待打单、缺货的订单）的「FBA 配送」。接入方式与海外仓出库相同：配送单（`ecom_mcf_order`）对应一个包裹，拿到运单号后包裹走现有的发货流程。
+
+- **接口**：`AmazonOutboundClient`，Fulfillment Outbound API v2020-07-01。2026-07-04 版已发布，旧版在官方文档中标为旧版但没有下线日期；以后迁移只改这个类。
+- **SKU**（`McfSourceResolver`）：包裹中的物料按该亚马逊店铺「平台仓配送、单品」的在线商品换算成 SKU 与件数，要能整除多件装数量；有多个时优先选平台可售数量够的，可在页面改选。
+- **提交**：先预览费用与时效（不产生费用），用户二次确认；提交时服务端重新预览，费用高于确认金额时不提交。登记配送单、把包裹发货仓改为该店铺的平台仓、检查系统库存在一个事务中完成，之后才调用亚马逊。超时、5xx 等结果不确定时按订单号查询，仍不确定的保持「提交中」由同步确认，不会重复下单；明确被拒绝的记为失败并恢复发货仓。
+- **库存与费用**：库存只在包裹发货时从平台仓扣减一次，待打单的包裹占用平台仓的空闲库存。亚马逊把配送单也列为一张订单（销售渠道 NON_AMAZON），提交的订单号带前缀 `LMCF-`，`AmazonSpConnector` 拉取订单时按卖家订单号识别并跳过，不会再次导入出库。预估费用折算本位币后作为包裹运费计入订单物流成本；亚马逊结算中的实际配送费记在亚马逊店铺名下，不会自动冲减预估数。
+- **拦截**：`McfPackageGuard` 在打单、填写运单号、取消、合并、拆分、改发货仓前检查，已提交的包裹要先取消配送单。订单被买家或本地取消、包裹随之取消时，下次同步自动请求亚马逊取消。
+- **同步**：定时任务 `ecom.mcfSync` 每 15 分钟，或收到 `FULFILLMENT_ORDER_STATUS` 通知时。亚马逊拆成多个包裹时，包裹用第一个运单号，全部运单号记在配送单上；只配送了一部分（CompletePartialled）的为「需人工处理」，可按整单发货或结束配送单。
+
+### VAT 发票
+
+代码在 `ecom/vat`，接口 `/ecom/vat-invoice`，页面 `views/ecom/vat-invoice`（菜单「财务管理 → 平台结算 → VAT 发票」，权限 `ecom:vatInvoice:*`），语言包 `ecomVat.js`。
+
+- **卖家税号**（`ecom_vat_profile`）：按站点维护税号、开票名称地址和发票号前缀，店铺主体不同时可为店铺单独维护（优先于站点通用的）。发票号 = 前缀 + 6 位流水，在开票事务中对税号行加锁取号，回滚时流水一起回退，保证连续；流水号只能改大，前缀不能与其他税号信息相同。
+- **开票**（`VatInvoiceService`）：订单已发货、税种为 VAT / GST、不是平台代扣代缴（代扣代缴的由平台开票）。税率、税额取订单上的税务字段，口径同 `EcomOrderTax`、不扣退款；明细按各行（商品 + 运费 + 税 − 优惠）的比例分摊，尾差放在最后一行。一张订单只开一张发票，买卖双方、金额、明细存快照，开票后不能修改、删除；退款开贷项发票，合计不超过发票金额。
+- **PDF**（`VatInvoicePdf`）：内容固定为英文，第一次生成后存到附件目录，下载、上传用同一份。服务端生成 PDF 用契约 `framework/print/PdfPrinter`（system 模块的 `JasperPdfPrinter` 实现，走 `PrintService` 的默认版式，平台可为模板标识 `ecom.vatInvoice` 上传 JRXML）；PDF 字体没有多数带变音符号的欧洲字母，会替换为拉丁转写（ä → ae、ł → l）。发票不经过前端组装，因此不在 `PRINT_TYPES` 中登记，「打印模板」的字段、列设置对它不生效。
+- **上传**（`VatUploadService`，定时任务 `ecom.vatUpload` 每 2 分钟）：只有亚马逊欧洲站可用，应用需要「税务发票」受限角色。Feed 类型 `UPLOAD_VAT_INVOICE`，发票信息放在 `feedOptions`（`metadata:OrderId`、`metadata:InvoiceNumber`、`metadata:DocumentType`，贷项发票另需 `metadata:TransactionId`，取自 VAT 发票数据报告的 transaction-id 列，需人工填写）；不传金额，避免与亚马逊的计算差一分被拒绝。每张间隔 3 秒，轮询处理报告后记录结果，收到 `FEED_PROCESSING_FINISHED` 通知时立即查询。
+- **通用 Feeds 客户端**：`ecom/feed/AmazonFeedsClient`（Feeds API 2021-06-30），提交内容、查询状态、下载处理报告，其他 Feed 类型直接使用。
+
+### 亚马逊透明计划
+
+代码在 `ecom/transparency`，接口 `/ecom/transparency`，页面 `views/ecom/transparency`（菜单「商品管理 → 商品资料 → 透明计划」，权限 `ecom:transparency:*`），语言包 `ecomTransparency.js`。
+
+公开的 SP-API 没有申请、下载透明码的接口（订单、购买面单接口中只能查看或提交已贴的码），因此透明码由人工从亚马逊透明计划后台下载后导入，这里负责登记、分配和打印。
+
+- **登记**（`ecom_transparency_sku`）：在线商品加入透明计划，可填写 GTIN 和余量预警数。停用表示已退出，不再分配。
+- **导入**：前端从 csv / txt / xlsx 中识别透明码后提交，格式由 `TransparencyCodes` 校验——亚马逊生成的 `AZ:` / `ZA:` + 26 位，或品牌自有序列号 SGTIN（`(01)` GTIN `(21)` 序列号，GTIN 与登记的不一致时不导入）。码在租户内唯一，已存在的（含其他 SKU 的）跳过。
+- **分配打印**：锁定 SKU 后按导入顺序取可用的码改为已使用，之后不会再分配；补打只能重印原批次的同一批码并累计打印次数；损坏、丢失的标签作废。标签模板 `label.transparency`（`utils/labels.js`），码制为 Data Matrix，由 `utils/dataMatrix.js` 生成（ECC 200 正方形符号，没有引入新的依赖），「打印模板」中其他标签也可选用。
+- **预警**：分配后和每天的定时任务 `ecom.transparencyWarn` 检查，低于预警数时给有分配打印权限的用户发站内消息，每个 SKU 每天一次。
+
+### 亚马逊 A+ 页面
+
+代码在 `ecom/aplus`，接口 `/ecom/aplus`，页面 `views/ecom/aplus`（菜单「商品管理 → 刊登定价 → A+ 页面」，权限 `ecom:aplus:*`），语言包 `ecomAplus.js`。接口为 A+ Content API 2020-11-01 与 Uploads API 2020-11-01（`AmazonAplusClient`），应用需要「商品刊登」角色，店铺需要品牌备案。
+
+- **内容**：`ecom_aplus_content.document_json` 按亚马逊的 `contentDocument` 原样保存。页面能编辑的模块在 `views/ecom/aplus/modules.js` 的 `MODULES` 中定义（图片标题与文字、单侧图片、三图文、四图文、对比表、文字、商品描述、公司徽标），其他类型（高级 A+、品牌故事等）只能移动、删除，内容和不认识的字段原样提交，不会丢失。增加一种模块在 `MODULES` 中登记字段与图片尺寸即可。正文每行一段，没有改动的段落保留加粗等格式，改动过的去掉格式（格式按字符位置记录）。
+- **图片**：`createUploadDestinationForResource` 取得上传标识和地址，地址的查询参数作为表单字段、图片放最后 POST 上传；亚马逊只返回标识，本地留一份（`ecom_aplus_image`）用于预览。前端校验不小于模块要求的尺寸，按比例居中裁剪。
+- **流程**：编辑保存在本地（`dirty` = 1）→ 校验（`validateContentDocumentAsinRelations`，返回 200 不代表通过）→ 保存到亚马逊（草稿，整体替换关联的 ASIN）→ 提交审核。内容标识在创建后立即记录，后面的步骤失败时重试不会重复创建；审核中不能修改；已发布的可从全部 ASIN 撤下。亚马逊没有删除接口，只能删除本地草稿和亚马逊上已不存在的。
+- **同步**：手工按店铺同步，或定时任务 `ecom.aplusSync` 每小时更新有审核中页面的店铺。状态取自列表接口，只有更新时间变化的才重新取内容；本地有未保存的修改时不覆盖。审核有结果时发站内消息；接口不返回未通过的原因，要到卖家后台查看。
+
 ## 财务管理
 
 代码在 `modules/fin`，前端 `views/fin`、`components/fin`。
