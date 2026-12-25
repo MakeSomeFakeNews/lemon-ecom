@@ -24,6 +24,7 @@
 
 <p align="center">
   <a href="https://makesomefakenews.github.io/lemon-ecom-website/"><b>官网</b></a> ·
+  <a href="https://ecom.dqq.me"><b>在线演示</b></a> ·
   <a href="https://makesomefakenews.github.io/lemon-ecom-website/manual/guide/"><b>用户手册</b></a> ·
   <a href="https://makesomefakenews.github.io/lemon-ecom-website/dev/start/"><b>开发文档</b></a> ·
   <a href="#快速开始"><b>快速开始</b></a> ·
@@ -162,6 +163,10 @@ flowchart LR
   </tr>
 </table>
 
+## 在线演示
+
+打开 **[https://ecom.dqq.me](https://ecom.dqq.me)**，按页面提示完成 GitHub 验证，再用预填的演示账号登录。你可以查看多店铺销售看板、平台订单和利润报表。演示环境只读，无需安装。
+
 ## 快速开始
 
 ### 方式一：免装数据库体验
@@ -298,6 +303,8 @@ lemon-ecom
 - **Platform**: visual approval workflow (Flowable), SaaS multi-tenancy with industry templates, menu / button / API permissions, department data permissions and store-level data permissions, AI assistants (DeepSeek, Qwen, GLM, Kimi, Doubao), WeChat mini program, DingTalk / WeCom / Feishu, Chinese and English UI, Docker deployment
 
 Connectors are implemented from the platforms' public documentation and tested against local mock servers; verify them with your own developer accounts before production use. See the [platform checklist](docs/platforms.md) (in Chinese).
+
+**[Online demo](https://ecom.dqq.me)** · Complete the GitHub check and sign in with the prefilled demo account to explore sales, orders and profit reports in read-only mode.
 
 **Quick start** without MySQL / Redis: `./gradlew bootTestRun`, then `cd lemon-web && npm install && npm run dev` and open http://localhost:5173 (tenant「柠檬科技」, `admin` / `admin123`). A complete demo seller is generated automatically in about 1–2 minutes (10 stores, 40 products with images, 120 days of orders, inbound shipments, settlements, ads, customer service, FBA, overseas warehouses and more). With Docker: `cd docker && cp .env.example .env && docker compose up -d --build`, set `LEMON_ECOM_DEMO_DATA=true` in `.env` for demo data.
 
