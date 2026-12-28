@@ -169,18 +169,7 @@ flowchart LR
 
 ## 快速开始
 
-### 方式一：免装数据库体验
-
-只需要 JDK 17 和 Node 20+：
-
-```bash
-./gradlew bootTestRun                         # 后端：H2 内存库 + 内存缓存
-cd lemon-web && npm install && npm run dev    # 前端：http://localhost:5173
-```
-
-后端启动完成后会自动生成一套**演示数据**（约 1–2 分钟，看板上显示进度）：一个跨境卖家的 10 个平台店铺（亚马逊美 / 德 / 日、虾皮、TikTok Shop、Temu、速卖通、Shopify、eBay 等）、40 个带图片的商品、供应商与采购、头程货件、近 120 天约 5000 张订单（各作业环节都有）、退货、结算回款、广告、客服、FBA、海外仓、产品开发与 1688 采购、补货与预测。`bootTestRun` 以 SaaS 模式运行，登录时租户填「柠檬科技」；设置 `LEMON_ECOM_DEMO_DATA=false` 可以关闭演示数据。
-
-### 方式二：Docker 一键部署
+### 方式一：Docker 一键部署
 
 安装了 Docker（含 Compose v2）时，一条命令启动 MySQL、Redis、后端和前端：
 
@@ -192,7 +181,9 @@ docker compose up -d --build
 
 启动完成后访问 http://localhost（端口见 `.env` 中的 `WEB_PORT`）。也可以使用 Release 中的 Docker 部署包，直接拉取 `ghcr.io` 上的镜像。
 
-### 方式三：源码运行（MySQL + Redis）
+设置了 `LEMON_ECOM_DEMO_DATA=true` 时，后端启动完成后会自动生成一套**演示数据**（约 1–2 分钟，看板上显示进度）：一个跨境卖家的 10 个平台店铺（亚马逊美 / 德 / 日、虾皮、TikTok Shop、Temu、速卖通、Shopify、eBay 等）、40 个带图片的商品、供应商与采购、头程货件、近 120 天约 5000 张订单（各作业环节都有）、退货、结算回款、广告、客服、FBA、海外仓、产品开发与 1688 采购、补货与预测。
+
+### 方式二：源码运行（MySQL + Redis）
 
 ```bash
 # 1. 初始化数据库（会删除并重建全部表）
@@ -306,7 +297,7 @@ Connectors are implemented from the platforms' public documentation and tested a
 
 **[Online demo](https://ecom.dqq.me)** · Complete the GitHub check and sign in with the prefilled demo account to explore sales, orders and profit reports in read-only mode.
 
-**Quick start** without MySQL / Redis: `./gradlew bootTestRun`, then `cd lemon-web && npm install && npm run dev` and open http://localhost:5173 (tenant「柠檬科技」, `admin` / `admin123`). A complete demo seller is generated automatically in about 1–2 minutes (10 stores, 40 products with images, 120 days of orders, inbound shipments, settlements, ads, customer service, FBA, overseas warehouses and more). With Docker: `cd docker && cp .env.example .env && docker compose up -d --build`, set `LEMON_ECOM_DEMO_DATA=true` in `.env` for demo data.
+**Quick start** with Docker: `cd docker && cp .env.example .env` (set the passwords and `JWT_SECRET`, plus `LEMON_ECOM_DEMO_DATA=true` for demo data), then `docker compose up -d --build` and open http://localhost (`admin` / `admin123`). With demo data enabled, a complete demo seller is generated automatically in about 1–2 minutes (10 stores, 40 products with images, 120 days of orders, inbound shipments, settlements, ads, customer service, FBA, overseas warehouses and more). From source: JDK 17, Node 20+, MySQL 8 and Redis are required; import `sql/init.sql`, run `./gradlew bootRun`, then `cd lemon-web && npm install && npm run dev` and open http://localhost:5173.
 
 **Upgrading**: back up the database, update the code or images and restart; the schema is upgraded automatically. Never run `sql/init.sql` against an existing database, it recreates every table. See the [upgrade notes](docs/upgrade.md) (in Chinese).
 
