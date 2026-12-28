@@ -20,6 +20,12 @@
         ORDER BY t.code
     </select>
 
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinAsset" flushCache="true">
+        SELECT t.* FROM fin_asset t
+        WHERE t.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY t.id FOR UPDATE
+    </select>
+
     <select id="selectDepreciable" resultType="com.lemon.erp.modules.fin.entity.FinAsset">
         SELECT * FROM fin_asset
         WHERE status IN ('IN_USE', 'IDLE') AND use_date &lt; #{periodStart} AND depreciated_months &lt; useful_months
@@ -32,7 +38,7 @@
             depreciated_months = depreciated_months + (CASE WHEN #{amount} &gt;= 0 THEN 1 ELSE -1 END),
             update_time = NOW()
         WHERE id = #{id}
-        <if test="expectedMonths != null">AND depreciated_months = #{expectedMonths}</if>
+        <if test="expectedMonths != null">AND depreciated_months = #{expectedMonths} AND status &lt;&gt; 'DISPOSED'</if>
     </update>
 
 </mapper>

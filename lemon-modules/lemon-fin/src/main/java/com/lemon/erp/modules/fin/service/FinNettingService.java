@@ -132,10 +132,9 @@ public class FinNettingService {
         nettingMapper.insertItems(items);
         for (FinNettingItem i : items) {
             // 按条件累加，并发核销超过余额时更新不到
-            if (billMapper.addSettled(i.getBillId(), i.getAmount()) == 0) {
+            if (billMapper.addSettled(i.getBillId(), i.getAmount(), i.getAmount()) == 0) {
                 throw new BizException("fin.error.nettingExceedsRemaining", bills.get(i.getBillId()).getBillNo());
             }
-            billMapper.addSettledFc(i.getBillId(), i.getAmount());
         }
         String customerName = billService.partnerName(BillKind.AR, req.customerId());
         String summary = Messages.get(Messages.DEFAULT_LOCALE, "fin.text.nettingSummary", customerName, supplier.getName());
@@ -160,11 +159,13 @@ public class FinNettingService {
                 voucherService.deleteOwned(n.getVoucherId());
             }
             for (FinNettingItem i : itemMapper.selectList(Wrappers.<FinNettingItem>lambdaQuery().eq(FinNettingItem::getNettingId, id))) {
-                billMapper.addSettled(i.getBillId(), i.getAmount().negate());
-                billMapper.addSettledFc(i.getBillId(), i.getAmount().negate());
+                billMapper.addSettled(i.getBillId(), i.getAmount().negate(), i.getAmount().negate());
             }
             itemMapper.delete(Wrappers.<FinNettingItem>lambdaQuery().eq(FinNettingItem::getNettingId, id));
-            nettingMapper.deleteById(id);
+            // 并发删除同一张时只有一个生效，另一个整体回滚，避免重复恢复已核销
+            if (nettingMapper.deleteById(id) == 0) {
+                throw new BizException("fin.error.dataChangedRefresh");
+            }
         }
     }
 

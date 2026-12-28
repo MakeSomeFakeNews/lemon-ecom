@@ -15,6 +15,9 @@ public interface FinAdvanceMapper extends BaseMapper<FinAdvance> {
     Page<FinAdvance> selectPageList(Page<FinAdvance> page, @Param("kind") SettleKind kind, @Param("partnerId") Long partnerId,
                                     @Param("keyword") String keyword, @Param("onlyOpen") boolean onlyOpen);
 
+    /** 锁定（行锁）并返回最新数据 */
+    FinAdvance selectForUpdate(@Param("id") Long id);
+
     FinAdvance selectDetail(@Param("id") Long id);
 
     List<FinAdvanceApply> selectApplies(@Param("advanceId") Long advanceId);

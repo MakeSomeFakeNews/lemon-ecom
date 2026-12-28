@@ -43,7 +43,6 @@ import java.util.Set;
 import static com.lemon.erp.modules.fin.model.FinConstants.firstDay;
 import static com.lemon.erp.modules.fin.model.FinConstants.lastDay;
 import static com.lemon.erp.modules.fin.model.FinConstants.periodOf;
-import static com.lemon.erp.modules.fin.model.FinConstants.previous;
 
 /**
  * 固定资产：平均年限法，月折旧额 = 原值 × (1 - 残值率) / 使用月数，开始使用的次月开始计提，最后一个月计提剩余部分。
@@ -84,6 +83,14 @@ public class FinAssetService {
         }
         fillComputed(asset);
         return asset;
+    }
+
+    /** 锁定资产并返回最新数据：处置、修改、变动、撤销折旧互斥 */
+    private FinAsset lock(Long id) {
+        if (id == null || assetMapper.selectForUpdate(List.of(id)).isEmpty()) {
+            throw new BizException("fin.error.assetDoesNotExist");
+        }
+        return get(id);
     }
 
     @Transactional
@@ -137,7 +144,7 @@ public class FinAssetService {
     /** 已计提折旧的资产不能修改原值、残值率、年限和开始使用日期 */
     @Transactional
     public void update(Long id, AssetRequest req) {
-        FinAsset old = get(id);
+        FinAsset old = lock(id);
         if (old.getStatus() == AssetStatus.DISPOSED) {
             throw new BizException("fin.error.assetHasDisposedCannotModified");
         }
@@ -186,7 +193,7 @@ public class FinAssetService {
      */
     @Transactional
     public Long dispose(Long id, DisposeRequest req) {
-        FinAsset asset = get(id);
+        FinAsset asset = lock(id);
         if (asset.getStatus() == AssetStatus.DISPOSED) {
             throw new BizException("fin.error.assetHasDisposed");
         }
@@ -194,10 +201,14 @@ public class FinAssetService {
         int period = periodOf(disposeDate);
         periodService.checkOpen(period);
         boolean depreciableThisMonth = asset.getUseDate().isBefore(firstDay(period))
-                && asset.getDepreciatedMonths() < asset.getUsefulMonths();
+                && asset.getDepreciatedMonths() < asset.getUsefulMonths() && depreciationOf(asset).signum() > 0;
         if (depreciableThisMonth && !depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery()
                 .eq(FinDepreciation::getPeriod, period).eq(FinDepreciation::getAssetId, id))) {
             throw new BizException("fin.error.fixedAssetsReducedMonthStillDepreciated", period);
+        }
+        if (depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().gt(FinDepreciation::getPeriod, period)
+                .eq(FinDepreciation::getAssetId, id))) {
+            throw new BizException("fin.error.assetDepreciatedAfterDisposal", period);
         }
         BigDecimal income = Decimals.nz(req.income());
         BigDecimal expense = Decimals.nz(req.expense());
@@ -246,7 +257,7 @@ public class FinAssetService {
      */
     @Transactional
     public void move(Long id, AssetMoveRequest req) {
-        FinAsset asset = get(id);
+        FinAsset asset = lock(id);
         if (asset.getStatus() == AssetStatus.DISPOSED) {
             throw new BizException("fin.error.assetHasDisposed");
         }
@@ -345,13 +356,18 @@ public class FinAssetService {
         if (depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().eq(FinDepreciation::getPeriod, period))) {
             throw new BizException("fin.error.depreciationHasAlreadyAccruedPeriod", period);
         }
-        // 必须按月顺序计提：之后的期间已计提时不能补提，之前有计提时上一期必须已计提
+        // 必须按月顺序计提：之后的期间已计提时不能补提，之前有计提时中间不能漏掉有应计折旧的月份（没有可计提资产的月份跳过）
         if (depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().gt(FinDepreciation::getPeriod, period))) {
             throw new BizException("fin.error.depreciationHasAccruedLaterPeriodsPeriod", period);
         }
-        if (depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().lt(FinDepreciation::getPeriod, period))
-                && !depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().eq(FinDepreciation::getPeriod, previous(period)))) {
-            throw new BizException("fin.error.accrueDepreciationPeriodFirst", previous(period));
+        FinDepreciation last = Queries.first(depreciationMapper, Wrappers.<FinDepreciation>lambdaQuery()
+                .lt(FinDepreciation::getPeriod, period).orderByDesc(FinDepreciation::getPeriod));
+        if (last != null) {
+            for (LocalDate m = firstDay(last.getPeriod()).plusMonths(1); m.isBefore(firstDay(period)); m = m.plusMonths(1)) {
+                if (assetMapper.selectDepreciable(m).stream().anyMatch(a -> depreciationOf(a).signum() > 0)) {
+                    throw new BizException("fin.error.accrueDepreciationPeriodFirst", periodOf(m));
+                }
+            }
         }
         LocalDate start = firstDay(period);
         List<FinAsset> assets = assetMapper.selectDepreciable(start);
@@ -405,12 +421,20 @@ public class FinAssetService {
         }
         List<FinDepreciation> records = depreciationMapper.selectList(Wrappers.<FinDepreciation>lambdaQuery()
                 .eq(FinDepreciation::getPeriod, period));
+        // 处置凭证按当时的累计折旧结转，处置后不能再撤销折旧
+        for (FinAsset a : assetMapper.selectForUpdate(records.stream().map(FinDepreciation::getAssetId).toList())) {
+            if (a.getStatus() == AssetStatus.DISPOSED) {
+                throw new BizException("fin.error.depreciatedAssetDisposed", a.getName());
+            }
+        }
         records.stream().map(FinDepreciation::getVoucherId).filter(java.util.Objects::nonNull).distinct()
                 .forEach(voucherId -> voucherService.delete(List.of(voucherId)));
         for (FinDepreciation r : records) {
             assetMapper.addDepreciation(r.getAssetId(), r.getAmount().negate(), null);
         }
-        depreciationMapper.delete(Wrappers.<FinDepreciation>lambdaQuery().eq(FinDepreciation::getPeriod, period));
+        if (depreciationMapper.delete(Wrappers.<FinDepreciation>lambdaQuery().eq(FinDepreciation::getPeriod, period)) != records.size()) {
+            throw new BizException("fin.error.dataChangedRefresh");
+        }
     }
 
     // ---------------------------------------------------------------- 内部

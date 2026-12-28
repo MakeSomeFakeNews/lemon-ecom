@@ -28,6 +28,12 @@
         WHERE t.id = #{id}
     </select>
 
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinSettlement" flushCache="true">
+        SELECT t.* FROM fin_settlement t
+        WHERE t.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY t.id FOR UPDATE
+    </select>
+
     <select id="selectPartnerSummary" resultType="com.lemon.erp.modules.fin.dto.PartnerAmountRow">
         SELECT t.partner_id, COALESCE(c.code, s.code) AS partner_code, COALESCE(c.name, s.name) AS partner_name,
                COUNT(*) AS settle_count, SUM(t.amount) AS amount

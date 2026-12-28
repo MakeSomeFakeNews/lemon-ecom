@@ -22,6 +22,9 @@ public interface FinInvoiceMapper extends BaseMapper<FinInvoice> {
     /** 增加勾稽金额，超过发票金额时返回 0 */
     int addMatched(@Param("id") Long id, @Param("amount") java.math.BigDecimal amount);
 
+    /** 锁定发票（勾稽、取消勾稽、作废互斥） */
+    FinInvoice selectForUpdate(@Param("id") Long id);
+
     FinInvoice selectDetail(@Param("id") Long id);
 
     List<FinInvoiceItem> selectItems(@Param("invoiceId") Long invoiceId);
@@ -30,7 +33,8 @@ public interface FinInvoiceMapper extends BaseMapper<FinInvoice> {
     List<com.lemon.erp.modules.fin.entity.FinBill> selectOpenBills(@Param("billKind") BillKind billKind, @Param("partnerId") Long partnerId);
 
     /**
-     * 未开票 / 未收票（暂估）：截至日期的应收应付单中尚未勾稽发票的金额，按往来单位汇总
+     * 未开票 / 未收票（暂估）：截至日期的应收应付单中尚未勾稽发票的金额，按往来单位汇总；
+     * 只扣减开票日期不晚于截止日期的有效发票，之后开的发票不影响历史日期
      *
      * @return [{partnerId, partnerName, billCount, amount, invoiced, uninvoiced}]
      */

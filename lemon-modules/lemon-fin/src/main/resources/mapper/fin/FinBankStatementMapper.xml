@@ -16,13 +16,31 @@
     <select id="selectEntries" resultType="com.lemon.erp.modules.fin.dto.BankViews$BankEntry">
         SELECT e.id AS "entryId", v.id AS "voucherId", v.voucher_no AS "voucherNo", v.voucher_date AS "voucherDate",
                e.summary AS "summary", e.debit - e.credit AS "amount",
-               CASE WHEN EXISTS (SELECT 1 FROM fin_bank_statement s WHERE s.entry_id = e.id) THEN 1 ELSE 0 END AS "matched"
+               CASE WHEN EXISTS (SELECT 1 FROM fin_bank_statement s WHERE s.entry_id = e.id
+                                 <if test="matchedAsOf != null">AND s.txn_date &lt;= #{matchedAsOf}</if>) THEN 1 ELSE 0 END AS "matched"
         FROM fin_voucher_entry e
         JOIN fin_voucher v ON v.id = e.voucher_id
         WHERE e.account_id = #{accountId}
         <if test="begin != null">AND v.voucher_date &gt;= #{begin}</if>
         <if test="end != null">AND v.voucher_date &lt;= #{end}</if>
         ORDER BY v.voucher_date, v.id, e.seq
+    </select>
+
+    <!-- 勾对、改凭证互斥：都先锁定分录，再看是否已勾对 -->
+    <select id="lockEntriesOfVouchers" resultType="java.lang.Long" flushCache="true">
+        SELECT e.id FROM fin_voucher_entry e
+        WHERE e.voucher_id IN <foreach collection="voucherIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY e.id FOR UPDATE
+    </select>
+
+    <select id="lockEntry" resultType="java.lang.Long" flushCache="true">
+        SELECT e.id FROM fin_voucher_entry e WHERE e.id = #{entryId} FOR UPDATE
+    </select>
+
+    <select id="lockMatched" resultType="java.lang.Long" flushCache="true">
+        SELECT s.id FROM fin_bank_statement s
+        WHERE s.entry_id IN <foreach collection="entryIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        FOR UPDATE
     </select>
 
     <select id="sumBookBalance" resultType="java.math.BigDecimal">

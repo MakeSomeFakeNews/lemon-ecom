@@ -15,7 +15,7 @@
     </select>
 
     <!-- 预计收支：应收应付按未核销金额（坏账核销已计入已核销；红字单据为负数，冲减同方向）和到期日，
-         报销按待付款，计划项按预计日期 -->
+         报销按待付款扣除冲抵的借款（多张报销冲同一笔借款时按报销日期依次冲抵未还金额），计划项按预计日期 -->
     <select id="selectEntries" resultType="com.lemon.erp.modules.fin.dto.FundPlanEntry">
         SELECT CASE WHEN b.kind = 'AR' THEN 'IN' ELSE 'OUT' END AS direction, b.kind AS source, b.id AS ref_id,
                b.bill_no AS ref_no, COALESCE(c.name, s.name) AS partner_name, b.due_date,
@@ -25,10 +25,18 @@
         LEFT JOIN scm_supplier s ON b.kind = 'AP' AND s.id = b.partner_id
         WHERE b.amount &lt;&gt; b.settled_amount AND b.due_date &lt;= #{end}
         UNION ALL
-        SELECT 'OUT', 'CLAIM', ec.id, ec.claim_no, u.nickname, ec.claim_date, ec.amount
-        FROM fin_expense_claim ec
-        LEFT JOIN sys_user u ON u.id = ec.user_id
-        WHERE ec.status = 'APPROVED' AND ec.claim_date &lt;= #{end}
+        SELECT 'OUT', 'CLAIM', x.id, x.claim_no, x.nickname, x.claim_date,
+               x.amount - LEAST(x.amount, GREATEST(x.loan_left - x.prior_amount, 0))
+        FROM (
+            SELECT ec.id, ec.claim_no, u.nickname, ec.claim_date, ec.amount, COALESCE(l.amount - l.repaid_amount, 0) AS loan_left,
+                   COALESCE(SUM(ec.amount) OVER (PARTITION BY ec.loan_id ORDER BY ec.claim_date, ec.id
+                                                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_amount
+            FROM fin_expense_claim ec
+            LEFT JOIN sys_user u ON u.id = ec.user_id
+            LEFT JOIN fin_loan l ON l.id = ec.loan_id AND l.status = 'PAID'
+            WHERE ec.status = 'APPROVED' AND ec.claim_date &lt;= #{end}
+        ) x
+        WHERE x.amount &gt; GREATEST(x.loan_left - x.prior_amount, 0)
         UNION ALL
         SELECT p.direction, 'PLAN', p.id, NULL, p.description, p.plan_date, p.amount
         FROM fin_fund_plan_item p

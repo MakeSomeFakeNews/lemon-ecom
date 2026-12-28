@@ -450,11 +450,14 @@ public class FinSettlementService {
      */
     private void effectuate(FinSettlement s) {
         List<FinSettlementItem> items = itemsOf(s.getId());
+        List<Long> billIds = items.stream().map(FinSettlementItem::getBillId).toList();
+        // 按 ID 顺序锁定全部单据，之后按最新余额折算
+        billMapper.selectForUpdate(billIds);
         List<FinSettlementAdvance> advances = settlementAdvanceMapper.selectList(Wrappers.<FinSettlementAdvance>lambdaQuery()
                 .eq(FinSettlementAdvance::getSettlementId, s.getId()).orderByAsc(FinSettlementAdvance::getId));
         applyAdvances(s, items, advances);
         Map<Long, FinBill> bills = new HashMap<>();
-        billMapper.selectByIds(items.stream().map(FinSettlementItem::getBillId).toList()).forEach(b -> bills.put(b.getId(), b));
+        billMapper.selectForUpdate(billIds).forEach(b -> bills.put(b.getId(), b));
         BigDecimal cashBase = BigDecimal.ZERO;
         BigDecimal discountBase = BigDecimal.ZERO;
         for (FinSettlementItem item : items) {
@@ -576,12 +579,11 @@ public class FinSettlementService {
 
     /** 核销：本位币按单据记账汇率（原币核销完时取剩余本位币，避免尾差），同时累加原币已核销；折让一并计入已核销 */
     private void settle(FinBill bill, BigDecimal base, BigDecimal fc, BigDecimal discount, BigDecimal discountFc) {
-        if (billMapper.addSettled(bill.getId(), base.add(discount)) == 0) {
-            FinBill latest = billMapper.selectById(bill.getId());
-            BigDecimal remaining = latest == null ? BigDecimal.ZERO : latest.getAmount().subtract(latest.getSettledAmount());
+        if (billMapper.addSettled(bill.getId(), base.add(discount), (fc == null ? base : fc).add(discountFc)) == 0) {
+            BigDecimal remaining = ForeignAmounts.isForeign(bill.getCurrency()) ? bill.getAmountFc().subtract(bill.getSettledFc())
+                    : bill.getAmount().subtract(bill.getSettledAmount());
             throw new BizException("fin.error.settledAmountExceedsOutstandingAmount", bill.getBillNo(), remaining.toPlainString());
         }
-        billMapper.addSettledFc(bill.getId(), (fc == null ? base : fc).add(discountFc));
         if (discount.signum() != 0) {
             billMapper.addDiscount(bill.getId(), discount);
         }
@@ -604,11 +606,14 @@ public class FinSettlementService {
     }
 
     private void doDelete(List<Long> ids) {
-        for (Long id : ids) {
-            FinSettlement s = settlementMapper.selectById(id);
-            if (s == null) {
-                continue;
-            }
+        if (ids.isEmpty()) {
+            return;
+        }
+        // 先锁定再读明细：重复提交的删除等前一个提交后读不到单据，不会重复恢复核销
+        Map<Long, FinSettlement> locked = settlementMapper.selectForUpdate(ids).stream()
+                .collect(Collectors.toMap(FinSettlement::getId, Function.identity()));
+        for (Long id : locked.keySet()) {
+            FinSettlement s = locked.get(id);
             if (s.getVoucherId() != null) {
                 throw new BizException("fin.error.alreadyHasVoucherDeleteVoucherFirst", s.getSettleNo());
             }
@@ -628,8 +633,9 @@ public class FinSettlementService {
                     if (item.getAmount().add(discount).signum() == 0 && fc.signum() == 0) {
                         continue;
                     }
-                    billMapper.addSettled(item.getBillId(), item.getAmount().add(discount).negate());
-                    billMapper.addSettledFc(item.getBillId(), fc.negate());
+                    if (billMapper.addSettled(item.getBillId(), item.getAmount().add(discount).negate(), fc.negate()) == 0) {
+                        throw new BizException("fin.error.dataChangedRefresh");
+                    }
                     if (discount.signum() != 0) {
                         billMapper.addDiscount(item.getBillId(), discount.negate());
                     }
@@ -707,7 +713,11 @@ public class FinSettlementService {
             }
             Long voucherId = voucherService.createGenerated(s.getSettleDate(), receipt ? VoucherSource.RECEIPT : VoucherSource.PAYMENT,
                     s.getSettleNo(), lines);
-            settlementMapper.update(Wrappers.<FinSettlement>lambdaUpdate().set(FinSettlement::getVoucherId, voucherId).eq(FinSettlement::getId, s.getId()));
+            if (settlementMapper.update(Wrappers.<FinSettlement>lambdaUpdate().set(FinSettlement::getVoucherId, voucherId)
+                    .eq(FinSettlement::getId, s.getId()).isNull(FinSettlement::getVoucherId)) == 0) {
+                // 同时被删除或已由其他请求生成凭证
+                throw new BizException("fin.error.dataChangedRefresh");
+            }
             if (!applies.isEmpty()) {
                 applyMapper.update(Wrappers.<FinAdvanceApply>lambdaUpdate().set(FinAdvanceApply::getVoucherId, voucherId)
                         .eq(FinAdvanceApply::getSettlementId, s.getId()));

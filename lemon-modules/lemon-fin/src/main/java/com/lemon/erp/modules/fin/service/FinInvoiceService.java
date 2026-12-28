@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
+import com.lemon.erp.framework.data.StatusTransitions;
 import com.lemon.erp.modules.fin.dto.InvoiceRequest;
 import com.lemon.erp.modules.fin.dto.UninvoicedRow;
 import com.lemon.erp.modules.fin.entity.FinBill;
@@ -82,6 +83,21 @@ public class FinInvoiceService {
         return invoice;
     }
 
+    /** 锁定发票后读取明细：同一发票的勾稽、取消勾稽、作废依次执行 */
+    private FinInvoice lockedDetail(Long id) {
+        if (invoiceMapper.selectForUpdate(id) == null) {
+            throw new BizException("fin.error.invoiceNotFound");
+        }
+        return detail(id);
+    }
+
+    /** 释放应收应付单被占用的已开票金额 */
+    private void release(FinInvoiceItem item) {
+        if (billMapper.addInvoiced(item.getBillId(), item.getAmount().negate()) == 0) {
+            throw new BizException("fin.error.dataChangedRefresh");
+        }
+    }
+
     /** 可勾稽的单据：往来单位未完全开票 / 收票的应收应付单 */
     public List<FinBill> openBills(InvoiceKind kind, Long partnerId) {
         return invoiceMapper.selectOpenBills(kind.billKind(), partnerId);
@@ -123,7 +139,7 @@ public class FinInvoiceService {
      */
     @Transactional
     public void match(Long id, List<InvoiceRequest.Item> items) {
-        FinInvoice invoice = detail(id);
+        FinInvoice invoice = lockedDetail(id);
         if (invoice.getStatus() != InvoiceStatus.VALID) {
             throw new BizException("fin.error.invoiceHasVoided");
         }
@@ -141,12 +157,12 @@ public class FinInvoiceService {
     /** 取消勾稽：释放全部勾稽的应收应付单，发票保留（已认证的进项发票也可以，之后重新勾稽） */
     @Transactional
     public void unmatch(Long id) {
-        FinInvoice invoice = detail(id);
+        FinInvoice invoice = lockedDetail(id);
         if (invoice.getStatus() != InvoiceStatus.VALID) {
             throw new BizException("fin.error.invoiceHasVoided");
         }
         for (FinInvoiceItem item : invoice.getItems()) {
-            billMapper.addInvoiced(item.getBillId(), item.getAmount().negate());
+            release(item);
         }
         itemMapper.delete(Wrappers.<FinInvoiceItem>lambdaQuery().eq(FinInvoiceItem::getInvoiceId, id));
         invoiceMapper.update(Wrappers.<FinInvoice>lambdaUpdate().set(FinInvoice::getMatchedAmount, BigDecimal.ZERO).eq(FinInvoice::getId, id));
@@ -399,17 +415,17 @@ public class FinInvoiceService {
     /** 作废：释放对应收应付单的勾稽 */
     @Transactional
     public void cancel(Long id) {
-        FinInvoice invoice = detail(id);
+        FinInvoice invoice = lockedDetail(id);
         if (invoice.getStatus() != InvoiceStatus.VALID) {
             throw new BizException("fin.error.invoiceHasVoided");
         }
         if (invoice.getCertifyPeriod() != null) {
             throw new BizException("fin.error.inputInvoiceHasCertifiedCannotVoided", invoice.getCertifyPeriod());
         }
-        invoiceMapper.update(Wrappers.<FinInvoice>lambdaUpdate().set(FinInvoice::getStatus, InvoiceStatus.VOID).eq(FinInvoice::getId, id)
-                .eq(FinInvoice::getStatus, InvoiceStatus.VALID));
+        StatusTransitions.change(invoiceMapper, FinInvoice::getId, id, FinInvoice::getStatus, InvoiceStatus.VALID, InvoiceStatus.VOID,
+                "fin.error.invoiceHasVoided");
         for (FinInvoiceItem item : invoice.getItems()) {
-            billMapper.addInvoiced(item.getBillId(), item.getAmount().negate());
+            release(item);
         }
     }
 
@@ -421,7 +437,8 @@ public class FinInvoiceService {
                 throw new BizException("fin.error.onlyValidInputInvoicesCertified", invoice.getInvoiceNo());
             }
         }
-        invoiceMapper.update(Wrappers.<FinInvoice>lambdaUpdate().set(FinInvoice::getCertifyPeriod, period).in(FinInvoice::getId, ids));
+        invoiceMapper.update(Wrappers.<FinInvoice>lambdaUpdate().set(FinInvoice::getCertifyPeriod, period).in(FinInvoice::getId, ids)
+                .eq(FinInvoice::getStatus, InvoiceStatus.VALID));
     }
 
     /** 未开票（AR）/ 暂估（AP）：截至日期按往来单位汇总 */

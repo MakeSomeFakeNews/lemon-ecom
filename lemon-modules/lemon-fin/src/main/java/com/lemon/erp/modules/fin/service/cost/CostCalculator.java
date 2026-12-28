@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.fin.service.cost;
 
+import com.lemon.erp.common.util.Allocations;
 import com.lemon.erp.common.util.Decimals;
 import com.lemon.erp.modules.fin.entity.FinCostLayer;
 import com.lemon.erp.modules.fin.entity.FinMaterialCost;
@@ -259,7 +260,7 @@ public final class CostCalculator {
 
     /**
      * 一张组装拆卸单的入库成本：组装的成套件 = Σ 子件数量 × 子件单价；拆卸时成套件成本（数量 × 单价）
-     * 按子件数量 × 参考单价（上期单价或参考成本价，都没有时按数量）分摊到各子件，尾差计入最后一个。
+     * 按子件数量 × 参考单价（上期单价或参考成本价，都没有时按数量）分摊到各子件（见 {@link #allocate}）。
      * 第一次用到时按当时已算出的单价计算并缓存
      */
     private Map<Long, BigDecimal> assemblyAmounts(Assembly a) {
@@ -288,22 +289,16 @@ public final class CostCalculator {
     }
 
     /**
-     * 按权重分摊金额（保留 2 位），尾差计入最后一个；权重合计为 0 时除最后一个外都为 0
+     * 按权重分摊金额（保留 2 位，最大余数法）：各份与总额同号，合计等于总额；权重合计为 0 时平均分
      *
      * @return 与 weights 顺序一致
      */
     static Map<Long, BigDecimal> allocate(BigDecimal total, Map<Long, BigDecimal> weights) {
-        BigDecimal weightSum = Decimals.sum(weights.values());
+        List<BigDecimal> amounts = Allocations.allocate(total, new ArrayList<>(weights.values()), Decimals.MONEY_SCALE);
         Map<Long, BigDecimal> result = new LinkedHashMap<>();
-        BigDecimal allocated = BigDecimal.ZERO;
-        List<Long> keys = new ArrayList<>(weights.keySet());
-        for (int i = 0; i < keys.size(); i++) {
-            Long k = keys.get(i);
-            BigDecimal amount = i == keys.size() - 1 ? total.subtract(allocated)
-                    : weightSum.signum() == 0 ? BigDecimal.ZERO
-                    : money(total.multiply(weights.get(k)).divide(weightSum, RATIO_SCALE, RoundingMode.HALF_UP));
-            result.put(k, amount);
-            allocated = allocated.add(amount);
+        int i = 0;
+        for (Long k : weights.keySet()) {
+            result.put(k, amounts.get(i++));
         }
         return result;
     }

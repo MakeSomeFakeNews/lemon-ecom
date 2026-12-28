@@ -169,11 +169,10 @@ public class FinAdvanceService {
                 .eq(FinAdvanceApply::getSettlementId, settlementId));
         for (FinAdvanceApply p : applies) {
             BigDecimal fc = p.getAmountFc() == null ? p.getAmount() : p.getAmountFc();
-            if (billMapper.addSettled(p.getBillId(), p.getBillAmount().negate()) == 0
+            if (billMapper.addSettled(p.getBillId(), p.getBillAmount().negate(), fc.negate()) == 0
                     || advanceMapper.addUsed(p.getAdvanceId(), p.getAmount().negate(), fc.negate()) == 0) {
                 throw new BizException("fin.error.dataChangedRefresh");
             }
-            billMapper.addSettledFc(p.getBillId(), fc.negate());
             applyMapper.deleteById(p.getId());
         }
     }
@@ -188,8 +187,13 @@ public class FinAdvanceService {
         boolean receipt = a.getKind() == SettleKind.RECEIPT;
         BillKind billKind = a.getKind().billKind();
         String currency = currencyOf(a);
-        Map<Long, FinBill> bills = billMapper.selectByIds(items.stream().map(SettlementItemRequest::billId).toList()).stream()
+        // 先锁单据再锁预收预付，按最新余额折算
+        Map<Long, FinBill> bills = billMapper.selectForUpdate(items.stream().map(SettlementItemRequest::billId).toList()).stream()
                 .collect(Collectors.toMap(FinBill::getId, Function.identity()));
+        FinAdvance latest = advanceMapper.selectForUpdate(a.getId());
+        if (latest == null) {
+            throw new BizException("fin.error.advanceDocumentDoesNotExist");
+        }
         Set<Long> seen = new HashSet<>();
         BigDecimal totalFc = BigDecimal.ZERO;
         BigDecimal billBase = BigDecimal.ZERO;
@@ -208,23 +212,22 @@ public class FinAdvanceService {
                 throw new BizException("fin.error.offsetAmountMustGreaterDocumentsCannot", bill.getBillNo());
             }
             BigDecimal base = ForeignAmounts.toBase(bill, item.amount(), BigDecimal.ZERO)[0];
-            if (billMapper.addSettled(bill.getId(), base) == 0) {
+            if (billMapper.addSettled(bill.getId(), base, item.amount()) == 0) {
                 throw new BizException("fin.error.offsetAmountExceedsOutstandingAmount", bill.getBillNo(),
                         ForeignAmounts.isForeign(currency) ? bill.getAmountFc().subtract(bill.getSettledFc()).toPlainString()
                                 : bill.getAmount().subtract(bill.getSettledAmount()).toPlainString());
             }
-            billMapper.addSettledFc(bill.getId(), item.amount());
             totalFc = totalFc.add(item.amount());
             billBase = billBase.add(base);
             billBases.add(base);
             billNos.add(bill.getBillNo());
         }
         // 预收预付的本位币：按其汇率折算，原币冲抵完时取剩余本位币
-        List<BigDecimal> applyBases = applyBases(a, items, totalFc);
+        List<BigDecimal> applyBases = applyBases(latest, items, totalFc);
         BigDecimal advanceBase = Decimals.sum(applyBases);
         if (totalFc.signum() <= 0 || advanceMapper.addUsed(a.getId(), advanceBase, totalFc) == 0) {
             throw new BizException("fin.error.totalOffsetAmountExceedsAdvanceBalance", a.getAdvanceNo(),
-                    Decimals.nz(a.getAmountFc()).subtract(Decimals.nz(a.getUsedFc())).toPlainString());
+                    Decimals.nz(latest.getAmountFc()).subtract(Decimals.nz(latest.getUsedFc())).toPlainString());
         }
         return new Applied(billNos, billBases, applyBases, advanceBase, billBase);
     }
@@ -248,8 +251,11 @@ public class FinAdvanceService {
     private static List<BigDecimal> applyBases(FinAdvance a, List<SettlementItemRequest> items, BigDecimal totalFc) {
         boolean foreign = ForeignAmounts.isForeign(currencyOf(a));
         List<BigDecimal> bases = new ArrayList<>();
+        BigDecimal left = a.getAmount().subtract(a.getUsedAmount());
         for (SettlementItemRequest item : items) {
-            bases.add(foreign ? Decimals.money(item.amount().multiply(a.getExchangeRate())) : item.amount());
+            BigDecimal base = foreign ? ForeignAmounts.limit(Decimals.money(item.amount().multiply(a.getExchangeRate())), left) : item.amount();
+            bases.add(base);
+            left = left.subtract(base);
         }
         BigDecimal remainingFc = Decimals.nz(a.getAmountFc()).subtract(Decimals.nz(a.getUsedFc()));
         if (foreign && !bases.isEmpty() && totalFc.compareTo(remainingFc) == 0) {

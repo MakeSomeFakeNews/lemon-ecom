@@ -2396,7 +2396,7 @@ CREATE TABLE fin_bank_statement (
     update_time DATETIME                DEFAULT NULL COMMENT '更新时间',
     PRIMARY KEY (id),
     KEY idx_bank_statement_account (account_id, txn_date),
-    KEY idx_bank_statement_entry (entry_id)
+    UNIQUE KEY uk_bank_statement_entry (entry_id, tenant_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '银行对账单';
 
 CREATE TABLE fin_expense_claim (
@@ -10324,4 +10324,5 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_07_trans
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_07_wildberries.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_01_fin_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());

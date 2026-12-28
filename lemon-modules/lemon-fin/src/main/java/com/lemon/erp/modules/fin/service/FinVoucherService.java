@@ -20,6 +20,7 @@ import com.lemon.erp.modules.fin.dto.VoucherQuery;
 import com.lemon.erp.modules.fin.dto.VoucherRequest;
 import com.lemon.erp.modules.fin.entity.FinAccount;
 import com.lemon.erp.modules.fin.entity.FinAdvanceApply;
+import com.lemon.erp.modules.fin.entity.FinBankStatement;
 import com.lemon.erp.modules.fin.entity.FinBill;
 import com.lemon.erp.modules.fin.entity.FinCostRun;
 import com.lemon.erp.modules.fin.entity.FinDepreciation;
@@ -28,6 +29,7 @@ import com.lemon.erp.modules.fin.entity.FinVoucher;
 import com.lemon.erp.modules.fin.entity.FinVoucherEntry;
 import com.lemon.erp.modules.fin.event.VoucherDeletedEvent;
 import com.lemon.erp.modules.fin.mapper.FinAdvanceApplyMapper;
+import com.lemon.erp.modules.fin.mapper.FinBankStatementMapper;
 import com.lemon.erp.modules.fin.mapper.FinBillMapper;
 import com.lemon.erp.modules.fin.mapper.FinCostRunMapper;
 import com.lemon.erp.modules.fin.mapper.FinDepreciationMapper;
@@ -48,9 +50,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 import static com.lemon.erp.modules.fin.model.FinConstants.periodOf;
 
@@ -70,6 +74,9 @@ public class FinVoucherService {
     public static final String PROCESS_KEY = "fin_voucher";
     private static final ApprovalFlow FLOW = new ApprovalFlow(PROCESS_KEY, "fin_voucher:");
 
+    /** 期末调汇凭证的来源单号：FX-年月，冲回为 FX-年月-R */
+    private static final Pattern REVALUATION_NO = Pattern.compile("FX-\\d{6}(" + FinCurrencyService.REVERSE_SUFFIX + ")?");
+
     private static final String WORD = "记"; // i18n-ignore
 
     private final FinVoucherMapper voucherMapper;
@@ -81,6 +88,7 @@ public class FinVoucherService {
     private final FinAdvanceApplyMapper applyMapper;
     private final FinDepreciationMapper depreciationMapper;
     private final FinCostRunMapper costRunMapper;
+    private final FinBankStatementMapper bankStatementMapper;
     private final ApplicationEventPublisher eventPublisher;
     private final ApprovalSupport approvalSupport;
     private final ChangeLogger changeLogger;
@@ -135,14 +143,17 @@ public class FinVoucherService {
             int seq = periodService.nextVoucherSeq(period);
             update.set(FinVoucher::getPeriod, period).set(FinVoucher::getVoucherSeq, seq).set(FinVoucher::getVoucherNo, voucherNo(seq));
         }
+        // 分录会整体替换，已勾对的银行流水会指向不存在的分录
+        checkBankMatched(id, old.getVoucherNo());
         voucherMapper.update(update);
         DetailLines.replace(entryMapper, FinVoucherEntry::getVoucherId, id, entries, FinVoucherEntry::setVoucherId, entryMapper::insertBatch);
         changeLogger.log("fin_voucher", id, before, voucherMapper.selectById(id), CHANGE_FIELDS);
     }
 
-    /** 删除未审核的凭证，解除来源单据的关联 */
+    /** 删除未审核的凭证，解除来源单据的关联；期末调汇与次月冲回的凭证一起删除 */
     @Transactional
-    public void delete(List<Long> ids) {
+    public void delete(List<Long> selected) {
+        List<Long> ids = withFxPairs(selected);
         for (Long id : ids) {
             FinVoucher v = getWithStatus(id, VoucherStatus.DRAFT);
             periodService.checkOpen(v.getPeriod());
@@ -150,6 +161,7 @@ public class FinVoucherService {
                 throw new BizException("fin.error.voucherGeneratedCannotDeletedCancelBusiness",
                         v.getVoucherNo(), Messages.get(sourceLabel(v.getSourceType())), v.getSourceNo());
             }
+            checkBankMatched(id, v.getVoucherNo());
         }
         // 删除红字冲销凭证后，原凭证可以重新冲销
         List<Long> originals = voucherMapper.selectByIds(ids).stream().map(FinVoucher::getReversalOf).filter(java.util.Objects::nonNull).toList();
@@ -165,6 +177,35 @@ public class FinVoucherService {
         depreciationMapper.update(Wrappers.<FinDepreciation>lambdaUpdate().set(FinDepreciation::getVoucherId, null).in(FinDepreciation::getVoucherId, ids));
         costRunMapper.update(Wrappers.<FinCostRun>lambdaUpdate().set(FinCostRun::getVoucherId, null).in(FinCostRun::getVoucherId, ids));
         eventPublisher.publishEvent(new VoucherDeletedEvent(ids));
+    }
+
+    /** 期末调汇（FX-年月）与次月冲回（FX-年月-R）成对：删除任意一张时带上另一张，另一张须未审核 */
+    private List<Long> withFxPairs(List<Long> ids) {
+        LinkedHashSet<Long> result = new LinkedHashSet<>(ids);
+        for (FinVoucher v : ids.isEmpty() ? List.<FinVoucher>of() : voucherMapper.selectByIds(ids)) {
+            if (v.getSourceType() != VoucherSource.FX || v.getSourceNo() == null || !REVALUATION_NO.matcher(v.getSourceNo()).matches()) {
+                continue;
+            }
+            String pair = v.getSourceNo().endsWith(FinCurrencyService.REVERSE_SUFFIX)
+                    ? v.getSourceNo().substring(0, v.getSourceNo().length() - FinCurrencyService.REVERSE_SUFFIX.length())
+                    : v.getSourceNo() + FinCurrencyService.REVERSE_SUFFIX;
+            for (FinVoucher p : voucherMapper.selectList(Wrappers.<FinVoucher>lambdaQuery().eq(FinVoucher::getSourceType, VoucherSource.FX)
+                    .eq(FinVoucher::getSourceNo, pair))) {
+                if (p.getStatus() != VoucherStatus.DRAFT) {
+                    throw new BizException("fin.error.revaluationPairNotDraft", v.getVoucherNo(), p.getPeriod(), p.getVoucherNo());
+                }
+                result.add(p.getId());
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    /** 分录已与银行流水勾对的凭证不能修改、删除，须先在银行对账中取消勾对 */
+    private void checkBankMatched(Long voucherId, String voucherNo) {
+        List<Long> entryIds = bankStatementMapper.lockEntriesOfVouchers(List.of(voucherId));
+        if (!entryIds.isEmpty() && !bankStatementMapper.lockMatched(entryIds).isEmpty()) {
+            throw new BizException("fin.error.voucherBankMatched", voucherNo);
+        }
     }
 
     /** 凭证状态，凭证不存在时为 null */
@@ -184,6 +225,12 @@ public class FinVoucherService {
             throw new BizException("fin.error.voucherApprovedUnapproveReverseFirst", v.getVoucherNo());
         }
         periodService.checkOpen(v.getPeriod());
+        // 业务单据撤销：同时解除银行流水的勾对，流水重新成为未达账项
+        List<Long> entryIds = bankStatementMapper.lockEntriesOfVouchers(List.of(id));
+        if (!entryIds.isEmpty()) {
+            bankStatementMapper.update(Wrappers.<FinBankStatement>lambdaUpdate().set(FinBankStatement::getEntryId, null)
+                    .in(FinBankStatement::getEntryId, entryIds));
+        }
         entryMapper.delete(Wrappers.<FinVoucherEntry>lambdaQuery().eq(FinVoucherEntry::getVoucherId, id));
         voucherMapper.deleteById(id);
     }

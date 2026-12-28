@@ -390,10 +390,9 @@ public class FinBillService {
         }
         LocalDate d = date == null ? LocalDate.now() : date;
         periodGuard.checkOpen(d, "fin.label.badDebtWriteOff");
-        if (billMapper.addSettled(id, amount) == 0) {
+        if (billMapper.addSettled(id, amount, amount) == 0) {
             throw new BizException("fin.error.writeOffAmountExceedsOutstandingAmount", bill.getAmount().subtract(bill.getSettledAmount()).toPlainString());
         }
-        billMapper.addSettledFc(id, amount);
         billMapper.addBadDebt(id, amount);
         String summary = (ar ? "坏账核销 " : "无法支付的应付款转销 ") + bill.getBillNo() + " " + partnerName(kind, bill.getPartnerId()) // i18n-ignore
                 + (reason == null || reason.isBlank() ? "" : " " + reason);

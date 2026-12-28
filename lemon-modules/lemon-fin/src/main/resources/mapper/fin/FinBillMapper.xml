@@ -28,6 +28,31 @@
         SELECT COALESCE(SUM(amount - settled_amount), 0) FROM fin_bill WHERE kind = #{kind} AND partner_id = #{partnerId}
     </select>
 
+    <!-- 截至 asOf 各单据的已核销金额（本位币 settled、原币 settled_fc），按业务日期取自各核销记录：
+         收付款（含折让）、预收预付冲抵、应收应付对冲、坏账核销（以核销凭证为准，凭证的来源单号为应收应付单号） -->
+    <sql id="settledAsOf">
+        SELECT y.bill_id, SUM(y.settled) AS settled, SUM(y.settled_fc) AS settled_fc
+        FROM (
+            SELECT si.bill_id, si.amount + si.discount AS settled,
+                   si.amount_fc + CASE WHEN si.discount_fc = 0 THEN si.discount ELSE si.discount_fc END AS settled_fc
+            FROM fin_settlement_item si JOIN fin_settlement s ON s.id = si.settlement_id
+            WHERE s.settle_date &lt;= #{asOf} AND s.status = 'APPROVED'
+            UNION ALL
+            SELECT ap.bill_id, ap.bill_amount, ap.amount_fc
+            FROM fin_advance_apply ap
+            WHERE ap.apply_date &lt;= #{asOf}
+            UNION ALL
+            SELECT ni.bill_id, ni.amount, ni.amount
+            FROM fin_netting_item ni JOIN fin_netting n ON n.id = ni.netting_id
+            WHERE n.netting_date &lt;= #{asOf}
+            UNION ALL
+            SELECT bb.id, bv.total_debit, bv.total_debit
+            FROM fin_voucher bv JOIN fin_bill bb ON bb.bill_no = bv.source_no
+            WHERE bv.source_type = 'BAD_DEBT' AND bv.voucher_date &lt;= #{asOf}
+        ) y
+        GROUP BY y.bill_id
+    </sql>
+
     <!-- withAp（应收挂接应付）：关联供应商的应付单按关联的客户汇总，金额取负数，计入同一账龄分段 -->
     <select id="selectAging" resultType="com.lemon.erp.modules.fin.dto.AgingRow">
         SELECT x.partner_id, COALESCE(c.code, s.code) AS partner_code, COALESCE(c.name, s.name) AS partner_name,
@@ -51,16 +76,8 @@
                     WHERE b1.kind = 'AP' AND sp.customer_id IS NOT NULL AND b1.bill_date &lt;= #{asOf}
                 </if>
             ) b
-            <!-- 截至查询日期的核销金额（收付款、应收应付对冲）：之后的核销不扣减，查历史日期的账龄也准确 -->
-            LEFT JOIN (SELECT y.bill_id, SUM(y.settled) AS settled FROM (
-                           SELECT si.bill_id, si.amount + si.discount AS settled
-                           FROM fin_settlement_item si JOIN fin_settlement s ON s.id = si.settlement_id
-                           WHERE s.settle_date &lt;= #{asOf} AND s.status = 'APPROVED'
-                           UNION ALL
-                           SELECT ni.bill_id, ni.amount
-                           FROM fin_netting_item ni JOIN fin_netting n ON n.id = ni.netting_id
-                           WHERE n.netting_date &lt;= #{asOf}
-                       ) y GROUP BY y.bill_id) st ON st.bill_id = b.id
+            <!-- 截至查询日期的核销金额：之后的核销不扣减，查历史日期的账龄也准确 -->
+            LEFT JOIN (<include refid="settledAsOf"/>) st ON st.bill_id = b.id
             GROUP BY b.partner_id
         ) x
         LEFT JOIN scm_customer c ON #{kind} = 'AR' AND c.id = x.partner_id
@@ -69,17 +86,21 @@
         ORDER BY x.balance DESC
     </select>
 
-    <!-- status 必须写在 settled_amount 之前：MySQL 按顺序赋值，后面的表达式会读到已更新的值（H2 读旧值），放在前面两者一致 -->
-    <update id="addSettledFc">
-        UPDATE fin_bill SET settled_fc = settled_fc + #{amount}, update_time = NOW() WHERE id = #{id}
-    </update>
+    <!-- 核销前锁定单据：本位币折算要用最新的已核销金额（一次按 ID 顺序锁定，避免死锁） -->
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinBill" flushCache="true">
+        SELECT b.* FROM fin_bill b
+        WHERE b.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY b.id FOR UPDATE
+    </select>
 
-    <!-- 外币单据的未核销余额：[{id, kind, partnerId, currency, remainingFc, remainingBase}] -->
+    <!-- 截至 asOf 外币单据的未核销余额（之后的收付款、冲抵不影响）：[{id, kind, partnerId, currency, remainingFc, remainingBase}] -->
     <select id="selectOpenForeign" resultType="com.lemon.erp.modules.fin.dto.FxRevaluation$OpenBill">
-        SELECT id AS "id", kind AS "kind", partner_id AS "partnerId", currency AS "currency",
-               amount_fc - settled_fc AS "remainingFc", amount - settled_amount AS "remainingBase"
-        FROM fin_bill
-        WHERE currency &lt;&gt; 'CNY' AND amount_fc &lt;&gt; settled_fc AND bill_date &lt;= #{asOf}
+        SELECT b.id AS "id", b.kind AS "kind", b.partner_id AS "partnerId", b.currency AS "currency",
+               b.amount_fc - COALESCE(st.settled_fc, 0) AS "remainingFc", b.amount - COALESCE(st.settled, 0) AS "remainingBase"
+        FROM fin_bill b
+        LEFT JOIN (<include refid="settledAsOf"/>) st ON st.bill_id = b.id
+        WHERE b.currency &lt;&gt; 'CNY' AND b.bill_date &lt;= #{asOf} AND b.amount_fc &lt;&gt; COALESCE(st.settled_fc, 0)
+        ORDER BY b.id
     </select>
 
     <update id="addDiscount">
@@ -96,15 +117,23 @@
           AND (invoiced_amount + #{amount}) * amount &gt;= 0
     </update>
 
+    <!-- 本位币、原币的已核销一起更新：外币按原币判断是否核销完（小额汇率下原币没核销完时本位币可能已相等），两者都不能超过单据金额。
+         status 必须写在 settled_amount、settled_fc 之前：MySQL 按顺序赋值，后面的表达式会读到已更新的值（H2 读旧值），放在前面两者一致 -->
     <update id="addSettled">
         UPDATE fin_bill
-        SET status = CASE WHEN settled_amount + #{amount} = amount THEN 'SETTLED'
-                          WHEN settled_amount + #{amount} = 0 THEN 'UNSETTLED' ELSE 'PARTIAL' END,
+        SET status = CASE WHEN currency = 'CNY' AND settled_amount + #{amount} = amount THEN 'SETTLED'
+                          WHEN currency = 'CNY' AND settled_amount + #{amount} = 0 THEN 'UNSETTLED'
+                          WHEN currency &lt;&gt; 'CNY' AND settled_fc + #{fc} = amount_fc THEN 'SETTLED'
+                          WHEN currency &lt;&gt; 'CNY' AND settled_fc + #{fc} = 0 THEN 'UNSETTLED' ELSE 'PARTIAL' END,
             settled_amount = settled_amount + #{amount},
+            settled_fc = settled_fc + #{fc},
             update_time = NOW()
         WHERE id = #{id}
           AND ((amount &gt;= 0 AND settled_amount + #{amount} &gt;= 0 AND settled_amount + #{amount} &lt;= amount)
             OR (amount &lt; 0 AND settled_amount + #{amount} &lt;= 0 AND settled_amount + #{amount} &gt;= amount))
+          AND (currency = 'CNY'
+            OR (amount_fc &gt;= 0 AND settled_fc + #{fc} &gt;= 0 AND settled_fc + #{fc} &lt;= amount_fc)
+            OR (amount_fc &lt; 0 AND settled_fc + #{fc} &lt;= 0 AND settled_fc + #{fc} &gt;= amount_fc))
     </update>
 
     <select id="selectOrderAdjustByCategory" resultType="java.util.Map">

@@ -32,16 +32,23 @@ final class ForeignAmounts {
             return new BigDecimal[]{fc, discountFc};
         }
         BigDecimal rate = bill.getExchangeRate();
-        BigDecimal discountBase = discountFc.signum() == 0 ? BigDecimal.ZERO : Decimals.money(discountFc.multiply(rate));
+        BigDecimal remainingBase = bill.getAmount().subtract(Decimals.nz(bill.getSettledAmount()));
+        BigDecimal discountBase = discountFc.signum() == 0 ? BigDecimal.ZERO : limit(Decimals.money(discountFc.multiply(rate)), remainingBase);
         BigDecimal remainingFc = Decimals.nz(bill.getAmountFc()).subtract(Decimals.nz(bill.getSettledFc()));
         if (fc.add(discountFc).compareTo(remainingFc) == 0) {
             // 核销完：本位币取剩余，尾差计入核销金额（只有折让时计入折让）
-            BigDecimal remainingBase = bill.getAmount().subtract(Decimals.nz(bill.getSettledAmount()));
             if (fc.signum() == 0) {
                 return new BigDecimal[]{BigDecimal.ZERO, remainingBase};
             }
             return new BigDecimal[]{remainingBase.subtract(discountBase), discountBase};
         }
-        return new BigDecimal[]{fc.signum() == 0 ? BigDecimal.ZERO : Decimals.money(fc.multiply(rate)), discountBase};
+        // 部分核销：多次四舍五入累计可能超出本位币余额，不超过剩余
+        BigDecimal base = fc.signum() == 0 ? BigDecimal.ZERO : limit(Decimals.money(fc.multiply(rate)), remainingBase.subtract(discountBase));
+        return new BigDecimal[]{base, discountBase};
+    }
+
+    /** 与余额同号且绝对值不超过余额 */
+    static BigDecimal limit(BigDecimal v, BigDecimal remaining) {
+        return v.abs().compareTo(remaining.abs()) > 0 ? remaining : v;
     }
 }

@@ -9,6 +9,7 @@ import com.lemon.erp.modules.fin.dto.BankViews;
 import com.lemon.erp.modules.fin.mapper.FinBankStatementMapper;
 import com.lemon.erp.modules.fin.model.AccountRole;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +44,7 @@ public class FinBankService {
     }
 
     public List<BankViews.BankEntry> entries(Long accountId, LocalDate begin, LocalDate end) {
-        return statementMapper.selectEntries(accountId, begin, end);
+        return statementMapper.selectEntries(accountId, begin, end, null);
     }
 
     /**
@@ -88,7 +89,7 @@ public class FinBankService {
     public int autoMatch(Long accountId, LocalDate begin, LocalDate end) {
         requireBank(accountId);
         List<BankViews.BankEntry> entries = new ArrayList<>(statementMapper.selectEntries(accountId,
-                begin == null ? null : begin.minusDays(MATCH_DAYS), end == null ? null : end.plusDays(MATCH_DAYS)).stream()
+                begin == null ? null : begin.minusDays(MATCH_DAYS), end == null ? null : end.plusDays(MATCH_DAYS), null).stream()
                 .filter(e -> e.getMatched() == 0).toList());
         int count = 0;
         for (FinBankStatement s : statementMapper.selectStatements(accountId, begin, end)) {
@@ -108,8 +109,7 @@ public class FinBankService {
                 }
             }
             if (best != null) {
-                statementMapper.update(Wrappers.<FinBankStatement>lambdaUpdate()
-                        .set(FinBankStatement::getEntryId, best.getEntryId()).eq(FinBankStatement::getId, s.getId()));
+                bind(s.getId(), best.getEntryId());
                 entries.remove(best);
                 count++;
             }
@@ -121,7 +121,7 @@ public class FinBankService {
     @Transactional
     public void match(Long statementId, Long entryId) {
         FinBankStatement s = get(statementId);
-        BankViews.BankEntry entry = statementMapper.selectEntries(s.getAccountId(), null, null).stream()
+        BankViews.BankEntry entry = statementMapper.selectEntries(s.getAccountId(), null, null, null).stream()
                 .filter(e -> e.getEntryId().equals(entryId)).findFirst()
                 .orElseThrow(() -> new BizException("fin.error.voucherEntryDoesNotBelongBank"));
         if (entry.getMatched() == 1) {
@@ -130,7 +130,25 @@ public class FinBankService {
         if (entry.getAmount().compareTo(s.getAmount()) != 0) {
             throw new BizException("fin.error.amountsDifferTransactionEntry", s.getAmount().toPlainString(), entry.getAmount());
         }
-        statementMapper.update(Wrappers.<FinBankStatement>lambdaUpdate().set(FinBankStatement::getEntryId, entryId).eq(FinBankStatement::getId, statementId));
+        if (s.getEntryId() != null) {
+            throw new BizException("fin.error.bankStatementAlreadyMatched");
+        }
+        bind(statementId, entryId);
+    }
+
+    /** 流水关联分录：分录还在、未被其他流水勾对（唯一约束 uk_bank_statement_entry）、流水仍未勾对 */
+    private void bind(Long statementId, Long entryId) {
+        if (statementMapper.lockEntry(entryId) == null) {
+            throw new BizException("fin.error.dataChangedRefresh");
+        }
+        try {
+            if (statementMapper.update(Wrappers.<FinBankStatement>lambdaUpdate().set(FinBankStatement::getEntryId, entryId)
+                    .eq(FinBankStatement::getId, statementId).isNull(FinBankStatement::getEntryId)) == 0) {
+                throw new BizException("fin.error.bankStatementAlreadyMatched");
+            }
+        } catch (DuplicateKeyException e) {
+            throw new BizException("fin.error.voucherEntryHasAlreadyMatched");
+        }
     }
 
     @Transactional
@@ -156,8 +174,10 @@ public class FinBankService {
         List<FinBankStatement> statements = statementMapper.selectStatements(accountId, null, d);
         BigDecimal bank = bankBalance != null ? bankBalance
                 : Decimals.sum(statements, FinBankStatement::getAmount);
-        List<FinBankStatement> bankOnly = statements.stream().filter(s -> s.getEntryId() == null).toList();
-        List<BankViews.BankEntry> bookOnly = statementMapper.selectEntries(accountId, null, d).stream()
+        // 流水和分录的日期都不晚于截止日期才算已勾对：跨期勾对的仍是截止日的未达账项
+        List<FinBankStatement> bankOnly = statements.stream()
+                .filter(s -> s.getEntryId() == null || s.getVoucherDate() == null || s.getVoucherDate().isAfter(d)).toList();
+        List<BankViews.BankEntry> bookOnly = statementMapper.selectEntries(accountId, null, d, d).stream()
                 .filter(e -> e.getMatched() == 0).toList();
         BigDecimal bankIn = bankOnly.stream().map(FinBankStatement::getAmount).filter(a -> a.signum() > 0).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal bankOut = bankOnly.stream().map(FinBankStatement::getAmount).filter(a -> a.signum() < 0).reduce(BigDecimal.ZERO, BigDecimal::add).negate();

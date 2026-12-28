@@ -28,6 +28,10 @@
         WHERE i.id = #{id}
     </select>
 
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinInvoice" flushCache="true">
+        SELECT i.* FROM fin_invoice i WHERE i.id = #{id} FOR UPDATE
+    </select>
+
     <select id="selectItems" resultType="com.lemon.erp.modules.fin.entity.FinInvoiceItem">
         SELECT t.*, b.bill_no, b.source_no, b.amount AS bill_amount
         FROM fin_invoice_item t
@@ -51,13 +55,17 @@
 
     <select id="selectUninvoiced" resultType="com.lemon.erp.modules.fin.dto.UninvoicedRow">
         SELECT b.partner_id AS "partnerId", COALESCE(c.name, s.name) AS "partnerName", COUNT(*) AS "billCount",
-               SUM(b.amount) AS "amount", SUM(b.invoiced_amount) AS "invoiced",
-               SUM(b.amount - b.invoiced_amount) AS "uninvoiced",
-               SUM(CASE WHEN b.amount = 0 THEN 0 ELSE (b.amount - b.invoiced_amount) * b.tax_amount / b.amount END) AS "uninvoicedTax"
+               SUM(b.amount) AS "amount", SUM(COALESCE(iv.invoiced, 0)) AS "invoiced",
+               SUM(b.amount - COALESCE(iv.invoiced, 0)) AS "uninvoiced",
+               SUM(CASE WHEN b.amount = 0 THEN 0 ELSE (b.amount - COALESCE(iv.invoiced, 0)) * b.tax_amount / b.amount END) AS "uninvoicedTax"
         FROM fin_bill b
+        LEFT JOIN (SELECT t.bill_id, SUM(t.amount) AS invoiced
+                   FROM fin_invoice_item t JOIN fin_invoice i ON i.id = t.invoice_id
+                   WHERE i.status = 'VALID' AND i.invoice_date &lt;= #{asOf}
+                   GROUP BY t.bill_id) iv ON iv.bill_id = b.id
         LEFT JOIN scm_customer c ON b.kind = 'AR' AND c.id = b.partner_id
         LEFT JOIN scm_supplier s ON b.kind = 'AP' AND s.id = b.partner_id
-        WHERE b.kind = #{billKind} AND b.bill_date &lt;= #{asOf} AND b.amount &lt;&gt; b.invoiced_amount AND b.source_type &lt;&gt; 'MANUAL'
+        WHERE b.kind = #{billKind} AND b.bill_date &lt;= #{asOf} AND b.amount &lt;&gt; COALESCE(iv.invoiced, 0) AND b.source_type &lt;&gt; 'MANUAL'
         GROUP BY b.partner_id, COALESCE(c.name, s.name)
         ORDER BY 6 DESC
     </select>

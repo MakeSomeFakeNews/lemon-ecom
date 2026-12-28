@@ -28,11 +28,15 @@ public interface FinBillMapper extends BaseMapper<FinBill> {
                                 @Param("d30") LocalDate d30, @Param("d60") LocalDate d60, @Param("d90") LocalDate d90,
                                 @Param("withAp") boolean withAp);
 
-    /** 核销（金额与单据同号），累计不超过单据金额；返回 0 表示超出 */
-    int addSettled(@Param("id") Long id, @Param("amount") BigDecimal amount);
+    /**
+     * 核销（金额与单据同号，撤销时反号），本位币、原币累计都不超过单据金额；返回 0 表示超出
+     *
+     * @param fc 原币金额，本位币单据与 amount 相同
+     */
+    int addSettled(@Param("id") Long id, @Param("amount") BigDecimal amount, @Param("fc") BigDecimal fc);
 
-    /** 累加原币已核销 */
-    int addSettledFc(@Param("id") Long id, @Param("amount") BigDecimal amount);
+    /** 锁定单据（行锁）并返回最新数据，按 ID 排序 */
+    List<FinBill> selectForUpdate(@Param("ids") java.util.Collection<Long> ids);
 
     /** 截至日期的外币单据未核销余额（期末调汇） */
     java.util.List<FxRevaluation.OpenBill> selectOpenForeign(@Param("asOf") java.time.LocalDate asOf);

@@ -15,6 +15,9 @@ public interface FinAssetMapper extends BaseMapper<FinAsset> {
     IPage<FinAsset> selectPageList(IPage<FinAsset> page, @Param("keyword") String keyword, @Param("category") String category,
                                    @Param("status") AssetStatus status, @Param("deptId") Long deptId);
 
+    /** 锁定资产（行锁）并返回最新数据，按 ID 排序 */
+    List<FinAsset> selectForUpdate(@Param("ids") java.util.Collection<Long> ids);
+
     /** 需要计提折旧的资产：在用 / 闲置、开始使用日期早于期间首日、未提足 */
     List<FinAsset> selectDepreciable(@Param("periodStart") LocalDate periodStart);
 

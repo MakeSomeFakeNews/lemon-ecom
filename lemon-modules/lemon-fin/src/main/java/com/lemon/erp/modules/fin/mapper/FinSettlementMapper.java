@@ -20,6 +20,9 @@ public interface FinSettlementMapper extends BaseMapper<FinSettlement> {
                                         @Param("partnerId") Long partnerId, @Param("keyword") String keyword,
                                         @Param("discountOnly") boolean discountOnly);
 
+    /** 锁定（行锁）并返回最新数据，不存在的不返回 */
+    List<FinSettlement> selectForUpdate(@Param("ids") java.util.Collection<Long> ids);
+
     FinSettlement selectDetail(@Param("id") Long id);
 
     /** 已生效的收款 / 付款按往来单位汇总（日期范围），金额降序；keyword 匹配往来单位编码或名称 */

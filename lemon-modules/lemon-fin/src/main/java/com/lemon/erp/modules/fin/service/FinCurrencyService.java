@@ -38,6 +38,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FinCurrencyService implements ExchangeRateProvider {
 
+    /** 冲回凭证来源单号的后缀 */
+    static final String REVERSE_SUFFIX = "-R";
+
     private final FinCurrencyMapper currencyMapper;
     private final FinExchangeRateMapper rateMapper;
     private final FinBillMapper billMapper;
@@ -111,15 +114,15 @@ public class FinCurrencyService implements ExchangeRateProvider {
     }
 
     /**
-     * 期末调汇：生成调汇凭证（期末）和冲回凭证（下月 1 日），都为未审核；每期一次，删除凭证后可重新调汇
-     *
+     * 期末调汇：生成调汇凭证（期末）和冲回凭证（下月 1 日），都为未审核；每期一次，删除凭证后可重新调汇（两张凭证一起删除）。
+     * 余额按期末日期重建，之后的收付款不影响
      */
     @Transactional
     public FxRevaluation revalue(int period) {
         periodService.checkOpen(period);
         String sourceNo = "FX-" + period;
         if (voucherMapper.exists(Wrappers.<FinVoucher>lambdaQuery().eq(FinVoucher::getSourceType, VoucherSource.FX)
-                .eq(FinVoucher::getSourceNo, sourceNo))) {
+                .in(FinVoucher::getSourceNo, sourceNo, sourceNo + REVERSE_SUFFIX))) {
             throw new BizException("fin.error.hasAlreadyRevaluedDeleteRevaluationVoucher", period);
         }
         LocalDate end = FinConstants.toYearMonth(period).atEndOfMonth();
@@ -172,7 +175,7 @@ public class FinCurrencyService implements ExchangeRateProvider {
         List<VoucherLine> reverse = lines.stream()
                 .map(l -> l.withSummary("冲回 " + l.summary()) // i18n-ignore
                        .withAmounts(l.credit(), l.debit())).toList();
-        Long reverseId = voucherService.createGenerated(end.plusDays(1), VoucherSource.FX, sourceNo + "-R", reverse);
+        Long reverseId = voucherService.createGenerated(end.plusDays(1), VoucherSource.FX, sourceNo + REVERSE_SUFFIX, reverse);
         return new FxRevaluation(result, voucherId, reverseId);
     }
 
