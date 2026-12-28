@@ -21,11 +21,13 @@ services:
       # 只在数据卷为空（第一次启动）时执行，导入到 lemon_ecom
       - ../sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      # 走 TCP：执行 init.sql 期间 MySQL 只监听本地套接字，用 localhost 会过早判断为可用；同时确认业务库的表已建立
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h 127.0.0.1 --protocol=tcp -uroot -N -e 'SELECT 1 FROM lemon_ecom.sys_user LIMIT 1' | grep -q 1"]
       interval: 10s
       timeout: 5s
       retries: 30
-      start_period: 30s
+      # 第一次启动要导入 init.sql，慢的磁盘上需要几分钟
+      start_period: 180s
 
   redis:
     image: redis:7-alpine

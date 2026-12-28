@@ -75,6 +75,7 @@ public class AiChatService {
     @Transactional
     public void delete(Long id) {
         requireOwn(id);
+        lockConversation(id);
         messageMapper.delete(Wrappers.<AiMessage>lambdaQuery().eq(AiMessage::getConversationId, id));
         conversationMapper.deleteById(id);
     }
@@ -135,6 +136,7 @@ public class AiChatService {
     /** 保存用户提问，第一条提问作为会话标题，并刷新会话的更新时间 */
     @Transactional
     public AiMessage addUserMessage(AiConversation c, String content) {
+        lockConversation(c.getId());
         AiMessage m = new AiMessage();
         m.setConversationId(c.getId());
         m.setRole(AiMessageRole.USER);
@@ -156,8 +158,17 @@ public class AiChatService {
         messageMapper.deleteById(messageId);
     }
 
+    /** 会话在回答过程中被删除时抛出「会话不存在」，回答随之停止，不留下孤立消息；在事务中调用 */
+    private void lockConversation(Long id) {
+        if (conversationMapper.lockById(id) == null) {
+            throw new BizException(R.NOT_FOUND, "ai.error.conversationNotFound");
+        }
+    }
+
     /** 保存模型回答；toolCalls 不为空时是请求调用工具的中间步骤 */
+    @Transactional
     public AiMessage addAssistantMessage(Long conversationId, String content, List<LlmToolCall> toolCalls, Integer tokens) {
+        lockConversation(conversationId);
         AiMessage m = new AiMessage();
         m.setConversationId(conversationId);
         m.setRole(AiMessageRole.ASSISTANT);
@@ -169,7 +180,9 @@ public class AiChatService {
     }
 
     /** 保存工具结果 */
+    @Transactional
     public AiMessage addToolMessage(Long conversationId, LlmToolCall call, String resultJson) {
+        lockConversation(conversationId);
         AiMessage m = new AiMessage();
         m.setConversationId(conversationId);
         m.setRole(AiMessageRole.TOOL);

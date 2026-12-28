@@ -47,6 +47,12 @@ public class ScmOrderItem extends BaseEntity {
      */
     private BigDecimal doneAmount;
 
+    /**
+     * 入库时修改本单订单优惠产生的差额累计（订单币种）：实际入库金额 − 按订单计算的入库金额。
+     * 已出入库金额按订单执行口径累计，可退金额 = 已出入库金额 + 本差额 − 已退款金额
+     */
+    private BigDecimal receiptAdjust;
+
     /** 已退款的退货金额（订单币种，退货选择退款、不补发的部分） */
     private BigDecimal returnAmount;
 

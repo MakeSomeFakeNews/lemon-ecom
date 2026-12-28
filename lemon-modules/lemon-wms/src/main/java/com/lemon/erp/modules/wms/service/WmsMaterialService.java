@@ -263,6 +263,7 @@ public class WmsMaterialService {
             material.setCode(docNoService.next(WmsDocNos.MATERIAL));
         }
         checkCodeUnique(material.getCode(), null);
+        checkScanCodeFree(material.getCode(), null);
         material.setId(null);
         // 款式、SKU 只能通过「多规格」生成
         material.setIsTemplate(0);
@@ -305,6 +306,9 @@ public class WmsMaterialService {
         Object before = materialMapper.selectById(id);
         WmsMaterial old = get(id);
         checkCodeUnique(material.getCode(), id);
+        if (!Objects.equals(old.getCode(), material.getCode())) {
+            checkScanCodeFree(material.getCode(), id);
+        }
         normalize(material);
         checkExtras(material, id);
         categoryService.checkUsable(material.getCategory(), old.getCategory());
@@ -381,6 +385,7 @@ public class WmsMaterialService {
         }
         materialMapper.deleteByIds(ids);
         imageService.deleteByMaterials(ids);
+        unitMapper.delete(Wrappers.<WmsMaterialUnit>lambdaQuery().in(WmsMaterialUnit::getMaterialId, ids));
         variantValueMapper.delete(Wrappers.<WmsVariantValue>lambdaQuery().in(WmsVariantValue::getMaterialId, ids));
     }
 
@@ -394,18 +399,13 @@ public class WmsMaterialService {
         }
     }
 
-    /** 条码不能与其他物料（含辅助单位的包装条码）重复；默认库位须属于默认仓库；品牌须为业务字典中的值 */
+    /** 条码不能与其他物料的编码、条码和包装条码重复；默认库位须属于默认仓库；品牌须为业务字典中的值 */
     private void checkExtras(WmsMaterial material, Long id) {
         material.setBrand(StringUtils.hasText(material.getBrand()) ? material.getBrand().trim() : null);
         dictLookup.check(BRAND_DICT, material.getBrand(), "wms.label.brand");
         material.setBarcode(StringUtils.hasText(material.getBarcode()) ? material.getBarcode().trim() : null);
         if (material.getBarcode() != null) {
-            WmsMaterial exist = Queries.first(materialMapper, Wrappers.<WmsMaterial>lambdaQuery().eq(WmsMaterial::getBarcode, material.getBarcode())
-                    );
-            boolean usedByUnit = unitMapper.exists(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, material.getBarcode()));
-            if ((exist != null && !Objects.equals(exist.getId(), id)) || usedByUnit) {
-                throw new BizException("wms.error.barcodeAlreadyUsedAnotherMaterialPackaging", material.getBarcode());
-            }
+            checkScanCodeFree(material.getBarcode(), id);
         }
         if (material.getDefaultWarehouseId() == null) {
             material.setDefaultLocationId(null);
@@ -442,7 +442,8 @@ public class WmsMaterialService {
             }
             u.setBarcode(StringUtils.hasText(u.getBarcode()) ? u.getBarcode().trim() : null);
             if (u.getBarcode() != null) {
-                boolean used = materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery().eq(WmsMaterial::getBarcode, u.getBarcode()))
+                boolean used = materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery()
+                        .and(w -> w.eq(WmsMaterial::getBarcode, u.getBarcode()).or().eq(WmsMaterial::getCode, u.getBarcode())))
                         || unitMapper.exists(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, u.getBarcode())
                         .ne(WmsMaterialUnit::getMaterialId, materialId));
                 if (used || units.stream().filter(o -> u.getBarcode().equals(o.getBarcode())).count() > 1) {
@@ -461,27 +462,40 @@ public class WmsMaterialService {
     /**
      * 扫码：按物料条码或包装条码查找启用的物料
      *
-     * @return {material, unit, ratio}：包装条码时 unit、ratio 为辅助单位，否则为基本单位、1；找不到返回 null
+     * @return {material, unit, ratio}：包装条码时 unit、ratio 为辅助单位，否则为基本单位、1；找不到返回 null；
+     * 对应多个物料或单位（历史数据）时报错，由操作员手工选择
      */
     public BarcodeMatch byBarcode(String code) {
         if (!StringUtils.hasText(code)) {
             return null;
         }
         String c = code.trim();
-        WmsMaterial m = Queries.first(materialMapper, Wrappers.<WmsMaterial>lambdaQuery().eq(WmsMaterial::getStatus, EnableStatus.ENABLED)
-                .and(w -> w.eq(WmsMaterial::getBarcode, c).or().eq(WmsMaterial::getCode, c)));
-        if (m != null) {
-            return new BarcodeMatch(m, m.getUnit() == null ? "" : m.getUnit(), BigDecimal.ONE);
+        List<BarcodeMatch> matches = new java.util.ArrayList<>();
+        Queries.limit(materialMapper, Wrappers.<WmsMaterial>lambdaQuery().eq(WmsMaterial::getStatus, EnableStatus.ENABLED)
+                        .and(w -> w.eq(WmsMaterial::getBarcode, c).or().eq(WmsMaterial::getCode, c)), 2)
+                .forEach(m -> matches.add(new BarcodeMatch(m, m.getUnit() == null ? "" : m.getUnit(), BigDecimal.ONE)));
+        for (WmsMaterialUnit u : Queries.limit(unitMapper, Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, c), 2)) {
+            WmsMaterial m = materialMapper.selectById(u.getMaterialId());
+            if (m != null && m.getStatus() == EnableStatus.ENABLED) {
+                matches.add(new BarcodeMatch(m, u.getUnit(), u.getRatio()));
+            }
         }
-        WmsMaterialUnit u = Queries.first(unitMapper, Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, c));
-        if (u == null) {
-            return null;
+        if (matches.size() > 1) {
+            throw new BizException("wms.error.barcodeAmbiguous", c, matches.stream().map(b -> b.material().getCode() + " " + b.unit())
+                    .collect(java.util.stream.Collectors.joining(", ")));
         }
-        m = materialMapper.selectById(u.getMaterialId());
-        if (m == null || m.getStatus() != EnableStatus.ENABLED) {
-            return null;
+        return matches.isEmpty() ? null : matches.get(0);
+    }
+
+    /** 物料编码、条码、包装条码都能扫码，不能相互重复（同一物料的编码与条码可以相同） */
+    void checkScanCodeFree(String code, Long id) {
+        boolean used = materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery()
+                .and(w -> w.eq(WmsMaterial::getBarcode, code).or().eq(WmsMaterial::getCode, code))
+                .ne(id != null, WmsMaterial::getId, id))
+                || unitMapper.exists(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, code));
+        if (used) {
+            throw new BizException("wms.error.barcodeAlreadyUsedAnotherMaterialPackaging", code);
         }
-        return new BarcodeMatch(m, u.getUnit(), u.getRatio());
     }
 
     private void checkCodeUnique(String code, Long id) {

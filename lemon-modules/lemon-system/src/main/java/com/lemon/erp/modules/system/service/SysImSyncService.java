@@ -60,7 +60,7 @@ public class SysImSyncService {
         SysImConfig c = configService.requireEnabled(platform);
         // 先读取平台通讯录（网络调用不放在事务中）
         ImContacts contacts = configService.client(platform).contacts(c);
-        ImSyncResult result = Objects.requireNonNull(tx.execute(s -> apply(c, contacts)));
+        ImSyncResult result = apply(c, contacts);
         configService.markSynced(c.getId(), result.summary());
         if (result.deptCreated() > 0 || result.created() > 0) {
             tokenService.evictAllLoginUsers();
@@ -68,13 +68,17 @@ public class SysImSyncService {
         return result;
     }
 
+    /**
+     * 部门一个事务，每个成员的开户与绑定一个事务：某个成员失败（如达到套餐的账号数上限）只回滚该成员，
+     * 之前已建立的部门、绑定和账号保留
+     */
     private ImSyncResult apply(SysImConfig c, ImContacts contacts) {
         ImPlatform p = c.getPlatform();
         boolean create = Boolean.TRUE.equals(c.getSyncCreate());
         Map<String, Long> deptMap = new HashMap<>();
         int deptCreated = 0;
         if (create) {
-            deptCreated = syncDepts(p, contacts.depts(), deptMap);
+            deptCreated = Objects.requireNonNull(tx.execute(s -> syncDepts(p, contacts.depts(), deptMap)));
         }
 
         Map<String, Long> bound = imUserMapper.selectList(Wrappers.<SysImUser>lambdaQuery().eq(SysImUser::getPlatform, p)).stream()
@@ -103,7 +107,7 @@ public class SysImSyncService {
             String phone = normalizePhone(m.mobile());
             List<SysUser> same = phone == null ? List.of() : byPhone.getOrDefault(phone, List.of());
             if (same.size() == 1 && !boundUsers.contains(same.get(0).getId())) {
-                authService.bind(same.get(0).getId(), p, m.userId(), m.name());
+                tx.executeWithoutResult(s -> authService.bind(same.get(0).getId(), p, m.userId(), m.name()));
                 boundUsers.add(same.get(0).getId());
                 matched++;
                 continue;
@@ -111,9 +115,12 @@ public class SysImSyncService {
             if (create && same.isEmpty() && warning == null) {
                 String username = username(p, phone, m.userId(), usernames);
                 try {
-                    Long userId = orgSyncService.create(username, m.name(), deptMap.getOrDefault(m.deptId(), root), phone, m.email());
+                    Long userId = Objects.requireNonNull(tx.execute(s -> {
+                        Long id = orgSyncService.create(username, m.name(), deptMap.getOrDefault(m.deptId(), root), phone, m.email());
+                        authService.bind(id, p, m.userId(), m.name());
+                        return id;
+                    }));
                     usernames.add(username);
-                    authService.bind(userId, p, m.userId(), m.name());
                     boundUsers.add(userId);
                     created++;
                     continue;

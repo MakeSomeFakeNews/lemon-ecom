@@ -1,5 +1,7 @@
 package com.lemon.erp.modules.wms.model;
 
+import com.lemon.erp.common.util.Allocations;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -91,20 +93,16 @@ public final class MovingAverage {
     }
 
     /**
-     * 把金额按权重分摊到各行，返回各行的单价（金额 / 数量）；最后一行取尾差，各行金额合计等于总金额。
+     * 把金额按权重分摊到各行（最大余数法），返回各行的单价（金额 / 数量）；各行金额非负且合计等于总金额。
      * 权重合计为 0 时按数量分摊
      */
     public static List<BigDecimal> allocate(BigDecimal total, List<BigDecimal> qtys, List<BigDecimal> weights) {
-        BigDecimal sum = weights.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        List<BigDecimal> w = sum.signum() > 0 ? weights : qtys;
-        BigDecimal base = sum.signum() > 0 ? sum : qtys.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean weighted = weights.stream().anyMatch(w -> w.signum() > 0);
+        List<BigDecimal> amounts = Allocations.allocate(total, weighted ? weights : qtys, 2);
         List<BigDecimal> result = new ArrayList<>(qtys.size());
-        BigDecimal rest = total;
         for (int i = 0; i < qtys.size(); i++) {
-            BigDecimal amount = i == qtys.size() - 1 ? rest
-                    : base.signum() == 0 ? BigDecimal.ZERO : money(total.multiply(w.get(i)).divide(base, 10, RoundingMode.HALF_UP));
-            rest = rest.subtract(amount);
-            result.add(qtys.get(i).signum() == 0 ? BigDecimal.ZERO : amount.divide(qtys.get(i), PRICE_SCALE, RoundingMode.HALF_UP));
+            result.add(qtys.get(i).signum() == 0 ? BigDecimal.ZERO
+                    : amounts.get(i).divide(qtys.get(i), PRICE_SCALE, RoundingMode.HALF_UP));
         }
         return result;
     }

@@ -40,6 +40,10 @@ public class SysJob extends BaseEntity {
 
     private String remark;
 
+    /** 最近一次定时触发的计划时间（多实例按它判断同一轮是否已执行） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private LocalDateTime lastFireTime;
+
     /** 正在执行的实例与执行锁的到期时间（多实例互斥） */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private String lockOwner;

@@ -173,7 +173,7 @@ public class WmsStockDocService {
 
     @Transactional
     public void update(StockBizType kind, Long id, StockDocRequest req) {
-        WmsStockDoc draft = getDraft(kind, id);
+        WmsStockDoc draft = lockDraft(kind, id);
         // 业务单据生成的草稿（目前都是保存即确认，不会出现）之外，手工单据只能是允许手工新增的类型
         if (draft.getSourceNo() == null) {
             StockDocRules.checkManualType(kind, req.bizType());
@@ -198,6 +198,7 @@ public class WmsStockDocService {
     /** 只能删除草稿 */
     @Transactional
     public void delete(StockBizType kind, List<Long> ids) {
+        docMapper.lockByIds(ids);
         ids.forEach(id -> getDraft(kind, id));
         itemMapper.delete(Wrappers.<WmsStockDocItem>lambdaQuery().in(WmsStockDocItem::getDocId, ids));
         docMapper.deleteByIds(ids);
@@ -211,7 +212,7 @@ public class WmsStockDocService {
      */
     @Transactional
     public boolean confirm(StockBizType kind, Long id) {
-        WmsStockDoc doc = getDraft(kind, id);
+        WmsStockDoc doc = lockDraft(kind, id);
         // 业务单据生成的出入库不走审批
         if (doc.getSourceNo() != null) {
             doConfirm(kind, doc);
@@ -354,6 +355,12 @@ public class WmsStockDocService {
     private WmsStockDoc getAccessible(StockBizType kind, Long id) {
         return DataScopes.require(STOCK_DOC_RULE, () -> docMapper.selectById(id), doc -> doc.getKind() == kind,
                 "wms.error.doesNotExistAccessDenied", Messages.get(kind.getLabelKey()));
+    }
+
+    /** 先锁定单据再读取：保证修改、删除、确认看到的状态和明细是最新的（加锁必须是事务中的第一次读取） */
+    private WmsStockDoc lockDraft(StockBizType kind, Long id) {
+        docMapper.lockByIds(List.of(id));
+        return getDraft(kind, id);
     }
 
     private WmsStockDoc getDraft(StockBizType kind, Long id) {

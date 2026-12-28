@@ -269,7 +269,11 @@ public class ScmTradeDocService {
             boolean replenish = kind.isReturns() && Boolean.TRUE.equals(req.replenish());
             BigDecimal share = !kind.isReturns() ? OrderLineAmounts.outboundShare(current, r.qty())
                     : replenish ? OrderLineAmounts.replenishShare(current, r.qty()) : BigDecimal.ZERO;
-            orderItemMapper.addAmounts(orderItem.getId(), !kind.isReturns() ? amountFc : replenish ? amountFc.negate() : BigDecimal.ZERO,
+            BigDecimal replenishDone = replenish ? OrderLineAmounts.replenishDone(current, r.qty(), amountFc) : BigDecimal.ZERO;
+            if (replenish && replenishDone.compareTo(amountFc) != 0) {
+                orderItemMapper.addReceiptAdjust(orderItem.getId(), replenishDone.subtract(amountFc));
+            }
+            orderItemMapper.addAmounts(orderItem.getId(), !kind.isReturns() ? amountFc : replenish ? replenishDone.negate() : BigDecimal.ZERO,
                     kind.isReturns() && !replenish ? amountFc : BigDecimal.ZERO, share);
             amountsFc.add(amountFc);
             // 整单优惠的分摊（只用于显示优惠前的单价、金额）：出入库为本次消耗的分摊额，退货为按优惠前单价计的金额与退货金额之差
@@ -282,9 +286,18 @@ public class ScmTradeDocService {
             items.add(item);
         }
 
-        // 修改了本单的订单优惠（引用订单的采购入库）：按优惠前金额重新分摊，订单的已入库金额仍按订单计算
+        // 修改了本单的订单优惠（引用订单的采购入库）：按优惠前金额重新分摊，订单的已入库金额仍按订单计算，
+        // 与实际入库金额之差另记在订单行，退货按实际入库净额计算
+        List<BigDecimal> orderAmounts = List.copyOf(amountsFc);
         BigDecimal discountAdjust = req.orderDiscount() == null ? BigDecimal.ZERO
                 : applyOrderDiscount(items, amountsFc, sharesFc, Decimals.money(req.orderDiscount()), rate(order));
+
+        for (int i = 0; i < items.size(); i++) {
+            BigDecimal diff = amountsFc.get(i).subtract(orderAmounts.get(i));
+            if (diff.signum() != 0) {
+                orderItemMapper.addReceiptAdjust(items.get(i).getOrderItemId(), diff);
+            }
+        }
 
         // 采购运费入账方式：供应商代垫的计入存货成本，本公司承担的按业务参数（入库时确定，记在单据上）；其他种类的运费不分摊
         PurchaseFreightCost freightCost = freightBearer == null || kind != TradeKind.PURCHASE_IN ? null : freightBearer == FreightBearer.COMPANY
@@ -469,7 +482,7 @@ public class ScmTradeDocService {
     }
 
     /**
-     * 修改本单的订单优惠：按各行优惠前金额（订单币种）的比例重新分摊（尾差放在金额最大的一行），改写各行金额、税额和分摊额。
+     * 修改本单的订单优惠：按各行优惠前金额（订单币种）的比例重新分摊，改写各行金额、税额和分摊额。
      * 明细单价（优惠前单价）不变，优惠在合计处整单扣减应付，存货成本按分摊后的不含税金额计算
      *
      * @param amountsFc 各行金额（订单币种，按订单分摊后），改写为本单分摊后的金额

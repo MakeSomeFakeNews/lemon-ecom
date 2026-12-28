@@ -16,7 +16,8 @@ import static com.lemon.erp.modules.scm.model.ScmConstants.amount;
  * <ul>
  *     <li>出入库：完成订单行的那一批（本次数量不少于未完成数量）取 订单行金额 − 已出入库金额（超出部分按单价加上），
  *     其余按 数量 × 单价，保证累计金额精确等于订单行金额（整单优惠分摊后行金额不一定等于 数量 × 单价）；</li>
- *     <li>退货：退回全部实际完成数量时取剩余的已出入库金额，其余按 数量 × 单价（不超过剩余金额）；补发的退货扣减已出入库金额，
+ *     <li>退货：退回全部实际完成数量时取剩余的已出入库金额，其余按 数量 × 单价（不超过剩余金额）；
+ *     入库时修改过订单优惠的，按实际入库净额的平均单价计算；补发的退货扣减已出入库金额，
  *     补发时最后一批取回差额，退款的退货另计已退款金额；</li>
  *     <li>订单变更：已出入库的部分（数量、金额、已分摊的优惠）不变，未出入库的部分按变更后的单价计算，
  *     有整单优惠时把剩余的优惠按未出入库部分的金额比例重新分摊。</li>
@@ -56,13 +57,46 @@ public final class OrderLineAmounts {
      * @param qty  本次退货数量
      */
     public static BigDecimal returned(ScmOrderItem item, BigDecimal qty) {
-        BigDecimal netBefore = item.getDoneQty().subtract(item.getReturnQty()).add(qty);
-        BigDecimal net = Decimals.nz(item.getDoneAmount()).subtract(Decimals.nz(item.getReturnAmount()));
+        return returned(item, qty, item.getDoneQty().subtract(item.getReturnQty()).add(qty));
+    }
+
+    /** 退货草稿的估算金额：尚未回写退货数量的订单行，规则同 {@link #returned(ScmOrderItem, BigDecimal)} */
+    public static BigDecimal estimateReturn(ScmOrderItem item, BigDecimal qty) {
+        return returned(item, qty, item.netQty());
+    }
+
+    /** @param netBefore 本次退货前的实际完成数量 */
+    private static BigDecimal returned(ScmOrderItem item, BigDecimal qty, BigDecimal netBefore) {
+        BigDecimal adjust = Decimals.nz(item.getReceiptAdjust());
+        BigDecimal net = Decimals.nz(item.getDoneAmount()).add(adjust).subtract(Decimals.nz(item.getReturnAmount()));
+        if (adjust.signum() != 0) {
+            // 入库时改过订单优惠：按剩余的实际入库净额分摊，全部退回时结清
+            if (net.signum() <= 0) {
+                return BigDecimal.ZERO;
+            }
+            return qty.compareTo(netBefore) >= 0 ? net : net.multiply(qty).divide(netBefore, 2, RoundingMode.HALF_UP).min(net);
+        }
         BigDecimal byPrice = amount(qty, item.getPrice());
         if (net.signum() <= 0) {
             return byPrice;
         }
         return qty.compareTo(netBefore) >= 0 ? net : byPrice.min(net);
+    }
+
+    /**
+     * 补发的退货从已出入库金额中扣减的部分：没有修改过订单优惠时即退货金额；修改过时按订单执行口径
+     * （已出入库金额 × 本次数量 / 退货前已出入库数量），与退货金额之差从入库差额中扣减
+     *
+     * @param item     订单行，回写退货数量之后重新读取的值：replenishQty 已含本次数量，金额不含本次
+     * @param returned 本次退货金额，见 {@link #returned}
+     */
+    public static BigDecimal replenishDone(ScmOrderItem item, BigDecimal qty, BigDecimal returned) {
+        if (Decimals.nz(item.getReceiptAdjust()).signum() == 0) {
+            return returned;
+        }
+        BigDecimal done = Decimals.nz(item.getDoneAmount());
+        BigDecimal shippedBefore = shippedQty(item).add(qty);
+        return qty.compareTo(shippedBefore) >= 0 ? done : done.multiply(qty).divide(shippedBefore, 2, RoundingMode.HALF_UP);
     }
 
     /**
@@ -121,14 +155,14 @@ public final class OrderLineAmounts {
 
     /**
      * 退货单本行对应的整单优惠（含税，只用于显示）：按优惠前单价计的金额 − 实际退货金额，不小于 0；
-     * 订单行没有分摊整单优惠时为 0。退货金额按扣除优惠后的成交价计算（见 {@link #returned}），所以退回的正是原单的优惠分摊
+     * 订单行没有分摊整单优惠、入库时也没有修改过订单优惠时为 0。退货金额按扣除优惠后的成交价计算（见 {@link #returned}），所以退回的正是原单的优惠分摊
      *
      * @param item   订单行
      * @param qty    本次退货数量
      * @param amount 本次退货金额（订单币种）
      */
     public static BigDecimal returnShare(ScmOrderItem item, BigDecimal qty, BigDecimal amount) {
-        if (Decimals.nz(item.getDiscountShare()).signum() == 0) {
+        if (Decimals.nz(item.getDiscountShare()).signum() == 0 && Decimals.nz(item.getReceiptAdjust()).signum() == 0) {
             return BigDecimal.ZERO;
         }
         BigDecimal diff = amount(qty, grossPrice(item)).subtract(amount);

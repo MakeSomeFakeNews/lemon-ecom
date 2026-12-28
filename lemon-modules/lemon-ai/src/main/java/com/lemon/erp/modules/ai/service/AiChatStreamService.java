@@ -26,6 +26,8 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -59,6 +61,8 @@ public class AiChatStreamService {
     private final AiProperties props;
     private final ObjectMapper objectMapper;
     private final ThreadPoolExecutor executor;
+    /** 本实例正在回答的提问 */
+    private final Set<Run> runs = ConcurrentHashMap.newKeySet();
 
     public AiChatStreamService(AiChatService chatService, AiModelService modelService, AiToolRegistry toolRegistry,
                                AiPrompts prompts, AiProperties props, ObjectMapper objectMapper) {
@@ -99,14 +103,21 @@ public class AiChatStreamService {
         emitter.onCompletion(run::cancel);
         emitter.onTimeout(run::cancel);
         emitter.onError(e -> run.cancel());
+        runs.add(run);
         try {
             executor.execute(AiAsyncContext.capture().wrap(run));
         } catch (RejectedExecutionException e) {
+            runs.remove(run);
             // 判断后到提交前的瞬间被占满：删除刚保存的提问
             chatService.removeMessage(question.getId());
             throw new BizException("ai.error.busy");
         }
         return emitter;
+    }
+
+    /** 会话已删除：停止本实例中正在进行的回答（其他实例上的在保存消息时发现会话不存在而停止） */
+    public void cancel(Long conversationId) {
+        runs.stream().filter(r -> r.conversationId.equals(conversationId)).forEach(Run::cancel);
     }
 
     /** 线程都在忙且排队已满 */
@@ -150,6 +161,7 @@ public class AiChatStreamService {
                 log.error("AI 问数失败，会话 {}", conversationId, e);
                 send("error", objectMapper.createObjectNode().put("message", Messages.get("ai.error.unexpected")));
             } finally {
+                runs.remove(this);
                 try {
                     emitter.complete();
                 } catch (RuntimeException e) {

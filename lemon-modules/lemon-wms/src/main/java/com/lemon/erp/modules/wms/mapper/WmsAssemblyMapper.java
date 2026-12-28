@@ -12,4 +12,7 @@ public interface WmsAssemblyMapper extends BaseMapper<WmsAssembly> {
     IPage<WmsAssembly> selectPageList(IPage<WmsAssembly> page, @Param("q") DocQuery query);
 
     WmsAssembly selectDetail(@Param("id") Long id);
+
+    /** 按 ID 升序锁定单据（到事务结束）：修改、删除、确认的事务都先加锁再读取，互相串行 */
+    java.util.List<Long> lockByIds(@Param("ids") java.util.Collection<Long> ids);
 }

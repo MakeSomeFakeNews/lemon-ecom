@@ -25,18 +25,24 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -59,7 +65,10 @@ public class SysJobService {
     private final SysTenantLookup tenantLookup;
     private final Map<String, ScheduledFuture<?>> futures = new ConcurrentHashMap<>();
     private final Set<String> running = ConcurrentHashMap.newKeySet();
+    /** 本实例当前调度所用的 Cron，没有调度的任务不在其中 */
+    private final Map<String, String> scheduledCrons = new ConcurrentHashMap<>();
     private ThreadPoolTaskScheduler scheduler;
+    private ThreadPoolTaskScheduler maintenance;
 
     @Value("${lemon.job.enabled:true}")
     private boolean enabled;
@@ -67,6 +76,8 @@ public class SysJobService {
     private int poolSize;
     /** 执行锁的有效时间：执行中每分钟续期，实例异常退出后最多等这么久由其他实例接手 */
     private static final int LOCK_MINUTES = 5;
+    /** 从任务表同步其他实例修改的 Cron、启停状态的间隔 */
+    private static final Duration SYNC_INTERVAL = Duration.ofSeconds(30);
     /** 本实例的标识 */
     private final String instance = java.util.UUID.randomUUID().toString();
 
@@ -83,7 +94,11 @@ public class SysJobService {
                 job.setCron(h.defaultCron());
                 job.setParams(h.defaultParams());
                 job.setStatus(EnableStatus.of(h.defaultEnabled()));
-                jobMapper.insert(job);
+                try {
+                    jobMapper.insert(job);
+                } catch (DuplicateKeyException e) {
+                    log.debug("定时任务 {} 已由其他实例登记", h.key());
+                }
             }
         }
         if (!enabled) {
@@ -91,18 +106,26 @@ public class SysJobService {
             return;
         }
         scheduler = new ThreadPoolTaskScheduler();
-        // 另留一个线程给执行锁续期
-        scheduler.setPoolSize(Math.max(1, poolSize) + 1);
+        scheduler.setPoolSize(Math.max(1, poolSize));
         scheduler.setThreadNamePrefix("lemon-job-");
         scheduler.initialize();
-        scheduler.scheduleAtFixedRate(this::renewLocks, java.time.Duration.ofMinutes(1));
+        // 执行锁续期、配置同步用单独的线程，不受长任务占满执行线程的影响
+        maintenance = new ThreadPoolTaskScheduler();
+        maintenance.setPoolSize(1);
+        maintenance.setThreadNamePrefix("lemon-job-maintain-");
+        maintenance.initialize();
+        maintenance.scheduleAtFixedRate(this::renewLocks, Duration.ofMinutes(1));
         jobMapper.selectList(null).forEach(this::schedule);
+        maintenance.scheduleWithFixedDelay(this::syncSchedules, Instant.now().plus(SYNC_INTERVAL), SYNC_INTERVAL);
     }
 
     @PreDestroy
     public void shutdown() {
         if (scheduler != null) {
             scheduler.shutdown();
+        }
+        if (maintenance != null) {
+            maintenance.shutdown();
         }
     }
 
@@ -156,36 +179,61 @@ public class SysJobService {
         return job;
     }
 
-    private void schedule(SysJob job) {
+    /** 其他实例修改了 Cron 或启停状态时重新调度 */
+    private void syncSchedules() {
+        for (SysJob job : jobMapper.selectList(null)) {
+            String cron = job.getStatus() == EnableStatus.ENABLED ? job.getCron() : null;
+            if (!Objects.equals(cron, scheduledCrons.get(job.getJobKey()))) {
+                schedule(job);
+            }
+        }
+    }
+
+    private synchronized void schedule(SysJob job) {
         ScheduledFuture<?> old = futures.remove(job.getJobKey());
         if (old != null) {
             old.cancel(false);
         }
+        scheduledCrons.remove(job.getJobKey());
         if (scheduler == null || job.getStatus() != EnableStatus.ENABLED || !handlers().containsKey(job.getJobKey())
                 || !CronExpression.isValidExpression(job.getCron())) {
             return;
         }
         String key = job.getJobKey();
+        String cron = job.getCron();
+        CronTrigger trigger = new CronTrigger(cron);
+        // 本轮的计划触发时间：线程繁忙时实际开始会晚于计划时间，多实例按计划时间判断是否同一轮
+        AtomicReference<Instant> planned = new AtomicReference<>();
+        scheduledCrons.put(key, cron);
         futures.put(key, scheduler.schedule(() -> {
-            LocalDateTime fireTime = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            LocalDateTime fireTime = LocalDateTime.ofInstant(planned.get(), ZoneId.systemDefault());
             SysJob latest = jobMapper.selectOne(Wrappers.<SysJob>lambdaQuery().eq(SysJob::getJobKey, key));
-            if (latest != null) {
+            // 其他实例已停用或修改了 Cron：不执行，等待同步后按新配置调度
+            if (latest != null && latest.getStatus() == EnableStatus.ENABLED && cron.equals(latest.getCron())) {
                 execute(latest, JobTrigger.SCHEDULE, null, fireTime);
             }
-        }, new CronTrigger(job.getCron())));
+        }, context -> {
+            Instant next = trigger.nextExecution(context);
+            planned.set(next);
+            return next;
+        }));
     }
 
     /**
-     * 取得执行锁并记录开始时间：其他实例正在执行时失败；定时触发时，其他实例已经执行过这一次触发的也失败
+     * 取得执行锁并记录开始时间：其他实例正在执行时失败；
+     * 定时触发时，任务已停用、Cron 已修改，或其他实例已经执行过这一次触发的也失败
      *
-     * @param fireTime 定时触发的时间，手动执行为 null
+     * @param fireTime 定时触发的计划时间，手动执行为 null
      */
     private boolean lock(SysJob job, LocalDateTime start, LocalDateTime fireTime) {
         return jobMapper.update(Wrappers.<SysJob>lambdaUpdate().set(SysJob::getLockOwner, instance)
                 .set(SysJob::getLockUntil, start.plusMinutes(LOCK_MINUTES)).set(SysJob::getLastRunTime, start)
+                .set(fireTime != null, SysJob::getLastFireTime, fireTime)
                 .eq(SysJob::getId, job.getId())
                 .and(w -> w.isNull(SysJob::getLockUntil).or().lt(SysJob::getLockUntil, start))
-                .and(fireTime != null, w -> w.isNull(SysJob::getLastRunTime).or().lt(SysJob::getLastRunTime, fireTime))) > 0;
+                .eq(fireTime != null, SysJob::getStatus, EnableStatus.ENABLED)
+                .eq(fireTime != null, SysJob::getCron, job.getCron())
+                .and(fireTime != null, w -> w.isNull(SysJob::getLastFireTime).or().lt(SysJob::getLastFireTime, fireTime))) > 0;
     }
 
     private void renewLocks() {
@@ -246,10 +294,11 @@ public class SysJobService {
         entry.setCostMs(System.currentTimeMillis() - start);
         logMapper.insert(entry);
         jobMapper.update(Wrappers.<SysJob>lambdaUpdate()
-                .set(SysJob::getLastRunTime, entry.getStartTime())
                 .set(SysJob::getLastStatus, entry.getStatus())
                 .set(SysJob::getLastMessage, entry.getMessage())
-                .eq(SysJob::getId, job.getId()));
+                .eq(SysJob::getId, job.getId())
+                // 之后又有新的一次执行时，不用本次的结果覆盖
+                .eq(SysJob::getLastRunTime, entry.getStartTime()));
         return entry;
     }
 

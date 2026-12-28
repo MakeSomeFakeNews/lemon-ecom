@@ -636,6 +636,7 @@ CREATE TABLE sys_job (
     remark         VARCHAR(255)          DEFAULT NULL COMMENT '备注',
     create_time    DATETIME              DEFAULT NULL COMMENT '创建时间',
     update_time    DATETIME              DEFAULT NULL COMMENT '更新时间',
+    last_fire_time DATETIME            DEFAULT NULL COMMENT '最近一次定时触发的计划时间，多实例据此判断同一轮是否已执行',
     lock_owner   VARCHAR(64)           DEFAULT NULL COMMENT '正在执行的实例',
     lock_until   DATETIME              DEFAULT NULL COMMENT '执行锁的到期时间，执行中定期续期',
     PRIMARY KEY (id),
@@ -1483,6 +1484,7 @@ CREATE TABLE scm_order_item (
     return_qty    DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '已退货数量',
     replenish_qty DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '退货后需要补发（补收）的数量，计入未完成数量',
     done_amount   DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已出入库金额（订单币种，补发的退货扣减）：最后一批取 行金额 − 已出入库金额',
+    receipt_adjust DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '入库时修改订单优惠的差额累计（订单币种）：实际入库金额 − 按订单计算的金额，退货按实际入库净额计算',
     return_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已退款的退货金额（订单币种，不补发的退货）',
     discount_share DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '分摊到本行的整单优惠（行金额已扣除）',
     done_share    DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已出入库部分已分摊的整单优惠（订单变更时不变，剩余的重新分摊）',
@@ -10322,3 +10324,4 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_07_trans
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_07_wildberries.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());

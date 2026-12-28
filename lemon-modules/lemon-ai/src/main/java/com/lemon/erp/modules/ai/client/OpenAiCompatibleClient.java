@@ -118,6 +118,7 @@ public class OpenAiCompatibleClient implements LlmClient {
         Map<Integer, String[]> calls = new TreeMap<>();
         LlmUsage usage = null;
         String finish = null;
+        boolean done = false;
         String model = endpoint.model();
         // 读取没有超时：由看门狗在长时间没有新数据（或用户已停止）时关闭输入流，使读取立即结束
         InputStream in = res.body();
@@ -147,6 +148,7 @@ public class OpenAiCompatibleClient implements LlmClient {
                     continue;
                 }
                 if (SSE_DONE.equals(data)) {
+                    done = true;
                     break;
                 }
                 JsonNode chunk = objectMapper.readTree(data);
@@ -209,6 +211,10 @@ public class OpenAiCompatibleClient implements LlmClient {
         String text = content.toString();
         if (usage == null) {
             usage = estimate(body, text, toolCalls);
+        }
+        // 正常结束的流有 finish_reason 或 [DONE]；都没有说明连接中途断开，回答不完整
+        if (!done && finish == null && !listener.isCancelled()) {
+            throw new LlmException(usage, "ai.error.streamInterrupted");
         }
         return new LlmResponse(text, toolCalls, finish, usage, model);
     }

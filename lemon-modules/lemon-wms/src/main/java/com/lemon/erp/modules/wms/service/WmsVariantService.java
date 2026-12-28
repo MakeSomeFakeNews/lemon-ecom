@@ -48,6 +48,7 @@ public class WmsVariantService {
     private final WmsAttributeValueMapper valueMapper;
     private final WmsVariantValueMapper variantValueMapper;
     private final WmsMaterialMapper materialMapper;
+    private final WmsMaterialService materialService;
     private final WmsStockFlowMapper flowMapper;
     private final WmsStockMapper stockMapper;
 
@@ -254,6 +255,7 @@ public class WmsVariantService {
             if (materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery().eq(WmsMaterial::getCode, code))) {
                 throw new BizException("wms.error.materialCodeAlreadyExists2", code);
             }
+            materialService.checkScanCodeFree(code, null);
             WmsMaterial m = new WmsMaterial();
             m.setCode(code);
             m.setName(template.getName());

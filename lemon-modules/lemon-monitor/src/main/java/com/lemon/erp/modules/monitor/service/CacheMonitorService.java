@@ -52,7 +52,7 @@ public class CacheMonitorService {
             new CacheName(SysImAuthService.STATE_KEY, "monitor.label.thirdPartyAuthorization", "monitor.label.stateDingtalkWecomFeishuLoginBinding", 0),
             new CacheName(WeChatMiniClient.TOKEN_KEY, "monitor.label.miniappToken", "monitor.label.miniappTokenDesc", 0),
             new CacheName(SysMiniappAuthService.SESSION_KEY, "monitor.label.miniappSession", "monitor.label.miniappSessionDesc", 0));
-    /** 单次最多返回的 key 数量，避免一次性返回过多 */
+    /** 单次最多读取、返回的 key 数量（取满即停止遍历），避免大库中占用过多内存 */
     private static final int MAX_KEYS = 1000;
 
     private final CacheService cache;
@@ -74,14 +74,16 @@ public class CacheMonitorService {
     }
 
     public List<CacheName> listNames() {
+        // 一次遍历统计全部分类；Redis 扫描期间有增删时为近似值
+        Map<String, Long> counts = cache.countByPrefix(CACHES.stream().map(CacheName::prefix).toList());
         return CACHES.stream()
-                .map(c -> new CacheName(c.prefix(), Messages.get(c.name()), Messages.get(c.remark()), cache.keys(c.prefix()).size()))
+                .map(c -> new CacheName(c.prefix(), Messages.get(c.name()), Messages.get(c.remark()), counts.getOrDefault(c.prefix(), 0L)))
                 .toList();
     }
 
     public List<String> listKeys(String prefix) {
         checkPrefix(prefix);
-        return cache.keys(prefix).stream().sorted().limit(MAX_KEYS).toList();
+        return cache.keys(prefix, MAX_KEYS).stream().sorted().toList();
     }
 
     public CacheValue getValue(String key) {

@@ -36,4 +36,10 @@
         AND n.id = #{id}
     </select>
 
+    <select id="lockByIds" resultType="java.lang.Long">
+        SELECT id FROM sys_notice WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id FOR UPDATE
+    </select>
+
 </mapper>

@@ -9,9 +9,12 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Component
@@ -74,5 +77,26 @@ public class RedisCacheService implements CacheService {
             cursor.forEachRemaining(keys::add);
         }
         return keys;
+    }
+
+    @Override
+    public Set<String> keys(String prefix, int limit) {
+        Set<String> keys = new HashSet<>();
+        ScanOptions options = ScanOptions.scanOptions().match(prefix + "*").count(500).build();
+        try (Cursor<String> cursor = redis.scan(options)) {
+            while (keys.size() < limit && cursor.hasNext()) {
+                keys.add(cursor.next());
+            }
+        }
+        return keys;
+    }
+
+    @Override
+    public Map<String, Long> countByPrefix(Collection<String> prefixes) {
+        Map<String, Long> counts = new HashMap<>();
+        try (Cursor<String> cursor = redis.scan(ScanOptions.scanOptions().count(1000).build())) {
+            cursor.forEachRemaining(key -> prefixes.stream().filter(key::startsWith).forEach(p -> counts.merge(p, 1L, Long::sum)));
+        }
+        return counts;
     }
 }

@@ -46,14 +46,28 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # latest、主次版本标签只跟随最新的稳定版：手工重跑旧版本、发布旧分支的补丁或预发布版本时不移动
+      - id: channel
+        name: 判断是否更新 latest 与主次版本标签
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name || true)
+          minor="${TAG%.*}"
+          newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' \
+              | awk -v p="$minor." 'index($0, p) == 1' | sort -V | tail -n 1)
+          echo "latest=$([ "$TAG" = "$latest" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "minor=$([ "$TAG" = "$newest" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v6
         with:
+          flavor: |
+            latest=false
           images: ghcr.io/${{ github.repository_owner }}/lemon-ecom-${{ matrix.name }}
           tags: |
             type=semver,pattern={{version}},value=${{ env.TAG }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
-            type=raw,value=latest
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }},enable=${{ steps.channel.outputs.minor }}
+            type=raw,value=latest,enable=${{ steps.channel.outputs.latest }}
           labels: |
             org.opencontainers.image.title=${{ matrix.title }}
             org.opencontainers.image.description=面向跨境电商卖家的开源 ERP：多平台店铺、订单、海外仓与 FBA、结算与利润分析
@@ -71,6 +85,8 @@ jobs:
 
   assets:
     name: 上传发布文件
+    # Docker 部署包引用同版本的镜像，两个镜像都推送成功后才上传
+    needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

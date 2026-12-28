@@ -136,6 +136,7 @@ public class SysNoticeService {
     /** 修改草稿或已撤回的公告 */
     @Transactional
     public void update(Long id, NoticeRequest req) {
+        noticeMapper.lockByIds(List.of(id));
         getExisting(id);
         List<Long> targets = validate(req);
         LambdaUpdateWrapper<SysNotice> w = Wrappers.<SysNotice>lambdaUpdate()
@@ -158,6 +159,7 @@ public class SysNoticeService {
     /** 删除草稿或已撤回的公告（已发布的先撤回） */
     @Transactional
     public void delete(List<Long> ids) {
+        noticeMapper.lockByIds(ids);
         for (Long id : ids) {
             SysNotice n = getExisting(id);
             if (!EDITABLE.contains(n.getStatus())) {
@@ -174,6 +176,8 @@ public class SysNoticeService {
      */
     @Transactional
     public int publish(Long id) {
+        // 先锁定再读取：确定接收人期间不能修改范围和正文
+        noticeMapper.lockByIds(List.of(id));
         SysNotice n = getExisting(id);
         if (!EDITABLE.contains(n.getStatus())) {
             throw new BizException("system.error.noticeAlreadyPublished");
@@ -217,6 +221,7 @@ public class SysNoticeService {
      */
     @Transactional
     public void withdraw(Long id) {
+        noticeMapper.lockByIds(List.of(id));
         getExisting(id);
         StatusTransitions.change(noticeMapper, SysNotice::getId, id, SysNotice::getStatus, NoticeStatus.PUBLISHED, NoticeStatus.WITHDRAWN,
                 w -> w.set(SysNotice::getUpdateTime, LocalDateTime.now()), "system.error.noticeNotPublished");

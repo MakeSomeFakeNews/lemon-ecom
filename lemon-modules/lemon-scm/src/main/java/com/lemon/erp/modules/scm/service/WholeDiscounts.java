@@ -1,6 +1,7 @@
 package com.lemon.erp.modules.scm.service;
 
 import com.lemon.erp.common.exception.BizException;
+import com.lemon.erp.common.util.Allocations;
 import com.lemon.erp.common.util.Decimals;
 import com.lemon.erp.modules.scm.entity.ScmOrderItem;
 
@@ -14,7 +15,7 @@ import static com.lemon.erp.modules.scm.model.ScmConstants.tax;
 /**
  * 整单优惠（含抹零，含税金额）按行金额比例分摊到各行（纯计算）。
  * <p>
- * 各行减少 round2(优惠 × 行金额 / 合计)，尾差放在金额最大的一行，分摊后的行金额合计精确等于 原合计 − 优惠；
+ * 各行减少的金额按最大余数法取整（{@link Allocations}），净额在 0 与原额之间，分摊后的行金额合计精确等于 原合计 − 优惠；
  * 行金额直接保存，单价 = 行金额 / 数量（4 位小数，仅供展示和部分出入库时按单价计算），原价记入 origPrice。
  * 在促销、返利抵扣之后执行（先促销、再返利、最后整单优惠）
  */
@@ -42,32 +43,12 @@ public final class WholeDiscounts {
         if (off.compareTo(total) > 0) {
             throw new BizException("scm.error.wholeDiscountExceedsTotal", total.stripTrailingZeros().toPlainString());
         }
-        int largest = 0;
-        for (int i = 1; i < amounts.size(); i++) {
-            if (amounts.get(i).compareTo(amounts.get(largest)) > 0) {
-                largest = i;
-            }
-        }
+        // 优惠不超过合计，各行分摊额向上取整也不超过行金额，净额始终在 0 与原额之间
+        List<BigDecimal> offs = Allocations.allocate(off, amounts, 2);
         List<BigDecimal> result = new ArrayList<>(amounts.size());
-        BigDecimal allocated = BigDecimal.ZERO;
         for (int i = 0; i < amounts.size(); i++) {
-            BigDecimal lineOff = i == largest ? BigDecimal.ZERO
-                    : off.multiply(amounts.get(i)).divide(total, 2, RoundingMode.HALF_UP).min(amounts.get(i));
-            allocated = allocated.add(lineOff);
-            result.add(amounts.get(i).subtract(lineOff));
+            result.add(amounts.get(i).subtract(offs.get(i)));
         }
-        BigDecimal rest = result.get(largest).subtract(off.subtract(allocated));
-        if (rest.signum() < 0) {
-            // 尾差超过最大行金额（只在优惠接近合计且各行很小时出现）：依次从其他行补足
-            BigDecimal lack = rest.negate();
-            rest = BigDecimal.ZERO;
-            for (int i = 0; i < result.size() && lack.signum() > 0; i++) {
-                BigDecimal take = result.get(i).min(lack);
-                result.set(i, result.get(i).subtract(take));
-                lack = lack.subtract(take);
-            }
-        }
-        result.set(largest, rest);
         return result;
     }
 

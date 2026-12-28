@@ -40,6 +40,10 @@
         WHERE id = #{id}
     </update>
 
+    <update id="addReceiptAdjust">
+        UPDATE scm_order_item SET receipt_adjust = receipt_adjust + #{amount}, update_time = NOW() WHERE id = #{id}
+    </update>
+
     <select id="selectForClose" resultType="com.lemon.erp.modules.scm.entity.ScmOrderItem">
         SELECT * FROM scm_order_item WHERE order_id = #{orderId} ORDER BY id FOR UPDATE
     </select>

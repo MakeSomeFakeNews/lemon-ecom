@@ -244,7 +244,9 @@ public class ScmTradeDraftService {
                 item.setOrderItemId(orderItem.getId());
                 item.setMaterialId(orderItem.getMaterialId());
                 item.setGift(0);
-                amount = amount.add(Decimals.money(r.qty().multiply(orderItem.getPrice())));
+                // 入库时修改过订单优惠的，退货按实际入库净额估算
+                amount = amount.add(kind.isReturns() && Decimals.nz(orderItem.getReceiptAdjust()).signum() != 0
+                        ? OrderLineAmounts.estimateReturn(orderItem, r.qty()) : Decimals.money(r.qty().multiply(orderItem.getPrice())));
             }
             item.setWarehouseId(kind == TradeKind.SALES_OUT ? r.warehouseId() : null);
             item.setLocationId(r.locationId());

@@ -56,6 +56,7 @@ public class AiChatController {
     @DeleteMapping("/conversations/{id}")
     public R<Void> delete(@PathVariable Long id) {
         chatService.delete(id);
+        streamService.cancel(id);
         return R.ok();
     }
 

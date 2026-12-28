@@ -180,7 +180,7 @@ public class WmsCheckService {
 
     @Transactional
     public void update(Long id, CheckRequest req) {
-        getDraft(id);
+        lockDraft(id);
         List<WmsCheckItem> items = toItems(req.items());
         validate(req.warehouseId(), items, false);
         fillBookQty(req.warehouseId(), items);
@@ -197,6 +197,7 @@ public class WmsCheckService {
 
     @Transactional
     public void delete(List<Long> ids) {
+        checkMapper.lockByIds(ids);
         ids.forEach(this::getDraft);
         itemMapper.delete(Wrappers.<WmsCheckItem>lambdaQuery().in(WmsCheckItem::getCheckId, ids));
         checkMapper.deleteByIds(ids);
@@ -209,7 +210,7 @@ public class WmsCheckService {
      */
     @Transactional
     public boolean confirm(Long id) {
-        WmsCheck check = getDraft(id);
+        WmsCheck check = lockDraft(id);
         periodGuard.checkStockOpen(check.getBizDate(), StockBizType.CHECK.getLabelKey());
         // 只有存在差异时才审批
         if (approvalSupport.isAvailable(FLOW)) {
@@ -259,6 +260,8 @@ public class WmsCheckService {
 
     /** 按确认时的账面数量计算差异，盘盈入库、盘亏出库，库存调整为实盘数量 */
     private void adjust(WmsCheck check, DocStatus from) {
+        // 审批期间业务日期所在期间可能已核算或结账：调整库存前再次检查，不通过时抛出异常，审批与单据状态一起回滚
+        periodGuard.checkStockOpen(check.getBizDate(), StockBizType.CHECK.getLabelKey());
         Long id = check.getId();
         StatusTransitions.change(checkMapper, WmsCheck::getId, id, WmsCheck::getStatus, from, DocStatus.DONE, w -> w
                         .set(WmsCheck::getConfirmBy, SecurityUtils.getUserId())
@@ -310,6 +313,12 @@ public class WmsCheckService {
 
     private WmsCheck getAccessible(Long id) {
         return DataScopes.require(CHECK_RULE, () -> checkMapper.selectById(id), "wms.error.stockCountDoesNotExistAccess");
+    }
+
+    /** 先锁定单据再读取：保证修改、删除、确认看到的状态和明细是最新的（加锁必须是事务中的第一次读取） */
+    private WmsCheck lockDraft(Long id) {
+        checkMapper.lockByIds(List.of(id));
+        return getDraft(id);
     }
 
     private WmsCheck getDraft(Long id) {

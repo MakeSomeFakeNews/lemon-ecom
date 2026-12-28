@@ -91,7 +91,7 @@ public class WmsAssemblyService {
 
     @Transactional
     public void update(Long id, AssemblyRequest req) {
-        WmsAssembly old = getDraft(id);
+        WmsAssembly old = lockDraft(id);
         validate(req);
         fill(old, req);
         old.setUpdateTime(LocalDateTime.now());
@@ -109,6 +109,7 @@ public class WmsAssemblyService {
 
     @Transactional
     public void delete(List<Long> ids) {
+        assemblyMapper.lockByIds(ids);
         for (Long id : ids) {
             getDraft(id);
         }
@@ -121,7 +122,7 @@ public class WmsAssemblyService {
      */
     @Transactional
     public void confirm(Long id) {
-        WmsAssembly a = getDraft(id);
+        WmsAssembly a = lockDraft(id);
         List<WmsAssemblyItem> items = itemMapper.selectList(Wrappers.<WmsAssemblyItem>lambdaQuery()
                 .eq(WmsAssemblyItem::getAssemblyId, id).orderByAsc(WmsAssemblyItem::getId));
         StatusTransitions.change(assemblyMapper, WmsAssembly::getId, id, WmsAssembly::getStatus,
@@ -218,6 +219,12 @@ public class WmsAssemblyService {
     /** 按数据权限读取 */
     private WmsAssembly getAccessible(Long id) {
         return DataScopes.require(RULE, () -> assemblyMapper.selectById(id), "wms.error.assemblyOrderDoesNotExist");
+    }
+
+    /** 先锁定单据再读取：保证修改、删除、确认看到的状态和明细是最新的（加锁必须是事务中的第一次读取） */
+    private WmsAssembly lockDraft(Long id) {
+        assemblyMapper.lockByIds(List.of(id));
+        return getDraft(id);
     }
 
     private WmsAssembly getDraft(Long id) {

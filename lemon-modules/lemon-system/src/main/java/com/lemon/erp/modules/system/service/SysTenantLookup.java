@@ -104,15 +104,19 @@ public class SysTenantLookup {
     }
 
 
-    /** 新增账号前检查租户的账号数量上限 */
+    /**
+     * 新增账号前检查租户的账号数量上限；在开户的事务中调用，锁定租户直到事务结束，并发开户不会超出上限。
+     * 账号数用加锁读取（事务中之前的查询可能已建立快照，普通查询看不到刚提交的账号）
+     */
     public void checkAccountLimit() {
         Long tenantId = TenantContext.get();
         if (!isEnabled() || tenantId == null || TenantContext.PLATFORM_TENANT_ID.equals(tenantId)) {
             return;
         }
+        tenantMapper.lockById(tenantId);
         SysTenant tenant = tenantMapper.selectById(tenantId);
         if (tenant != null && tenant.getAccountLimit() != null
-                && userMapper.selectCount(Wrappers.emptyWrapper()) >= tenant.getAccountLimit()) {
+                && userMapper.lockAllIds().size() >= tenant.getAccountLimit()) {
             throw new BizException("system.error.tenantHasReachedAccountLimitContact", tenant.getAccountLimit());
         }
     }

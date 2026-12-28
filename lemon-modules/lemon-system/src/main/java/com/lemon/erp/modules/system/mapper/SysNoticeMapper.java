@@ -6,8 +6,13 @@ import com.lemon.erp.modules.system.entity.SysNotice;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 
 public interface SysNoticeMapper extends BaseMapper<SysNotice> {
+
+    /** 按 ID 升序锁定公告（到事务结束）：修改、发布、撤回、删除的事务都先加锁再读取，正文、范围与接收人名单保持同一版本 */
+    List<Long> lockByIds(@Param("ids") Collection<Long> ids);
 
     /**
      * 发布给本人、已发布且未过期的公告（不含正文），置顶在前、按发布时间倒序

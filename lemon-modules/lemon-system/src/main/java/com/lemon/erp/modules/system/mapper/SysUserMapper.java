@@ -8,10 +8,14 @@ import org.apache.ibatis.annotations.Param;
 import org.springframework.util.StringUtils;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 public interface SysUserMapper extends BaseMapper<SysUser> {
+
+    /** 当前租户的全部账号 ID，加锁读取（读到最新已提交的数据）；只用于开户时检查账号数上限 */
+    List<Long> lockAllIds();
 
     /**
      * 按角色分页查询用户（不含密码）

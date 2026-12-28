@@ -18,8 +18,10 @@ import com.lemon.erp.framework.security.datascope.DataScopes;
 import com.lemon.erp.framework.security.datascope.DataPermissionRule;
 import com.lemon.erp.modules.system.dto.UserQuery;
 import com.lemon.erp.modules.system.entity.SysRole;
+import com.lemon.erp.modules.system.entity.SysImUser;
 import com.lemon.erp.modules.system.entity.SysUser;
 import com.lemon.erp.modules.system.entity.SysUserRole;
+import com.lemon.erp.modules.system.mapper.SysImUserMapper;
 import com.lemon.erp.modules.system.mapper.SysRoleMapper;
 import com.lemon.erp.modules.system.mapper.SysUserMapper;
 import com.lemon.erp.modules.system.mapper.SysUserRoleMapper;
@@ -53,6 +55,7 @@ public class SysUserService extends ServiceImpl<SysUserMapper, SysUser> {
 
     private final SysUserRoleMapper userRoleMapper;
     private final SysRoleMapper roleMapper;
+    private final SysImUserMapper imUserMapper;
     private final SysDeptService deptService;
     private final PasswordEncoder passwordEncoder;
     private final PasswordPolicy passwordPolicy;
@@ -171,6 +174,8 @@ public class SysUserService extends ServiceImpl<SysUserMapper, SysUser> {
         removeByIds(ids);
         userRoleMapper.delete(Wrappers.<SysUserRole>lambdaQuery().in(SysUserRole::getUserId, ids));
         userSettingService.deleteByUsers(ids);
+        // 解除企业通讯录绑定，同一成员之后可以绑定新账号
+        imUserMapper.delete(Wrappers.<SysImUser>lambdaQuery().in(SysImUser::getUserId, ids));
         deptService.clearLeader(ids);
         ids.forEach(tokenService::kickUser);
     }

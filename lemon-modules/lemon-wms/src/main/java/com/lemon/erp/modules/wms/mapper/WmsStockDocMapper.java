@@ -16,4 +16,7 @@ public interface WmsStockDocMapper extends BaseMapper<WmsStockDoc> {
     java.util.List<java.util.Map<String, Object>> selectItemWarehouses(@Param("docIds") java.util.Collection<Long> docIds);
 
     WmsStockDoc selectDetail(@Param("id") Long id);
+
+    /** 按 ID 升序锁定单据（到事务结束）：修改、删除、确认的事务都先加锁再读取，互相串行 */
+    java.util.List<Long> lockByIds(@Param("ids") java.util.Collection<Long> ids);
 }

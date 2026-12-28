@@ -247,6 +247,12 @@ public class AiReportService {
             }
             AiReportPeriod period = type.last(LocalDate.now());
             String title = AiReportPrompts.title(type, period);
+            // 上次执行中途中断（服务重启等）的记录标记为失败，本次重新生成
+            reportMapper.update(Wrappers.<AiReport>lambdaUpdate().set(AiReport::getStatus, AiReportStatus.FAILED)
+                    .set(AiReport::getError, Messages.get("ai.text.reportInterrupted")).set(AiReport::getUpdateTime, LocalDateTime.now())
+                    .isNull(AiReport::getUserId).eq(AiReport::getPeriodType, type).eq(AiReport::getPeriodStart, period.start())
+                    .eq(AiReport::getStatus, AiReportStatus.GENERATING)
+                    .lt(AiReport::getCreateTime, LocalDateTime.now().minus(STALE)));
             boolean exists = reportMapper.exists(Wrappers.<AiReport>lambdaQuery().isNull(AiReport::getUserId)
                     .eq(AiReport::getPeriodType, type).eq(AiReport::getPeriodStart, period.start())
                     .ne(AiReport::getStatus, AiReportStatus.FAILED));
@@ -311,12 +317,15 @@ public class AiReportService {
     /** 模型撰写报告并保存结果（流式读取，避免长回答超过等待时间）；失败时记录原因 */
     private void write(Long id, LlmRequest request) {
         AiReport u = new AiReport();
-        u.setId(id);
         try {
             LlmResponse res = modelService.stream(AiFeature.REPORT, request, text -> {
             });
             u.setContent(res.content());
-            u.setStatus(AiReportStatus.DONE);
+            // 空白或被截断的内容不算完成；截断的正文保留，便于查看
+            String problem = !StringUtils.hasText(res.content()) ? "ai.error.reportEmpty"
+                    : LlmResponse.FINISH_LENGTH.equals(res.finishReason()) ? "ai.error.reportTruncated" : null;
+            u.setStatus(problem == null ? AiReportStatus.DONE : AiReportStatus.FAILED);
+            u.setError(problem == null ? null : Messages.get(problem));
             u.setPromptTokens(res.usage().promptTokens());
             u.setCompletionTokens(res.usage().completionTokens());
         } catch (BizException e) {
@@ -327,15 +336,20 @@ public class AiReportService {
             u.setStatus(AiReportStatus.FAILED);
             u.setError(truncate(Messages.get("ai.error.unexpected")));
         }
-        reportMapper.updateById(u);
+        finish(id, u);
     }
 
     private void fail(Long id, String error) {
         AiReport u = new AiReport();
-        u.setId(id);
         u.setStatus(AiReportStatus.FAILED);
         u.setError(truncate(error));
-        reportMapper.updateById(u);
+        finish(id, u);
+    }
+
+    /** 只更新仍在生成中的报告：已判定中断的，迟到的结果不再写入 */
+    private void finish(Long id, AiReport result) {
+        reportMapper.update(result, Wrappers.<AiReport>lambdaUpdate().eq(AiReport::getId, id)
+                .eq(AiReport::getStatus, AiReportStatus.GENERATING));
     }
 
     private static String truncate(String s) {

@@ -34,6 +34,9 @@ public interface ScmOrderItemMapper extends BaseMapper<ScmOrderItem> {
     int addAmounts(@Param("id") Long id, @Param("doneAmount") BigDecimal doneAmount, @Param("returnAmount") BigDecimal returnAmount,
                    @Param("doneShare") BigDecimal doneShare);
 
+    /** 累计入库时修改订单优惠产生的差额（订单币种），与 addAmounts 在同一事务中调用 */
+    int addReceiptAdjust(@Param("id") Long id, @Param("amount") BigDecimal amount);
+
     /** 订单关闭时加锁读取明细（关闭前已锁定订单） */
     List<ScmOrderItem> selectForClose(@Param("orderId") Long orderId);
 

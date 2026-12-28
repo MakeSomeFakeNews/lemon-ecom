@@ -4,7 +4,10 @@
 .idea
 .vscode
 **/build
-**/out
+# IDEA 的编译输出；不能写成 **/out，会排除前端源码 lemon-web/src/views/wms/out（出库单页面）
+out
+lemon-*/out
+lemon-modules/*/out
 **/*.iml
 lemon-web/node_modules
 lemon-web/dist

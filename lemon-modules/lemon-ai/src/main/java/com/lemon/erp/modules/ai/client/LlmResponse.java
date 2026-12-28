@@ -14,6 +14,8 @@ import java.util.List;
 public record LlmResponse(String content, List<LlmToolCall> toolCalls, String finishReason, LlmUsage usage, String model) {
 
     public static final String FINISH_CANCELLED = "cancelled";
+    /** 达到最大 token 数，回答被截断 */
+    public static final String FINISH_LENGTH = "length";
 
     public boolean hasToolCalls() {
         return toolCalls != null && !toolCalls.isEmpty();
