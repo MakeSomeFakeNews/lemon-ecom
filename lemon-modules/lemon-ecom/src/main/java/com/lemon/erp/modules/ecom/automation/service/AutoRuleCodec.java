@@ -10,11 +10,14 @@ import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * 规则的范围、条件、动作与 JSON 列互转；动作中的密钥（群机器人加签密钥、Webhook 签名密钥）加密存储，
- * 返回前端时为掩码，保存时传回掩码表示不修改（按动作位置和类型取原来的密钥）
+ * 返回前端时为掩码，保存时传回掩码表示不修改（按动作标识取原来的密钥，没有标识时按位置和类型）
  */
 @Component
 @RequiredArgsConstructor
@@ -36,29 +39,43 @@ public class AutoRuleCodec {
     }
 
     /**
-     * 范围、条件、动作 → JSON 列；密钥为掩码时取 previous 中同一位置、同一类型动作的密钥，否则加密
+     * 范围、条件、动作 → JSON 列；没有标识的动作生成标识；密钥为掩码时取 previous 中对应动作的密钥，否则加密
      *
      * @param previous 修改前的动作（新建为空）
      */
     public void write(EcomAutoRule r, List<AutoRuleParts.Action> previous) {
         List<AutoRuleParts.Action> actions = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
         for (int i = 0; i < r.getActions().size(); i++) {
             AutoRuleParts.Action a = r.getActions().get(i);
             String secret = a.secret();
             if (MASK.equals(secret)) {
-                AutoRuleParts.Action old = previous != null && i < previous.size() && previous.get(i).type() == a.type() ? previous.get(i) : null;
+                AutoRuleParts.Action old = previous(previous, a, i);
                 secret = old == null ? null : old.secret();
             } else if (StringUtils.hasText(secret)) {
                 secret = cipher.encrypt(secret.trim());
             } else {
                 secret = null;
             }
-            actions.add(a.withSecret(secret));
+            boolean keep = StringUtils.hasText(a.id()) && ids.add(a.id());
+            String id = keep ? a.id() : UUID.randomUUID().toString().replace("-", "");
+            ids.add(id);
+            actions.add(a.withSecret(secret).withId(id));
         }
         r.setActions(actions);
         r.setScopeJson(HttpJson.MAPPER.writeValueAsString(r.getScope() == null ? AutoRuleParts.Scope.empty() : r.getScope()));
         r.setConditionJson(HttpJson.MAPPER.writeValueAsString(r.getCondition() == null ? AutoRuleParts.Group.empty() : r.getCondition()));
         r.setActionsJson(HttpJson.MAPPER.writeValueAsString(actions));
+    }
+
+    private static AutoRuleParts.Action previous(List<AutoRuleParts.Action> previous, AutoRuleParts.Action a, int index) {
+        if (previous == null) {
+            return null;
+        }
+        if (StringUtils.hasText(a.id())) {
+            return previous.stream().filter(x -> a.id().equals(x.id()) && x.type() == a.type()).findFirst().orElse(null);
+        }
+        return index < previous.size() && previous.get(index).type() == a.type() ? previous.get(index) : null;
     }
 
     /** 返回前端：密钥替换为掩码 */

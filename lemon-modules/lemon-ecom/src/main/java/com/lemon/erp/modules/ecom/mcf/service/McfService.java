@@ -33,6 +33,7 @@ import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
 import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
 import com.lemon.erp.modules.ecom.owh.service.EcomOwhSupport;
+import com.lemon.erp.modules.ecom.owh.service.OwhPackageGuard;
 import com.lemon.erp.modules.ecom.service.EcomOrderLogService;
 import com.lemon.erp.modules.ecom.service.EcomPackageService;
 import com.lemon.erp.modules.ecom.service.EcomSyncService;
@@ -83,6 +84,7 @@ public class McfService {
     private final EcomOrderMapper orderMapper;
     private final EcomPackageService packageService;
     private final EcomOrderLogService orderLogService;
+    private final OwhPackageGuard owhGuard;
     private final DocNoService docNoService;
     private final com.lemon.erp.modules.ecom.service.EcomTx tx;
 
@@ -223,6 +225,7 @@ public class McfService {
             if (mcfMapper.exists(Wrappers.<EcomMcfOrder>lambdaQuery().eq(EcomMcfOrder::getPackageId, packageId).in(EcomMcfOrder::getStatus, McfStatus.ACTIVE))) {
                 throw new BizException("ecom.error.mcf.packageActive", locked.getPackageNo());
             }
+            owhGuard.checkReroute(locked);
             List<String> shortages = packageService.shortages(warehouseId, r.need(), r.names(), List.of(packageId));
             if (!shortages.isEmpty()) {
                 throw new BizException("ecom.error.mcf.stockShort", String.join("; ", shortages));

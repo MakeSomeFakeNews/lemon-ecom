@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,6 +76,29 @@ public class EcomReturnAllocator {
                 throw new BizException("ecom.error.ord.returnPackageQtyExceeds", shipped.stripTrailingZeros().toPlainString());
             }
         }
+    }
+
+    /** 出库单的一行：订单行（组合商品为其中一个组件）、物料与物料数量，与出库单明细的顺序一致 */
+    record OutLine(Long orderItemId, Long partId, Long materialId, BigDecimal materialQty) {
+    }
+
+    /** 一张出库单的来源行：按包裹发货的取包裹明细，直接出库的按订单行展开（顺序同 {@link EcomOutboundSupport#outbound} 传入的行） */
+    List<OutLine> outLines(EcomOrder order, Long tradeDocId) {
+        List<OutLine> out = new ArrayList<>();
+        for (Map<String, Object> row : enhanceMapper.selectShippedLines(order.getId())) {
+            if (((Number) row.get("tradeDocId")).longValue() == tradeDocId) {
+                Object part = row.get("partId");
+                out.add(new OutLine(((Number) row.get("orderItemId")).longValue(), part == null ? null : ((Number) part).longValue(),
+                        ((Number) row.get("materialId")).longValue(), new BigDecimal(row.get("materialQty").toString())));
+            }
+        }
+        if (!out.isEmpty()) {
+            out.sort(Comparator.comparing(OutLine::orderItemId));
+            return out;
+        }
+        order.getItems().stream().filter(EcomOutboundSupport::mapped).flatMap(i -> EcomOutboundSupport.Line.wholeExpanded(i).stream())
+                .forEach(l -> out.add(new OutLine(l.item().getId(), l.part() == null ? null : l.part().getId(), l.materialId(), l.materialQty())));
+        return out;
     }
 
     /**

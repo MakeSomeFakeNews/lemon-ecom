@@ -33,6 +33,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -236,14 +237,17 @@ public class EcomSettlementService {
      *
      * @param accountId 收款账户（现金 / 银行末级科目），为空只回写费用不生成收款
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void confirm(Long id, Long accountId) {
+        settlementMapper.selectForUpdate(id);
         EcomSettlement s = get(id);
         if (s.getStatus() != SettlementStatus.IMPORTED) {
             throw new BizException("ecom.error.settlementConfirmed", s.getSettlementNo());
         }
         // 订单可能在导入结算单之后才写入：按当前的订单重新分摊不挂订单的费用，避免与回写到订单的费用重复
         allocationService.allocate(s);
+        // 先锁定本单的全部订单再汇总：同一订单在另一张结算单中同时确认时，后取得锁的能读到对方已确认的费用
+        orderService.lockByOrderNos(s.getStoreId(), itemMapper.selectOrderNos(id));
         Map<String, List<Map<String, Object>>> byOrder = itemMapper.selectOrderFees(id, s.getStoreId()).stream()
                 .collect(Collectors.groupingBy(r -> (String) r.get("platformOrderNo"), LinkedHashMap::new, Collectors.toList()));
         byOrder.forEach((no, rows) -> {
@@ -257,7 +261,7 @@ public class EcomSettlementService {
         Long finId = accountId == null || !collectible ? null : receipt(s, accountId);
         if (!collectible) {
             EcomStore store = storeService.get(s.getStoreId());
-            if (store.getCustomerId() != null && billService.listBySource(BillSource.PLATFORM_FEE, s.getId()).isEmpty()) {
+            if (store.getCustomerId() != null) {
                 settlementFees.createFeeBills(s, store, feeBase(s));
             }
         }
@@ -309,12 +313,8 @@ public class EcomSettlementService {
         }
         // 平台费用确认为红字应收（借 费用科目 / 贷 应收账款，见 EcomSettlementFees），收款只按净额收款并用它们冲抵应收
         BigDecimal blueOpen = Decimals.sum(bills, b -> Decimals.nz(b.getAmount()).subtract(Decimals.nz(b.getSettledAmount())).max(BigDecimal.ZERO));
-        // 重新生成收款单（原收款单已删除）时沿用之前生成、没能随收款单删除的平台费用应收（已生成凭证等），只冲抵其未核销部分
-        List<FinBill> feeBills = billService.listBySource(BillSource.PLATFORM_FEE, s.getId());
-        if (feeBills.isEmpty()) {
-            feeBills = settlementFees.createFeeBills(s, store, feeBase(s));
-        }
-        feeBills = feeBills.stream().filter(b -> openOf(b).signum() != 0).toList();
+        // 重新生成收款单（原收款单已删除）时沿用之前生成、没能随收款单删除的平台费用应收（凭证已审核等），补齐已删除的科目，只冲抵未核销部分
+        List<FinBill> feeBills = settlementFees.createFeeBills(s, store, feeBase(s)).stream().filter(b -> openOf(b).signum() != 0).toList();
         BigDecimal feeTotal = Decimals.sum(feeBills, b -> openOf(b).negate());
         List<SettlementItemRequest> items = new ArrayList<>();
         BigDecimal remaining = s.getNetBase();
@@ -399,19 +399,19 @@ public class EcomSettlementService {
         }
     }
 
-    /** 只能删除未确认的结算单 */
+    /** 只能删除未确认的结算单：按状态条件删除，与确认并发时只有一个成功 */
     @Transactional
     public void delete(List<Long> ids) {
-        for (Long id : ids) {
+        for (Long id : ids.stream().distinct().sorted().toList()) {
             EcomSettlement s = get(id);
-            if (s.getStatus() != SettlementStatus.IMPORTED) {
+            if (settlementMapper.delete(Wrappers.<EcomSettlement>lambdaQuery().eq(EcomSettlement::getId, id)
+                    .eq(EcomSettlement::getStatus, SettlementStatus.IMPORTED)) == 0) {
                 throw new BizException("ecom.error.settlementConfirmed", s.getSettlementNo());
             }
             payoutService.deleteBySettlement(id, s.getSettlementNo());
             allocationService.deleteBySettlement(id);
             itemMapper.delete(Wrappers.<EcomSettlementItem>lambdaQuery().eq(EcomSettlementItem::getSettlementId, id));
         }
-        settlementMapper.deleteByIds(ids);
     }
 
     /** 结算明细类型（导入模板的下拉） */

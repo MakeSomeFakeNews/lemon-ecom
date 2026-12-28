@@ -55,5 +55,8 @@
     <select id="sumCredited" resultType="java.math.BigDecimal">
         SELECT COALESCE(SUM(gross_amount), 0) FROM ecom_vat_invoice WHERE origin_id = #{originId}
     </select>
+    <select id="sumCreditedVat" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(vat_amount), 0) FROM ecom_vat_invoice WHERE origin_id = #{originId}
+    </select>
 
 </mapper>

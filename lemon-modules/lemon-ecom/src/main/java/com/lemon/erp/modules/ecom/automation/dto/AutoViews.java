@@ -21,8 +21,8 @@ public final class AutoViews {
     private AutoViews() {
     }
 
-    /** 一个动作的执行结果 */
-    public record ActionResult(int index, AutoActionType type, AutoActionStatus status, String message, long costMs) {
+    /** 一个动作的执行结果（actionId 为规则中动作的标识，旧规则为空） */
+    public record ActionResult(int index, AutoActionType type, AutoActionStatus status, String message, long costMs, String actionId) {
     }
 
     /**

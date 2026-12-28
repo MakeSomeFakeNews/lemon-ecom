@@ -124,7 +124,7 @@ public class WinitConnector implements OwhConnector {
     @Override
     public List<OwhData.Stock> inventory(OwhContext ctx, String warehouseCode) {
         List<OwhData.Stock> out = new ArrayList<>();
-        for (int page = 1; page <= OwhMaps.MAX_PAGES; page++) {
+        for (int page = 1; page <= OwhMaps.INVENTORY_MAX_PAGES; page++) {
             JsonNode list = OwhHttp.array(call(ctx, "queryProductInventoryList4Page", V1, Map.of("inventoryType", "Warehouse", "warehouseCode", warehouseCode,
                     "pageNum", String.valueOf(page), "pageSize", String.valueOf(OwhMaps.PAGE_SIZE))), "list");
             for (JsonNode n : list) {
@@ -132,10 +132,10 @@ public class WinitConnector implements OwhConnector {
                         OwhHttp.dec(n, "qtyReserved")));
             }
             if (list.size() < OwhMaps.PAGE_SIZE) {
-                break;
+                return out;
             }
         }
-        return out;
+        throw new BizException("ecom.error.owh.inventoryTruncated", NAME, out.size());
     }
 
     // ---------------------------------------------------------------- 入库

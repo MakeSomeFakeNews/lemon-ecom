@@ -35,10 +35,11 @@
         ORDER BY i.store_id, i.seller_sku
     </select>
 
-    <!-- 已签收头程货件中本店铺平台 SKU 的件数（物料数量 ÷ 多件装），组合商品只取计入件数的行 -->
+    <!-- 已签收头程货件中本店铺平台 SKU 的件数（实收物料数量按发货时的 物料数量 : 平台 SKU 件数 折算，历史数据没有时 ÷ 多件装），组合商品只取计入件数的行 -->
     <select id="selectReceiptLots" resultType="com.lemon.erp.modules.ecom.fba.dto.FbaViews$ReceiptLot">
         SELECT ib.store_id, it.seller_sku, COALESCE(ib.receive_date, ib.ship_date) AS receive_date,
-               SUM(it.received_qty / COALESCE(l.pack_qty, 1)) AS qty
+               SUM(CASE WHEN it.sku_qty &gt; 0 AND it.qty &gt; 0 THEN it.received_qty * it.sku_qty / it.qty
+                        ELSE it.received_qty / COALESCE(l.pack_qty, 1) END) AS qty
         FROM ecom_inbound ib
         JOIN ecom_inbound_item it ON it.inbound_id = ib.id
         LEFT JOIN ecom_listing l ON l.store_id = ib.store_id AND l.seller_sku = it.seller_sku

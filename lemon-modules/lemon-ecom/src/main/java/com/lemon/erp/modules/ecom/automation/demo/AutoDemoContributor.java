@@ -117,7 +117,7 @@ public class AutoDemoContributor implements DemoContributor {
         r.setCondition(new AutoRuleParts.Group(AutoLogic.OR, List.of(new AutoRuleParts.Condition("totalBase", AutoOperator.GE, "1500")),
                 List.of(new AutoRuleParts.Group(AutoLogic.AND, List.of(new AutoRuleParts.Condition("country", AutoOperator.IN, "AU,CA"),
                         new AutoRuleParts.Condition("itemQty", AutoOperator.GE, "3")), List.of()))));
-        r.setActions(List.of(new AutoRuleParts.Action(AutoActionType.NOTIFY, null, null, true, true, null, Messages.get("ecom.text.auto.demo.bigOrderTitle"),
+        r.setActions(List.of(new AutoRuleParts.Action(null, AutoActionType.NOTIFY, null, null, true, true, null, Messages.get("ecom.text.auto.demo.bigOrderTitle"),
                 Messages.get("ecom.text.auto.demo.bigOrderContent"), null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null)));
         r.setDebounceHours(0);
@@ -133,7 +133,7 @@ public class AutoDemoContributor implements DemoContributor {
         r.setTriggerCode(AutoTrigger.SYNC_FAILED);
         r.setScope(new AutoRuleParts.Scope(stores, List.of(), List.of(), List.of(), List.of()));
         r.setCondition(AutoRuleParts.Group.empty());
-        r.setActions(List.of(new AutoRuleParts.Action(AutoActionType.WEBHOOK, null, null, null, null, null, null, null, null,
+        r.setActions(List.of(new AutoRuleParts.Action(null, AutoActionType.WEBHOOK, null, null, null, null, null, null, null, null,
                 "https://ops.example.com/hooks/lemon-erp", "demo-secret", null, null, null, null, null, null, null, null, null, null, null, null, null)));
         r.setDebounceHours(6);
         r.setDailyLimit(0);
@@ -290,7 +290,7 @@ public class AutoDemoContributor implements DemoContributor {
             boolean fail = result == AutoResult.FAILED && i == 0 || result == AutoResult.PARTIAL && i == list.size() - 1;
             AutoActionStatus status = fail ? AutoActionStatus.FAILED : a.type() == AutoActionType.LISTING_REPRICE && Boolean.TRUE.equals(a.suggestOnly())
                     ? AutoActionStatus.SUGGESTED : AutoActionStatus.SUCCESS;
-            out.add(new AutoViews.ActionResult(i, a.type(), status, fail ? failure(ctx, a) : success(ctx, a, e, rule), ctx.between(15, 1800)));
+            out.add(new AutoViews.ActionResult(i, a.type(), status, fail ? failure(ctx, a) : success(ctx, a, e, rule), ctx.between(15, 1800), a.id()));
         }
         return out;
     }

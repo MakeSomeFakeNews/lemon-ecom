@@ -65,6 +65,7 @@ public final class AutoRuleParts {
     /**
      * 动作：按类型使用其中的部分字段（见 {@code automation.action} 中各处理器）。title / content / reason 支持 ${字段} 变量
      *
+     * @param id          动作标识（保存时生成，之后不变；重试时按它找到原来的动作）
      * @param storeOwner  通知 / 待办发给店铺负责人
      * @param site        通知写入站内消息（为空视为是）
      * @param channels    通知同时推送的第三方平台应用消息（钉钉 / 企业微信 / 飞书，发给已绑定的成员）
@@ -75,7 +76,8 @@ public final class AutoRuleParts {
      * @param qty         采购计划数量，为空取补货建议量
      * @param dueDays     待办的期限（天）
      */
-    public record Action(@NotNull(message = "{ecom.valid.auto.actionTypeRequired}") AutoActionType type,
+    public record Action(@Size(max = 32) String id,
+                         @NotNull(message = "{ecom.valid.auto.actionTypeRequired}") AutoActionType type,
                          @Size(max = 50) List<Long> userIds,
                          @Size(max = 20) List<Long> roleIds,
                          Boolean storeOwner,
@@ -102,12 +104,17 @@ public final class AutoRuleParts {
 
         /** 复制并替换密钥（保存时加密 / 查询时掩码） */
         public Action withSecret(String s) {
-            return new Action(type, userIds, roleIds, storeOwner, site, channels, title, content, imPlatform, webhook, s, reason, tagIds, warehouseId, channelId,
+            return new Action(id, type, userIds, roleIds, storeOwner, site, channels, title, content, imPlatform, webhook, s, reason, tagIds, warehouseId, channelId,
                     adjustMode, value, minValue, maxValue, suggestOnly, qty, ticketType, adTarget, dueDays);
         }
 
+        public Action withId(String newId) {
+            return new Action(newId, type, userIds, roleIds, storeOwner, site, channels, title, content, imPlatform, webhook, secret, reason, tagIds, warehouseId,
+                    channelId, adjustMode, value, minValue, maxValue, suggestOnly, qty, ticketType, adTarget, dueDays);
+        }
+
         public static Action of(AutoActionType type) {
-            return new Action(type, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            return new Action(null, type, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         }
     }
 }

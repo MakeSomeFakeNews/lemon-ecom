@@ -103,12 +103,15 @@ public class EcomPayoutService {
         return p;
     }
 
-    private EcomPayout get(Long id) {
-        EcomPayout p = payoutMapper.selectById(id);
-        if (p == null) {
-            throw new BizException("ecom.error.payout.notFound");
-        }
-        return p;
+    /** 锁定记录并读取最新内容：登记、匹配、撤销、删除前调用，同一条流水或应到账记录只能被处理一次 */
+    private EcomPayout lock(Long id) {
+        return payoutMapper.selectByIdsForUpdate(List.of(id)).stream().findFirst().orElseThrow(() -> new BizException("ecom.error.payout.notFound"));
+    }
+
+    private List<EcomPayout> lockBySettlement(Long settlementId) {
+        List<Long> ids = payoutMapper.selectList(Wrappers.<EcomPayout>lambdaQuery().select(EcomPayout::getId)
+                .eq(EcomPayout::getSettlementId, settlementId)).stream().map(EcomPayout::getId).toList();
+        return ids.isEmpty() ? List.of() : payoutMapper.selectByIdsForUpdate(ids);
     }
 
     // ---------------------------------------------------------------- 结算单联动
@@ -132,7 +135,7 @@ public class EcomPayoutService {
 
     /** 删除结算单前：已匹配到账的不能删除，未到账记录一并删除 */
     public void deleteBySettlement(Long settlementId, String settlementNo) {
-        List<EcomPayout> list = payoutMapper.selectList(Wrappers.<EcomPayout>lambdaQuery().eq(EcomPayout::getSettlementId, settlementId));
+        List<EcomPayout> list = lockBySettlement(settlementId);
         if (list.stream().anyMatch(p -> p.getStatus() != PayoutStatus.PENDING)) {
             throw new BizException("ecom.error.payout.settlementMatched", settlementNo);
         }
@@ -151,9 +154,16 @@ public class EcomPayoutService {
 
     /** 结算单确认（生成收款单）后：已经匹配到账的补生成差额凭证 */
     public void afterSettlementConfirmed(Long settlementId) {
-        for (EcomPayout p : payoutMapper.selectList(Wrappers.<EcomPayout>lambdaQuery().eq(EcomPayout::getSettlementId, settlementId)
-                .ne(EcomPayout::getStatus, PayoutStatus.PENDING).isNull(EcomPayout::getVoucherId))) {
-            postVoucher(p);
+        lockBySettlement(settlementId).forEach(this::postVoucher);
+    }
+
+    /** 差额凭证在财务「凭证」中删除前：回款仍引用的不允许单独删除，要在回款对账中撤销到账（一并删除凭证） */
+    public void checkVouchersDeletable(List<Long> voucherIds) {
+        List<EcomPayout> used = payoutMapper.selectList(Wrappers.<EcomPayout>lambdaQuery().in(EcomPayout::getVoucherId, voucherIds)
+                .isNotNull(EcomPayout::getSettlementId));
+        if (!used.isEmpty()) {
+            EcomSettlement s = settlementMapper.selectById(used.get(0).getSettlementId());
+            throw new BizException("ecom.error.payout.voucherInUse", s == null ? String.valueOf(used.get(0).getSettlementId()) : s.getSettlementNo());
         }
     }
 
@@ -162,7 +172,7 @@ public class EcomPayoutService {
     /** 手工登记到账（未到账记录） */
     @Transactional
     public void receive(Long id, PayoutReceiveRequest req) {
-        EcomPayout p = get(id);
+        EcomPayout p = lock(id);
         if (p.getStatus() != PayoutStatus.PENDING || p.getSettlementId() == null) {
             throw new BizException("ecom.error.payout.notPending");
         }
@@ -185,11 +195,16 @@ public class EcomPayoutService {
     /** 手工匹配：把一条未匹配的流水并入一条未到账记录 */
     @Transactional
     public void match(Long flowId, Long pendingId) {
-        EcomPayout flow = get(flowId);
+        Map<Long, EcomPayout> locked = payoutMapper.selectByIdsForUpdate(Set.of(flowId, pendingId)).stream()
+                .collect(Collectors.toMap(EcomPayout::getId, x -> x));
+        EcomPayout flow = locked.get(flowId);
+        EcomPayout p = locked.get(pendingId);
+        if (flow == null || p == null) {
+            throw new BizException("ecom.error.payout.notFound");
+        }
         if (flow.getSettlementId() != null || flow.getAmount() == null) {
             throw new BizException("ecom.error.payout.notUnmatched");
         }
-        EcomPayout p = get(pendingId);
         if (p.getStatus() != PayoutStatus.PENDING || p.getSettlementId() == null) {
             throw new BizException("ecom.error.payout.notPending");
         }
@@ -209,7 +224,7 @@ public class EcomPayoutService {
      */
     @Transactional
     public void unmatch(Long id) {
-        EcomPayout p = get(id);
+        EcomPayout p = lock(id);
         if (p.getSettlementId() == null || p.getStatus() == PayoutStatus.PENDING) {
             throw new BizException("ecom.error.payout.notMatched");
         }
@@ -243,8 +258,7 @@ public class EcomPayoutService {
     /** 删除未匹配的流水 */
     @Transactional
     public void delete(List<Long> ids) {
-        for (Long id : ids) {
-            EcomPayout p = get(id);
+        for (EcomPayout p : payoutMapper.selectByIdsForUpdate(ids)) {
             if (p.getSettlementId() != null) {
                 throw new BizException("ecom.error.payout.cannotDelete");
             }
@@ -322,6 +336,16 @@ public class EcomPayoutService {
         String currency = r.getCurrency().trim().toUpperCase(Locale.ROOT);
         Long storeId = StringUtils.hasText(r.getStoreCode()) ? stores.get(r.getStoreCode().trim()).getId() : req.storeId();
         EcomPayout best = bestCandidate(r, currency, storeId, req, used);
+        while (best != null) {
+            used.add(best.getId());
+            // 锁定后确认仍未到账：可能刚被其他人登记或匹配，换下一条
+            EcomPayout locked = payoutMapper.selectByIdsForUpdate(List.of(best.getId())).stream().findFirst().orElse(null);
+            if (locked != null && locked.getStatus() == PayoutStatus.PENDING) {
+                best = locked;
+                break;
+            }
+            best = bestCandidate(r, currency, storeId, req, used);
+        }
         if (best == null) {
             EcomPayout flow = new EcomPayout();
             flow.setStoreId(storeId);
@@ -340,7 +364,6 @@ public class EcomPayoutService {
             counts[2]++;
             return;
         }
-        used.add(best.getId());
         fill(best, r.getPayoutDate(), r.getAmount(), currency, currency.equals(best.getCurrency()) ? r.getExchangeRate() : null);
         best.setAccountId(req.accountId());
         best.setChannel(req.channel());

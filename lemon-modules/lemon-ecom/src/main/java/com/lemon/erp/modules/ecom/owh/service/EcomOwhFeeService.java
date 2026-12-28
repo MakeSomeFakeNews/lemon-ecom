@@ -233,7 +233,7 @@ public class EcomOwhFeeService {
 
     // ---------------------------------------------------------------- 入账
 
-    /** 重新入账「待入账 / 无法归属」的费用（补充在线商品映射后），返回入账成功的条数 */
+    /** 重新入账「待入账 / 无法归属」的费用（补充仓库、SKU 或在线商品映射后），返回入账成功的条数 */
     @Transactional
     public int repost(List<Long> ids) {
         int n = 0;
@@ -242,12 +242,29 @@ public class EcomOwhFeeService {
                 continue;
             }
             allocMapper.delete(Wrappers.<EcomOwhFeeAlloc>lambdaQuery().eq(EcomOwhFeeAlloc::getFeeId, f.getId()));
+            relink(f);
             post(f);
             if (feeMapper.selectById(f.getId()).getStatus() == OwhFeeStatus.POSTED) {
                 n++;
             }
         }
         return n;
+    }
+
+    /** 重新识别导入时缺少的仓库、物料和关联单据（映射、单据可能是之后补上的），已识别的不变；状态回到待入账 */
+    private void relink(EcomOwhFee f) {
+        if (f.getWarehouseId() == null && StringUtils.hasText(f.getOwhCode())) {
+            accountService.mappings(f.getAccountId()).stream().filter(m -> f.getOwhCode().equals(m.getOwhCode())).findFirst()
+                    .ifPresent(m -> f.setWarehouseId(m.getWarehouseId()));
+        }
+        if (f.getMaterialId() == null && StringUtils.hasText(f.getSku())) {
+            f.setMaterialId(skuService.materials(f.getAccountId(), List.of(f.getSku())).get(f.getSku()));
+        }
+        if (f.getOutboundId() == null && f.getInboundId() == null) {
+            linkDocument(f.getAccountId(), f);
+        }
+        f.setStatus(OwhFeeStatus.PENDING);
+        feeMapper.updateById(f);
     }
 
     /** 入账一条费用（内部） */

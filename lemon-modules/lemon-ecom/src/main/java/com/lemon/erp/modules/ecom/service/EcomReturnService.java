@@ -207,7 +207,7 @@ public class EcomReturnService {
         for (Map.Entry<Long, List<EcomReturnAllocator.Portion>> g : groups.entrySet()) {
             ScmTradeDoc out = tradeDocService.detail(TradeKind.SALES_OUT, g.getKey());
             TradeDocRequest req = new TradeDocRequest(out.getOrderId(), r.getWarehouseId(), bizDate,
-                    Messages.get("ecom.text.returnRemark", r.getDocNo(), order.getPlatformOrderNo()), Boolean.FALSE, returnLines(out, orderItems, g.getValue()));
+                    Messages.get("ecom.text.returnRemark", r.getDocNo(), order.getPlatformOrderNo()), Boolean.FALSE, returnLines(out, order, orderItems, g.getValue()));
             Long docId = tradeDocService.create(TradeKind.SALES_RETURN, req);
             ScmTradeDoc doc = tradeDocService.detail(TradeKind.SALES_RETURN, docId);
             docIds.add(docId);
@@ -229,16 +229,17 @@ public class EcomReturnService {
     }
 
     /**
-     * 一张出库单上退回的销售退货明细：物料数量（单品 = 件数 × 多件装；组合商品按组成比例 = 件数 × 用量），
-     * 同一物料在出库单上有多行（单品与组合的组件）时依次分到各行，最后一行取余数
+     * 一张出库单上退回的销售退货明细：物料数量（单品 = 件数 × 多件装；组合商品按组成比例 = 件数 × 用量）。
+     * 同一物料在出库单上有多行（不同 SKU、单品与组合的组件）时退回到订单行自己对应的那一行（售价不同，应收按原行冲减），
+     * 该行可退数量不足（如以前的退货记到了别的行）时才用同物料的其他行，同 SKU 的优先
      */
-    private static List<TradeDocItemRequest> returnLines(ScmTradeDoc out, Map<Long, EcomOrderItem> orderItems, List<EcomReturnAllocator.Portion> portions) {
-        Map<Long, List<ScmTradeDocItem>> outLines = new HashMap<>();
-        for (ScmTradeDocItem line : out.getItems()) {
-            outLines.computeIfAbsent(line.getMaterialId(), k -> new ArrayList<>()).add(line);
+    private List<TradeDocItemRequest> returnLines(ScmTradeDoc out, EcomOrder order, Map<Long, EcomOrderItem> orderItems, List<EcomReturnAllocator.Portion> portions) {
+        Map<String, Long> lineOf = lineOf(out, returnAllocator.outLines(order, out.getId()));
+        Map<Long, BigDecimal> avail = new HashMap<>();
+        for (Map<String, Object> row : itemMapper.selectReturnable(out.getId())) {
+            avail.put(((Number) row.get("orderItemId")).longValue(), new BigDecimal(row.get("qty").toString()));
         }
-        Map<Long, BigDecimal> need = new java.util.LinkedHashMap<>();
-        Map<Long, String> skuOf = new HashMap<>();
+        List<Need> needs = new ArrayList<>();
         for (EcomReturnAllocator.Portion p : portions) {
             EcomReturnItem it = p.item();
             EcomOrderItem oi = orderItems.get(it.getOrderItemId());
@@ -247,32 +248,80 @@ public class EcomReturnService {
             }
             if (EcomOutboundSupport.isBundle(oi)) {
                 for (var part : oi.getParts()) {
-                    need.merge(part.getMaterialId(), Decimals.qty(p.qty().multiply(part.getUnitQty())), BigDecimal::add);
-                    skuOf.putIfAbsent(part.getMaterialId(), it.getSellerSku());
+                    needs.add(new Need(it.getSellerSku(), part.getMaterialId(), lineOf.get(key(oi.getId(), part.getId())),
+                            Decimals.qty(p.qty().multiply(part.getUnitQty()))));
                 }
             } else {
                 BigDecimal pack = oi.getQty().signum() > 0 ? oi.getMaterialQty().divide(oi.getQty(), 4, java.math.RoundingMode.HALF_UP) : BigDecimal.ONE;
-                need.merge(oi.getMaterialId(), Decimals.qty(p.qty().multiply(pack)), BigDecimal::add);
-                skuOf.putIfAbsent(oi.getMaterialId(), it.getSellerSku());
+                needs.add(new Need(it.getSellerSku(), oi.getMaterialId(), lineOf.get(key(oi.getId(), null)), Decimals.qty(p.qty().multiply(pack))));
             }
         }
-        List<TradeDocItemRequest> lines = new ArrayList<>();
-        for (Map.Entry<Long, BigDecimal> e : need.entrySet()) {
-            List<ScmTradeDocItem> cands = outLines.get(e.getKey());
-            if (cands == null || cands.isEmpty()) {
-                throw new BizException("ecom.error.returnLineNotInOutbound", skuOf.get(e.getKey()));
-            }
-            BigDecimal rest = e.getValue();
-            for (int i = 0; i < cands.size() && rest.signum() > 0; i++) {
-                ScmTradeDocItem line = cands.get(i);
-                BigDecimal q = i == cands.size() - 1 ? rest : rest.min(Decimals.nz(line.getQty()));
-                if (q.signum() > 0) {
-                    lines.add(new TradeDocItemRequest(line.getOrderItemId(), null, null, null, null, q, null, skuOf.get(e.getKey())));
-                    rest = rest.subtract(q);
-                }
+        Map<Long, BigDecimal> taken = new java.util.LinkedHashMap<>();
+        Map<Long, String> skuOf = new HashMap<>();
+        List<Need> rest = new ArrayList<>();
+        // 先全部按对应的行退，剩余的再分到其他行，避免占用别的订单行自己的可退数量
+        for (Need n : needs) {
+            BigDecimal left = n.lineId() == null ? n.qty() : n.qty().subtract(take(avail, taken, skuOf, n, n.lineId(), n.qty()));
+            if (left.signum() > 0) {
+                rest.add(new Need(n.sku(), n.materialId(), n.lineId(), left));
             }
         }
-        return lines;
+        for (Need n : rest) {
+            List<ScmTradeDocItem> cands = out.getItems().stream().filter(l -> l.getMaterialId().equals(n.materialId()))
+                    .sorted(java.util.Comparator.comparing(l -> n.sku() != null && n.sku().equals(l.getRemark()) ? 0 : 1)).toList();
+            if (cands.isEmpty()) {
+                throw new BizException("ecom.error.returnLineNotInOutbound", n.sku());
+            }
+            BigDecimal left = n.qty();
+            for (ScmTradeDocItem line : cands) {
+                left = left.subtract(take(avail, taken, skuOf, n, line.getOrderItemId(), left));
+            }
+            if (left.signum() > 0) {
+                // 超过可退数量：由销售退货校验并提示
+                Long line = n.lineId() != null ? n.lineId() : cands.get(0).getOrderItemId();
+                taken.merge(line, left, BigDecimal::add);
+                skuOf.putIfAbsent(line, n.sku());
+            }
+        }
+        return taken.entrySet().stream().map(e -> new TradeDocItemRequest(e.getKey(), null, null, null, null, e.getValue(), null, skuOf.get(e.getKey()))).toList();
+    }
+
+    /** 退回的物料：lineId 为对应的销售订单行，找不到对应关系时为 null */
+    private record Need(String sku, Long materialId, Long lineId, BigDecimal qty) {
+    }
+
+    private static BigDecimal take(Map<Long, BigDecimal> avail, Map<Long, BigDecimal> taken, Map<Long, String> skuOf, Need n, Long line, BigDecimal qty) {
+        BigDecimal q = qty.min(Decimals.nz(avail.get(line))).max(BigDecimal.ZERO);
+        if (q.signum() > 0) {
+            avail.merge(line, q.negate(), BigDecimal::add);
+            taken.merge(line, q, BigDecimal::add);
+            skuOf.putIfAbsent(line, n.sku());
+        }
+        return q;
+    }
+
+    private static String key(Long orderItemId, Long partId) {
+        return orderItemId + "|" + partId;
+    }
+
+    /**
+     * 订单行（组件）→ 销售订单行：出库单明细按传入顺序写入（买赠的赠品在最后），逐行对应；
+     * 物料或数量对不上时（如演示数据按日汇总出库）没有对应关系，返回空
+     */
+    private static Map<String, Long> lineOf(ScmTradeDoc out, List<EcomReturnAllocator.OutLine> sources) {
+        Map<String, Long> map = new HashMap<>();
+        if (sources.size() > out.getItems().size()) {
+            return map;
+        }
+        for (int i = 0; i < sources.size(); i++) {
+            EcomReturnAllocator.OutLine s = sources.get(i);
+            ScmTradeDocItem line = out.getItems().get(i);
+            if (!s.materialId().equals(line.getMaterialId()) || s.materialQty().compareTo(line.getQty()) != 0) {
+                return Map.of();
+            }
+            map.put(key(s.orderItemId(), s.partId()), line.getOrderItemId());
+        }
+        return map;
     }
 
     /** 登记退款：仅退款的待处理单、退货退款已入库的单 */
@@ -297,15 +346,17 @@ public class EcomReturnService {
                 "ecom.error.returnStatusNotAllow", r.getDocNo());
     }
 
+    /** 删除待处理、已关闭的单：按状态条件删除，与入库、退款并发时只有一个成功，整批回滚 */
     @Transactional
     public void delete(List<Long> ids) {
-        for (Long id : ids) {
+        for (Long id : ids.stream().distinct().sorted().toList()) {
             EcomReturn r = require(id);
-            if (r.getStatus() != EcomReturnStatus.PENDING && r.getStatus() != EcomReturnStatus.CLOSED) {
+            int n = returnMapper.delete(Wrappers.<EcomReturn>lambdaQuery().eq(EcomReturn::getId, id)
+                    .in(EcomReturn::getStatus, EcomReturnStatus.PENDING, EcomReturnStatus.CLOSED));
+            if (n == 0) {
                 throw new BizException("ecom.error.returnStatusNotAllow", r.getDocNo());
             }
             itemMapper.delete(Wrappers.<EcomReturnItem>lambdaQuery().eq(EcomReturnItem::getReturnId, id));
         }
-        returnMapper.deleteByIds(ids);
     }
 }

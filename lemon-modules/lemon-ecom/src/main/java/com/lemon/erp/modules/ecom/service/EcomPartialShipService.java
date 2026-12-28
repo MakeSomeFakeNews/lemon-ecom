@@ -216,7 +216,7 @@ public class EcomPartialShipService {
         return new Group(packages, orders, complete);
     }
 
-    private List<Long> orderIdsOf(Long packageId) {
+    List<Long> orderIdsOf(Long packageId) {
         return packageItemMapper.selectByPackageIds(List.of(packageId)).stream().map(EcomPackageItem::getOrderId).distinct().toList();
     }
 

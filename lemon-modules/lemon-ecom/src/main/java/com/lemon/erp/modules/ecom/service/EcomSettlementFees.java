@@ -10,6 +10,7 @@ import com.lemon.erp.modules.ecom.mapper.EcomSettlementItemMapper;
 import com.lemon.erp.modules.ecom.model.SettlementItemType;
 import com.lemon.erp.modules.fin.entity.FinBill;
 import com.lemon.erp.modules.fin.model.AccountRole;
+import com.lemon.erp.modules.fin.model.BillSource;
 import com.lemon.erp.modules.fin.service.FinAccountRuleService;
 import com.lemon.erp.modules.fin.service.FinBillService;
 import com.lemon.erp.modules.fin.service.FinPeriodService;
@@ -41,12 +42,17 @@ public class EcomSettlementFees {
     private final FinPeriodService periodService;
 
     /**
-     * 按科目生成平台费用应收：费用为红字（负数）；预留释放、赔偿等平台付给卖家的合计为正时为蓝字
+     * 按科目生成平台费用应收：费用为红字（负数）；预留释放、赔偿等平台付给卖家的合计为正时为蓝字。
+     * 该结算单已有费用应收时（收款单删除后凭证已审核的保留、其他的已删除）只按科目补差额
      *
      * @param feeBase 平台费用合计（本位币）= （订单收入 + 退款）− 结算净额，平台付给卖家的多于费用时为负数
-     * @return 生成的应收，合计等于 −feeBase
+     * @return 该结算单的全部费用应收（已有的和新生成的），合计等于 −feeBase
      */
     public List<FinBill> createFeeBills(EcomSettlement s, EcomStore store, BigDecimal feeBase) {
+        List<FinBill> bills = new ArrayList<>(billService.listBySource(BillSource.PLATFORM_FEE, s.getId()));
+        if (!bills.isEmpty() && Decimals.sum(bills, FinBill::getAmount).negate().compareTo(feeBase) == 0) {
+            return bills;
+        }
         BigDecimal rate = Decimals.nz(s.getExchangeRate());
         Map<Long, BigDecimal> byAccount = new LinkedHashMap<>();
         for (EcomSettlementItem it : itemMapper.selectList(Wrappers.<EcomSettlementItem>lambdaQuery().eq(EcomSettlementItem::getSettlementId, s.getId()))) {
@@ -64,10 +70,13 @@ public class EcomSettlementFees {
                     .orElseGet(() -> accountRules.accountId(AccountRole.PLATFORM_FEE));
             byAccount.merge(target, diff, BigDecimal::add);
         }
+        for (FinBill b : bills) {
+            byAccount.merge(b.getExpenseAccountId() != null ? b.getExpenseAccountId() : accountRules.accountId(AccountRole.PLATFORM_FEE),
+                    b.getAmount(), BigDecimal::add);
+        }
         LocalDate date = s.getPeriodEnd() == null || periodService.isClosed(s.getPeriodEnd().getYear() * 100 + s.getPeriodEnd().getMonthValue())
                 ? LocalDate.now() : s.getPeriodEnd();
         String remark = Messages.get("ecom.text.settlementFeeRemark", store.getName(), s.getSettlementNo());
-        List<FinBill> bills = new ArrayList<>();
         byAccount.forEach((account, amount) -> {
             if (amount.signum() != 0) {
                 bills.add(billService.createPlatformFeeBill(store.getCustomerId(), s.getId(), s.getSettlementNo(), date, amount, account, remark));

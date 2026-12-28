@@ -7,6 +7,7 @@ import com.lemon.erp.modules.ecom.model.PayoutStatus;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -16,6 +17,9 @@ public interface EcomPayoutMapper extends BaseMapper<EcomPayout> {
                                      @Param("begin") LocalDate begin, @Param("end") LocalDate end, @Param("keyword") String keyword);
 
     EcomPayout selectDetail(@Param("id") Long id);
+
+    /** 锁定记录并读取最新内容（按 ID 顺序加锁） */
+    List<EcomPayout> selectByIdsForUpdate(@Param("ids") Collection<Long> ids);
 
     /** 未到账的应到账记录（匹配候选）：带店铺编码 / 名称、结算编号 */
     List<EcomPayout> selectPending(@Param("currency") String currency, @Param("storeId") Long storeId);

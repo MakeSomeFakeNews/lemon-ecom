@@ -24,4 +24,7 @@ public interface EcomReturnItemMapper extends BaseMapper<EcomReturnItem> {
 
     /** 订单已入库（生成了销售退货）的退货数量：[{ orderItemId, packageId, qty }]，不含 excludeId */
     List<Map<String, Object>> selectReceivedQty(@Param("orderId") Long orderId, @Param("excludeId") Long excludeId);
+
+    /** 销售出库单各明细对应的销售订单行还可退的数量：[{ orderItemId（销售订单行）, qty }] */
+    List<Map<String, Object>> selectReturnable(@Param("tradeDocId") Long tradeDocId);
 }

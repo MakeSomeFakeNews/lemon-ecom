@@ -37,6 +37,13 @@
         WHERE p.id = #{id}
     </select>
 
+    <select id="selectByIdsForUpdate" resultType="com.lemon.erp.modules.ecom.entity.EcomPayout">
+        SELECT p.* FROM ecom_payout p WHERE p.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY p.id
+        FOR UPDATE
+    </select>
+
     <select id="selectPending" resultType="com.lemon.erp.modules.ecom.entity.EcomPayout">
         SELECT p.*, s.name AS store_name, st.settlement_no
         FROM ecom_payout p

@@ -648,6 +648,8 @@ public class EcomPackageService {
         if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL) {
             throw new BizException("ecom.error.ops.packageStatusNotAllow", locked.getPackageNo());
         }
+        // 向物流商申请期间可能已改由亚马逊多渠道配送
+        mcfGuard.check(locked);
         List<EcomOrder> orders = ordersOf(packageItemMapper.selectByPackageIds(List.of(id)));
         packageMapper.update(Wrappers.<EcomPackage>lambdaUpdate()
                 .set(EcomPackage::getChannelId, ch).set(EcomPackage::getCarrier, channel.getCarrier()).set(EcomPackage::getCarrierName, carrierName)
@@ -1138,6 +1140,7 @@ public class EcomPackageService {
         tx.run(() -> {
             EcomPackage locked = lockPackage(id);
             owhGuard.checkCancel(locked);
+            mcfGuard.check(locked);
             if (locked.getStatus() != EcomPackageStatus.WAIT_LABEL && locked.getStatus() != EcomPackageStatus.LABELED) {
                 throw new BizException("ecom.error.ops.packageStatusNotAllow", locked.getPackageNo());
             }

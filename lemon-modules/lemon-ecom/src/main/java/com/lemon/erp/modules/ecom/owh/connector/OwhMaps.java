@@ -12,6 +12,8 @@ public final class OwhMaps {
     /** 分页拉取的最大页数（防止服务商返回异常时无限循环） */
     public static final int MAX_PAGES = 200;
     public static final int PAGE_SIZE = 100;
+    /** 库存快照的最大页数：快照会删除服务商已没有的 SKU，必须读到最后一页 */
+    public static final int INVENTORY_MAX_PAGES = 2000;
 
     private OwhMaps() {
     }

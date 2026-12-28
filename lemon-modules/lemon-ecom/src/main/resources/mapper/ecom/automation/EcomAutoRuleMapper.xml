@@ -19,6 +19,10 @@
         ORDER BY r.status DESC, r.id DESC
     </select>
 
+    <select id="lockById" resultType="long">
+        SELECT id FROM ecom_auto_rule WHERE id = #{id} FOR UPDATE
+    </select>
+
     <update id="markTriggered">
         UPDATE ecom_auto_rule SET trigger_count = trigger_count + 1, last_trigger_time = #{time}, last_result = #{result}
         WHERE id = #{id}

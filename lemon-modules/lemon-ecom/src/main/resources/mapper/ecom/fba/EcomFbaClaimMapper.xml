@@ -67,13 +67,14 @@
         WHERE l.store_id = #{storeId}
     </select>
 
+    <!-- 发货件数取发货时记录的平台 SKU 件数（sku_qty，组合商品为套数），历史数据没有时按多件装折算 -->
     <sql id="receiptColumns">
         it.id AS inbound_item_id, ib.id AS inbound_id, ib.doc_no, ib.shipment_id, ib.store_id, s.name AS store_name, s.currency,
         ib.status, ib.ship_date, ib.receive_date, it.seller_sku, m.code AS material_code, m.name AS material_name,
-        COALESCE(l.pack_qty, 1) AS pack_qty, it.qty / COALESCE(l.pack_qty, 1) AS shipped_qty,
+        COALESCE(l.pack_qty, 1) AS pack_qty, COALESCE(it.sku_qty, it.qty / COALESCE(l.pack_qty, 1)) AS shipped_qty,
         rc.received_qty, rc.source,
         CASE WHEN rc.id IS NULL THEN NULL
-             WHEN it.qty / COALESCE(l.pack_qty, 1) - rc.received_qty &gt; 0 THEN it.qty / COALESCE(l.pack_qty, 1) - rc.received_qty ELSE 0 END AS short_qty,
+             WHEN COALESCE(it.sku_qty, it.qty / COALESCE(l.pack_qty, 1)) - rc.received_qty &gt; 0 THEN COALESCE(it.sku_qty, it.qty / COALESCE(l.pack_qty, 1)) - rc.received_qty ELSE 0 END AS short_qty,
         l.price, s.commission_rate,
         (SELECT c.claim_no FROM ecom_fba_claim c WHERE c.store_id = ib.store_id AND c.source_key = CONCAT('INBOUND:', it.id)) AS claim_no
     </sql>
@@ -88,7 +89,7 @@
         LEFT JOIN ecom_fba_inbound_receipt rc ON rc.inbound_item_id = it.id
         WHERE ib.status IN ('SHIPPED', 'RECEIVED') AND s.platform = 'AMAZON' AND it.part_main = 1
         <if test="storeId != null">AND ib.store_id = #{storeId}</if>
-        <if test="shortOnly != null and shortOnly">AND rc.id IS NOT NULL AND it.qty / COALESCE(l.pack_qty, 1) - rc.received_qty &gt; 0</if>
+        <if test="shortOnly != null and shortOnly">AND rc.id IS NOT NULL AND COALESCE(it.sku_qty, it.qty / COALESCE(l.pack_qty, 1)) - rc.received_qty &gt; 0</if>
         <if test="keyword != null and keyword != ''">
             AND (ib.doc_no LIKE CONCAT('%', #{keyword}, '%') OR ib.shipment_id LIKE CONCAT('%', #{keyword}, '%')
                  OR it.seller_sku LIKE CONCAT('%', #{keyword}, '%') OR m.code LIKE CONCAT('%', #{keyword}, '%'))
@@ -105,7 +106,7 @@
         LEFT JOIN wms_material m ON m.id = it.material_id
         JOIN ecom_fba_inbound_receipt rc ON rc.inbound_item_id = it.id
         WHERE ib.store_id = #{storeId} AND ib.status = 'RECEIVED' AND it.part_main = 1
-          AND it.qty / COALESCE(l.pack_qty, 1) - rc.received_qty &gt; 0
+          AND COALESCE(it.sku_qty, it.qty / COALESCE(l.pack_qty, 1)) - rc.received_qty &gt; 0
     </select>
 
 </mapper>

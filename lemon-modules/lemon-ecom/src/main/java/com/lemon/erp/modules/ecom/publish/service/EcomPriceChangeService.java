@@ -97,7 +97,7 @@ public class EcomPriceChangeService {
 
     /** 执行：计算、推送、写历史 */
     public PublishViews.ChangeResult apply(PublishRequests.BatchChange req) {
-        List<PublishViews.ChangeRow> computed = compute(req);
+        List<PublishViews.ChangeRow> computed = checkPreviewed(compute(req), req.expected());
         String batchNo = newBatchNo();
         boolean push = !Boolean.FALSE.equals(req.push());
         Map<Long, EcomListing> listings = listingMapper.selectByIds(req.listingIds()).stream().collect(Collectors.toMap(EcomListing::getId, Function.identity()));
@@ -125,6 +125,21 @@ public class EcomPriceChangeService {
         int failed = (int) out.stream().filter(r -> r.status() == PriceChangeStatus.FAILED).count();
         int local = (int) out.stream().filter(r -> r.status() == PriceChangeStatus.LOCAL).count();
         return new PublishViews.ChangeResult(batchNo, out.size(), ok, failed, local, out);
+    }
+
+    /** 预览之后价格、成本、汇率等有变化，新值与预览不一致的商品不修改，提示重新预览 */
+    private static List<PublishViews.ChangeRow> checkPreviewed(List<PublishViews.ChangeRow> rows, Map<Long, BigDecimal> expected) {
+        if (expected == null) {
+            return rows;
+        }
+        return rows.stream().map(r -> {
+            BigDecimal previewed = expected.get(r.listingId());
+            if (r.status() == PriceChangeStatus.FAILED || (previewed != null && previewed.compareTo(r.newValue()) == 0)) {
+                return r;
+            }
+            return new PublishViews.ChangeRow(r.listingId(), r.storeId(), r.storeName(), r.sellerSku(), r.title(), r.currency(), r.oldValue(),
+                    r.newValue(), r.estMargin(), PriceChangeStatus.FAILED, Messages.get("ecom.error.pub.previewStale"));
+        }).toList();
     }
 
     private static PublishViews.ChangeRow withMargin(PublishViews.ChangeRow r, BigDecimal margin) {

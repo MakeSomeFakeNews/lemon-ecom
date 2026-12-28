@@ -44,6 +44,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * FBA 移除订单：
@@ -477,15 +479,22 @@ public class FbaRemovalService implements AmzReportHandler {
         Long removalId = r.getId();
         Map<String, FbaViews.ListingValue> listings = listings(store.getId());
         List<EcomFbaRemovalItem> items = itemMapper.selectByRemovalId(removalId);
+        // 库存状态与计划不一致时改正原计划行：只限同步前就有、报告中没有对应行、还没有发货 / 弃置 / 收货的行
+        Set<String> reported = rows.stream().map(x -> itemKey(x.text("sku"), disposition(x))).collect(Collectors.toSet());
+        List<EcomFbaRemovalItem> correctable = items.stream().filter(x -> !reported.contains(itemKey(x.getSellerSku(), x.getDisposition())) && untouched(x))
+                .collect(Collectors.toCollection(ArrayList::new));
         String currency = null;
         LocalDate updated = null;
         String status = null;
         for (TsvReport.Row row : rows) {
             String sku = row.text("sku");
-            FbaDisposition disposition = "unsellable".equalsIgnoreCase(row.text("disposition")) ? FbaDisposition.UNSELLABLE : FbaDisposition.SELLABLE;
+            FbaDisposition disposition = disposition(row);
             EcomFbaRemovalItem it = items.stream().filter(x -> x.getSellerSku().equals(sku) && x.getDisposition() == disposition).findFirst()
-                    .orElseGet(() -> items.stream().filter(x -> x.getSellerSku().equals(sku) && Decimals.nz(x.getShippedQty()).signum() == 0
-                            && Decimals.nz(x.getDisposedQty()).signum() == 0).findFirst().orElse(null));
+                    .orElseGet(() -> {
+                        List<EcomFbaRemovalItem> same = correctable.stream().filter(x -> x.getSellerSku().equals(sku)).toList();
+                        return same.size() == 1 ? same.get(0) : null;
+                    });
+            correctable.remove(it);
             boolean newItem = it == null;
             if (newItem) {
                 it = newItem(sku, disposition, listings.get(sku));
@@ -525,6 +534,19 @@ public class FbaRemovalService implements AmzReportHandler {
         r.setLastSyncTime(LocalDateTime.now());
         removalMapper.updateById(r);
         return true;
+    }
+
+    private static FbaDisposition disposition(TsvReport.Row row) {
+        return "unsellable".equalsIgnoreCase(row.text("disposition")) ? FbaDisposition.UNSELLABLE : FbaDisposition.SELLABLE;
+    }
+
+    private static String itemKey(String sku, FbaDisposition disposition) {
+        return sku + "|" + disposition;
+    }
+
+    private static boolean untouched(EcomFbaRemovalItem it) {
+        return Stream.of(it.getShippedQty(), it.getDisposedQty(), it.getReceivedQty(), it.getDefectiveQty(), it.getScrappedQty())
+                .allMatch(q -> Decimals.nz(q).signum() == 0);
     }
 
     static FbaRemovalType removalType(String orderType) {

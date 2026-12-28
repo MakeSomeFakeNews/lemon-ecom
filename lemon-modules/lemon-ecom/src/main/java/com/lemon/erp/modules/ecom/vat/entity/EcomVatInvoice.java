@@ -34,6 +34,9 @@ public class EcomVatInvoice extends BaseEntity {
     private Long originId;
     /** 贷项发票对应的退货退款单 */
     private Long returnId;
+    /** 防重复标识：发票为 O:订单、按退货单开的贷项发票为 R:退货单，唯一；其他为空 */
+    @JsonIgnore
+    private String uniqKey;
     private String marketplace;
     private String sellerName;
     private String sellerVatNo;

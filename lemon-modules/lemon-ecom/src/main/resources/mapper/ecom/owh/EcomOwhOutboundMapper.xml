@@ -52,7 +52,7 @@
 
     <sql id="pendingWhere">
         WHERE p.status = 'WAIT_LABEL' AND m.status = 1
-          AND NOT EXISTS (SELECT 1 FROM ecom_owh_outbound x WHERE x.package_id = p.id AND x.status IN ('PUSHED', 'INTERCEPTING', 'OUTBOUND', 'SHIPPED'))
+          AND NOT EXISTS (SELECT 1 FROM ecom_owh_outbound x WHERE x.package_id = p.id AND x.status IN ('PUSHING', 'PUSHED', 'INTERCEPTING', 'OUTBOUND', 'SHIPPED'))
         <if test="accountId != null">AND m.account_id = #{accountId}</if>
         <if test="warehouseId != null">AND p.warehouse_id = #{warehouseId}</if>
         <if test="storeId != null">AND p.store_id = #{storeId}</if>

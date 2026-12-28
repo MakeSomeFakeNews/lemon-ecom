@@ -20,6 +20,7 @@ import com.lemon.erp.modules.ecom.model.TaxType;
 import com.lemon.erp.modules.ecom.oper.scope.EcomStoreScope;
 import com.lemon.erp.modules.ecom.service.EcomOrderTax;
 import com.lemon.erp.modules.ecom.service.EcomStoreService;
+import com.lemon.erp.modules.ecom.service.EcomTx;
 import com.lemon.erp.modules.ecom.vat.dto.VatRequests;
 import com.lemon.erp.modules.ecom.vat.dto.VatViews;
 import com.lemon.erp.modules.ecom.vat.entity.EcomVatInvoice;
@@ -29,7 +30,6 @@ import com.lemon.erp.modules.ecom.vat.model.VatInvoiceType;
 import com.lemon.erp.modules.ecom.vat.model.VatUploadStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.type.TypeReference;
 
@@ -61,7 +61,7 @@ public class VatInvoiceService {
     private final EcomOrderItemMapper orderItemMapper;
     private final EcomReturnMapper returnMapper;
     private final EcomStoreService storeService;
-    private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
 
     // ---------------------------------------------------------------- 查询
 
@@ -103,7 +103,7 @@ public class VatInvoiceService {
             EcomOrder o = orderMapper.selectById(orderId);
             String no = o == null ? String.valueOf(orderId) : o.getPlatformOrderNo();
             try {
-                Long id = transactionTemplate.execute(s -> issue(orderId, req.upload()));
+                Long id = tx.call(() -> issue(orderId, req.upload()));
                 invoicePdf.read(detail(id));
             } catch (BizException e) {
                 failures.put(no, e.getMessage());
@@ -113,21 +113,19 @@ public class VatInvoiceService {
     }
 
     private Long issue(Long orderId, boolean upload) {
-        EcomOrder o = orderMapper.selectById(orderId);
-        if (o == null) {
-            throw new BizException("ecom.error.orderNotFound");
-        }
+        // 锁定订单后再检查是否已开票（读已提交，能看到其他请求刚提交的发票）
+        EcomOrder o = orderMapper.selectByIdsForUpdate(List.of(orderId)).stream().findFirst()
+                .orElseThrow(() -> new BizException("ecom.error.orderNotFound"));
         check(o);
         EcomStore store = storeService.get(o.getStoreId());
         EcomVatProfile profile = profileService.resolve(store);
-        // 先取号锁住税号信息，同一订单并发开票时后面的等待，再检查是否已开票
-        String no = profileService.nextNo(profile.getId(), VatInvoiceType.INVOICE);
         if (EcomStoreScope.unrestricted(() -> invoiceMapper.exists(Wrappers.<EcomVatInvoice>lambdaQuery().eq(EcomVatInvoice::getOrderId, orderId)
                 .eq(EcomVatInvoice::getInvoiceType, VatInvoiceType.INVOICE)))) {
             throw new BizException("ecom.error.vat.invoiceExists", o.getPlatformOrderNo());
         }
         EcomVatInvoice i = new EcomVatInvoice();
-        i.setInvoiceNo(no);
+        i.setInvoiceNo(profileService.nextNo(profile.getId(), VatInvoiceType.INVOICE));
+        i.setUniqKey("O:" + orderId);
         i.setInvoiceType(VatInvoiceType.INVOICE);
         i.setStoreId(store.getId());
         i.setOrderId(orderId);
@@ -216,7 +214,7 @@ public class VatInvoiceService {
         if (origin.getInvoiceType() != VatInvoiceType.INVOICE) {
             throw new BizException("ecom.error.vat.creditOfCredit");
         }
-        Long id = transactionTemplate.execute(s -> issueCredit(origin, req));
+        Long id = tx.call(() -> issueCredit(origin, req));
         invoicePdf.read(detail(id));
         return id;
     }
@@ -226,7 +224,8 @@ public class VatInvoiceService {
         if (!profile.getVatNo().equals(origin.getSellerVatNo())) {
             throw new BizException("ecom.error.vat.vatNoChanged", origin.getSellerVatNo());
         }
-        String no = profileService.nextNo(profile.getId(), VatInvoiceType.CREDIT_NOTE);
+        // 锁定订单，同一发票的贷项逐个计算剩余金额
+        orderMapper.selectByIdsForUpdate(List.of(origin.getOrderId()));
         BigDecimal amount = Decimals.money(req.amount());
         BigDecimal credited = EcomStoreScope.unrestricted(() -> invoiceMapper.sumCredited(origin.getId()));
         BigDecimal rest = origin.getGrossAmount().subtract(credited);
@@ -242,10 +241,13 @@ public class VatInvoiceService {
                 throw new BizException("ecom.error.vat.returnCredited", r.getDocNo());
             }
         }
-        BigDecimal vat = amount.compareTo(origin.getGrossAmount()) == 0 ? origin.getVatAmount()
-                : Decimals.money(origin.getVatAmount().multiply(amount).divide(origin.getGrossAmount(), 6, RoundingMode.HALF_UP));
+        // 税额按累计已贷比例计算后减去已贷税额：分次贷记也与原发票税额一致，全部贷完时正好结清
+        BigDecimal creditedVat = EcomStoreScope.unrestricted(() -> invoiceMapper.sumCreditedVat(origin.getId()));
+        BigDecimal vat = Decimals.money(origin.getVatAmount().multiply(credited.add(amount)).divide(origin.getGrossAmount(), 6, RoundingMode.HALF_UP))
+                .subtract(creditedVat).max(BigDecimal.ZERO).min(amount);
         EcomVatInvoice c = new EcomVatInvoice();
-        c.setInvoiceNo(no);
+        c.setInvoiceNo(profileService.nextNo(profile.getId(), VatInvoiceType.CREDIT_NOTE));
+        c.setUniqKey(req.returnId() == null ? null : "R:" + req.returnId());
         c.setInvoiceType(VatInvoiceType.CREDIT_NOTE);
         c.setStoreId(origin.getStoreId());
         c.setOrderId(origin.getOrderId());

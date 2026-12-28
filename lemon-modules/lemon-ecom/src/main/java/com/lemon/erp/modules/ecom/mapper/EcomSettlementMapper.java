@@ -12,4 +12,7 @@ public interface EcomSettlementMapper extends BaseMapper<EcomSettlement> {
                                          @Param("keyword") String keyword);
 
     EcomSettlement selectDetail(@Param("id") Long id);
+
+    /** 锁定结算单（确认时与删除、其他确认互斥） */
+    EcomSettlement selectForUpdate(@Param("id") Long id);
 }

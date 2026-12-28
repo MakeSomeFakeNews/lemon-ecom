@@ -64,12 +64,13 @@ public final class PublishRequests {
      * @param priceTemplateId 按公式时的价格模板
      * @param push            推送到平台（false 只改本地）
      * @param lockStock       改库存时锁定为手工库存（自动库存回传跳过这些商品），为空时改库存默认锁定
+     * @param expected        执行时带上预览的新值（在线商品 ID → 新值）：重新计算的结果与预览不同时该商品不修改；为空不核对
      */
     public record BatchChange(@NotEmpty(message = "{ecom.valid.pub.listingRequired}") @Size(max = 500, message = "{ecom.valid.pub.tooManyListings}") List<Long> listingIds,
                               @NotNull(message = "{ecom.valid.pub.changeTypeRequired}") PriceChangeType changeType,
                               @NotNull(message = "{ecom.valid.pub.adjustModeRequired}") PriceAdjustMode mode,
                               @Digits(integer = 14, fraction = 4, message = "{ecom.valid.pub.amountDecimals}") BigDecimal value,
-                              Long priceTemplateId, Boolean push, Boolean lockStock) {
+                              Long priceTemplateId, Boolean push, Boolean lockStock, Map<Long, BigDecimal> expected) {
     }
 
     /** 拉取竞品价格：店铺（平台支持 Product Pricing API），在线商品为空时取店铺全部在售商品 */

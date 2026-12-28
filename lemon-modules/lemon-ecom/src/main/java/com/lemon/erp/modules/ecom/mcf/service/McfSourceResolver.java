@@ -16,6 +16,7 @@ import com.lemon.erp.modules.ecom.mcf.connector.AmazonOutboundClient;
 import com.lemon.erp.modules.ecom.mcf.dto.McfRequests;
 import com.lemon.erp.modules.ecom.mcf.dto.McfViews;
 import com.lemon.erp.modules.ecom.mcf.mapper.EcomMcfOrderMapper;
+import com.lemon.erp.modules.ecom.owh.service.OwhPackageGuard;
 import com.lemon.erp.modules.ecom.model.EcomLocalStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderStatus;
 import com.lemon.erp.modules.ecom.model.EcomOrderType;
@@ -57,6 +58,7 @@ public class McfSourceResolver {
     private final EcomOutboundSupport outboundSupport;
     private final EcomMcfOrderMapper mcfMapper;
     private final McfPackageGuard guard;
+    private final OwhPackageGuard owhGuard;
 
     /**
      * @param pkg   待打单的包裹，缺货订单还没有包裹时为 null
@@ -123,6 +125,7 @@ public class McfSourceResolver {
             throw new BizException("ecom.error.ops.packageStatusNotAllow", p.getPackageNo());
         }
         guard.check(p);
+        owhGuard.checkReroute(p);
         List<EcomPackageItem> items = packageItemMapper.selectByPackageIds(List.of(p.getId()));
         Set<Long> ids = items.stream().map(EcomPackageItem::getOrderId).collect(Collectors.toCollection(LinkedHashSet::new));
         if (ids.isEmpty()) {

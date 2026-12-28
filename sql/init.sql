@@ -7893,7 +7893,7 @@ CREATE TABLE ecom_owh_outbound (
     warehouse_id    BIGINT         NOT NULL COMMENT '系统仓库（发货仓）',
     product_code    VARCHAR(64)             DEFAULT NULL COMMENT '物流产品代码',
     owh_order_no    VARCHAR(64)             DEFAULT NULL COMMENT '服务商出库单号',
-    status          VARCHAR(16)    NOT NULL COMMENT '状态(字典 ecom_owh_outbound_status) FAILED推送失败 PUSHED已推送 INTERCEPTING截单中 OUTBOUND已出库 SHIPPED已发货 CANCELLED已取消',
+    status          VARCHAR(16)    NOT NULL COMMENT '状态(字典 ecom_owh_outbound_status) PUSHING推送中 FAILED推送失败 PUSHED已推送 INTERCEPTING截单中 OUTBOUND已出库 SHIPPED已发货 CANCELLED已取消',
     owh_status      VARCHAR(64)             DEFAULT NULL COMMENT '服务商返回的原始状态',
     carrier_name    VARCHAR(64)             DEFAULT NULL COMMENT '承运商',
     tracking_no     VARCHAR(64)             DEFAULT NULL COMMENT '运单号',
@@ -8004,6 +8004,7 @@ INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, s
 ('ecom_owh_inbound_status', '收货中', 'RECEIVING', 'orange', 3, 1, 1, NOW(), NOW()),
 ('ecom_owh_inbound_status', '已收货', 'RECEIVED', 'green', 4, 1, 1, NOW(), NOW()),
 ('ecom_owh_inbound_status', '已取消', 'CANCELLED', 'default', 5, 1, 1, NOW(), NOW()),
+('ecom_owh_outbound_status', '推送中', 'PUSHING', 'blue', 0, 1, 1, NOW(), NOW()),
 ('ecom_owh_outbound_status', '推送失败', 'FAILED', 'red', 1, 1, 1, NOW(), NOW()),
 ('ecom_owh_outbound_status', '已推送', 'PUSHED', 'processing', 2, 1, 1, NOW(), NOW()),
 ('ecom_owh_outbound_status', '截单中', 'INTERCEPTING', 'gold', 3, 1, 1, NOW(), NOW()),
@@ -8828,7 +8829,7 @@ CREATE TABLE ecom_auto_log (
     object_key   VARCHAR(64)  NOT NULL COMMENT '对象标识（防抖按规则 + 对象判断），如 ORDER:123',
     object_label VARCHAR(128)          DEFAULT NULL COMMENT '对象名称（订单号、SKU、活动名称等）',
     store_id     BIGINT                DEFAULT NULL COMMENT '店铺',
-    result       VARCHAR(16)  NOT NULL COMMENT '结果(字典 ecom_auto_result) SUCCESS成功 PARTIAL部分成功 FAILED失败 NOT_MATCHED条件不满足 DEBOUNCED防抖跳过 LIMITED达到上限',
+    result       VARCHAR(16)  NOT NULL COMMENT '结果(字典 ecom_auto_result) RUNNING执行中 SUCCESS成功 PARTIAL部分成功 FAILED失败 NOT_MATCHED条件不满足 DEBOUNCED防抖跳过 LIMITED达到上限',
     match_detail VARCHAR(1000)         DEFAULT NULL COMMENT '条件判断说明',
     cost_ms      INT          NOT NULL DEFAULT 0 COMMENT '耗时（毫秒）',
     error_msg    VARCHAR(500)          DEFAULT NULL COMMENT '第一个失败动作的原因',
@@ -8930,6 +8931,7 @@ INSERT INTO sys_dict_data (dict_type, dict_label, dict_value, tag_color, sort, s
 ('ecom_auto_action', '建售后工单', 'CS_TICKET', 'magenta', 10, 1, 1, NOW(), NOW()),
 ('ecom_auto_action', '暂停广告活动', 'AD_PAUSE', 'red', 11, 1, 1, NOW(), NOW()),
 ('ecom_auto_action', '调整竞价 / 预算', 'AD_ADJUST', 'orange', 12, 1, 1, NOW(), NOW()),
+('ecom_auto_result', '执行中', 'RUNNING', 'processing', 0, 1, 1, NOW(), NOW()),
 ('ecom_auto_result', '成功', 'SUCCESS', 'green', 1, 1, 1, NOW(), NOW()),
 ('ecom_auto_result', '部分成功', 'PARTIAL', 'orange', 2, 1, 1, NOW(), NOW()),
 ('ecom_auto_result', '失败', 'FAILED', 'red', 3, 1, 1, NOW(), NOW()),
@@ -9947,6 +9949,7 @@ CREATE TABLE ecom_vat_invoice (
     reason            VARCHAR(255)            DEFAULT NULL COMMENT '贷项原因',
     note              VARCHAR(500)            DEFAULT NULL COMMENT '发票底部的说明',
     lines_json        MEDIUMTEXT     NOT NULL COMMENT '明细快照（JSON）',
+    uniq_key          VARCHAR(32)             DEFAULT NULL COMMENT '防重复标识：发票 O:订单、按退货单开的贷项发票 R:退货单',
     pdf_file          VARCHAR(255)            DEFAULT NULL COMMENT 'PDF（附件目录下的相对路径）',
     upload_status     VARCHAR(16)    NOT NULL DEFAULT 'NONE' COMMENT '上传亚马逊的状态(字典 ecom_vat_upload_status)',
     transaction_id    VARCHAR(64)             DEFAULT NULL COMMENT '亚马逊交易号（上传贷项发票需要）',
@@ -9960,6 +9963,7 @@ CREATE TABLE ecom_vat_invoice (
     update_time       DATETIME                DEFAULT NULL COMMENT '更新时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_ecom_vat_invoice_no (invoice_no, seller_vat_no, tenant_id),
+    UNIQUE KEY uk_ecom_vat_invoice_uniq (uniq_key, tenant_id),
     KEY idx_ecom_vat_invoice_order (order_id),
     KEY idx_ecom_vat_invoice_origin (origin_id),
     KEY idx_ecom_vat_invoice_upload (upload_status, next_time),
@@ -10325,4 +10329,6 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261225_08_aplus
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_05_order_logic.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261226_07_wildberries.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_01_fin_review_fixes.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_04_fulfillment_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_02_ecom_review_fixes.sql', NOW());

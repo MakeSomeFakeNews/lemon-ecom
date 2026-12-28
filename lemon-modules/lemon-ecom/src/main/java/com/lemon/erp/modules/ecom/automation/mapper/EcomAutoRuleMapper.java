@@ -16,6 +16,9 @@ public interface EcomAutoRuleMapper extends BaseMapper<EcomAutoRule> {
     IPage<EcomAutoRule> selectPageList(IPage<EcomAutoRule> page, @Param("keyword") String keyword, @Param("trigger") AutoTrigger trigger,
                                       @Param("status") EnableStatus status, @Param("failedSince") LocalDateTime failedSince);
 
+    /** 锁定规则（登记执行前串行检查防抖与每日上限），已删除时为 null */
+    Long lockById(@Param("id") Long id);
+
     /** 执行了动作：执行次数 + 1，记录最近执行时间与结果 */
     int markTriggered(@Param("id") Long id, @Param("time") LocalDateTime time, @Param("result") AutoResult result);
 }

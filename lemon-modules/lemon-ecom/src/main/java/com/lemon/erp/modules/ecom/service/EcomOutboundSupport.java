@@ -278,13 +278,18 @@ public class EcomOutboundSupport {
         Map<Long, BigDecimal> qtyByMaterial = lines.stream().collect(Collectors.toMap(Line::materialId, Line::materialQty, BigDecimal::add));
         List<BigDecimal> out = new ArrayList<>();
         BigDecimal total = BigDecimal.ZERO;
+        // 同一物料多行按累计数量分摊，各行合计等于该物料的出库成本
+        Map<Long, BigDecimal> doneQty = new HashMap<>();
+        Map<Long, BigDecimal> doneCost = new HashMap<>();
         for (Line l : lines) {
             StockCostService.CostSum sum = costs.get(l.materialId());
             BigDecimal c = BigDecimal.ZERO;
             if (sum != null && sum.amount() != null) {
                 BigDecimal all = sum.amount().abs();
                 BigDecimal q = qtyByMaterial.get(l.materialId());
-                c = q.signum() > 0 ? Decimals.money(all.multiply(l.materialQty()).divide(q, 6, RoundingMode.HALF_UP)) : all;
+                BigDecimal upTo = q.signum() > 0
+                        ? Decimals.money(all.multiply(doneQty.merge(l.materialId(), l.materialQty(), BigDecimal::add)).divide(q, 6, RoundingMode.HALF_UP)) : all;
+                c = upTo.subtract(Decimals.nz(doneCost.put(l.materialId(), upTo)));
             }
             out.add(c);
             total = total.add(c);

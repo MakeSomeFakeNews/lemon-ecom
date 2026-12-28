@@ -25,4 +25,8 @@
         WHERE st.id = #{id}
     </select>
 
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.ecom.entity.EcomSettlement">
+        SELECT st.* FROM ecom_settlement st WHERE st.id = #{id} FOR UPDATE
+    </select>
+
 </mapper>

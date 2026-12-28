@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
@@ -177,7 +178,11 @@ public class EcomListingSyncService {
                 l.setPlatformExtra(d.extra().isEmpty() ? null : extraJson(mergeExtra(parseExtra(old.getPlatformExtra()), d.extra())));
                 // 平台商品 ID 变了（如平台把多规格商品拆成独立商品）：平台没有返回父商品时清掉原来的，否则会拼出错误的 ID
                 boolean itemChanged = l.getPlatformItemId() != null && !l.getPlatformItemId().equals(old.getPlatformItemId());
+                // 库存回传的目标（商品 ID、父商品、平台仓库等附加 ID）变了：清掉上次回传的数量，数量相同也要重新回传
+                boolean targetChanged = itemChanged || l.getParentItemId() != null && !l.getParentItemId().equals(old.getParentItemId())
+                        || l.getPlatformExtra() != null && !parseExtra(l.getPlatformExtra()).equals(parseExtra(old.getPlatformExtra()));
                 listingMapper.update(Wrappers.<EcomListing>lambdaUpdate()
+                        .set(targetChanged, EcomListing::getLastPushedQty, null)
                         .set(l.getPlatformItemId() != null, EcomListing::getPlatformItemId, l.getPlatformItemId())
                         .set(l.getParentItemId() != null || itemChanged, EcomListing::getParentItemId, l.getParentItemId())
                         .set(l.getTitle() != null, EcomListing::getTitle, l.getTitle())
@@ -379,6 +384,9 @@ public class EcomListingSyncService {
             EcomListing m = new EcomListing();
             m.setId(l.getId());
             m.setLastPushedQty(l.getPlatformQty());
+            m.setPlatformItemId(Objects.toString(l.getPlatformItemId(), ""));
+            m.setParentItemId(Objects.toString(l.getParentItemId(), ""));
+            m.setPlatformExtra(Objects.toString(l.getPlatformExtra(), ""));
             return m;
         }).toList();
         if (!marks.isEmpty()) {

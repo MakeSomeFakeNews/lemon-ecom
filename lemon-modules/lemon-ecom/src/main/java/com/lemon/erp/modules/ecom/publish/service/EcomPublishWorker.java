@@ -244,6 +244,8 @@ public class EcomPublishWorker {
                 listingService.create(l);
             } else {
                 listingMapper.update(Wrappers.<EcomListing>lambdaUpdate()
+                        // 刊登会带上草稿中的数量、可能换成新的平台商品：下次重新回传库存
+                        .set(EcomListing::getLastPushedQty, null)
                         .set(platformItemId != null, EcomListing::getPlatformItemId, platformItemId)
                         .set(parent != null, EcomListing::getParentItemId, parent)
                         .set(EcomListing::getTitle, title).set(EcomListing::getPrice, v.getPrice()).set(EcomListing::getStatus, ListingStatus.ACTIVE)

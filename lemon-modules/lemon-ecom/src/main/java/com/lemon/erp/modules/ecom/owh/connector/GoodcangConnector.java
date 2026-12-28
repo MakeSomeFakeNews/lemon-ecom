@@ -105,7 +105,7 @@ public class GoodcangConnector implements OwhConnector {
     @Override
     public List<OwhData.Stock> inventory(OwhContext ctx, String warehouseCode) {
         List<OwhData.Stock> out = new ArrayList<>();
-        for (int page = 1; page <= OwhMaps.MAX_PAGES; page++) {
+        for (int page = 1; page <= OwhMaps.INVENTORY_MAX_PAGES; page++) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("pageSize", PAGE_SIZE);
             body.put("page", page);
@@ -116,10 +116,10 @@ public class GoodcangConnector implements OwhConnector {
                         OwhHttp.dec(n, "onway").add(OwhHttp.dec(n, "pending")), OwhHttp.dec(n, "reserved")));
             }
             if (list.size() < PAGE_SIZE) {
-                break;
+                return out;
             }
         }
-        return out;
+        throw new BizException("ecom.error.owh.inventoryTruncated", NAME, out.size());
     }
 
     // ---------------------------------------------------------------- 入库

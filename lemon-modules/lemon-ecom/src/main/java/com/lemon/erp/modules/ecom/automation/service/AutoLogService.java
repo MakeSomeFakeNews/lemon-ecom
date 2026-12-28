@@ -6,6 +6,7 @@ import com.lemon.erp.common.enums.EnableStatus;
 import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.modules.ecom.automation.dto.AutoLogQuery;
+import com.lemon.erp.modules.ecom.automation.dto.AutoRuleParts;
 import com.lemon.erp.modules.ecom.automation.dto.AutoViews;
 import com.lemon.erp.modules.ecom.automation.entity.EcomAutoLog;
 import com.lemon.erp.modules.ecom.automation.entity.EcomAutoRule;
@@ -25,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -62,7 +64,8 @@ public class AutoLogService {
     }
 
     /**
-     * 重试失败的动作（按规则当前的动作配置，以规则创建人的身份执行，不在事务中）：只重新执行失败的那几个动作，
+     * 重试失败的动作（以规则创建人的身份执行，不在事务中）：按动作标识找到规则中的原动作、用它当前的配置，只重新执行失败的那几个；
+     * 原动作已删除、更换类型或无法确认是同一个动作时不执行。先原子增加重试次数，重复点击只执行一次。
      * 合并结果后重新计算日志的结果，重试次数 + 1
      */
     public EcomAutoLog retry(Long id) {
@@ -72,20 +75,48 @@ public class AutoLogService {
         }
         EcomAutoRule rule = ruleService.require(l.getRuleId());
         List<AutoViews.ActionResult> results = new ArrayList<>(actions(l.getActionsJson()));
-        List<Integer> failed = results.stream().filter(r -> r.status() == AutoActionStatus.FAILED && r.index() < rule.getActions().size())
-                .map(AutoViews.ActionResult::index).toList();
+        // 规则中动作的位置 → 日志中的结果
+        Map<Integer, AutoViews.ActionResult> failed = new LinkedHashMap<>();
+        for (AutoViews.ActionResult r : results) {
+            if (r.status() != AutoActionStatus.FAILED) {
+                continue;
+            }
+            int index = currentIndex(rule.getActions(), r);
+            if (index < 0) {
+                throw new BizException("ecom.error.auto.retryActionChanged", r.index() + 1);
+            }
+            failed.put(index, r);
+        }
         if (failed.isEmpty()) {
             throw new BizException("ecom.error.auto.retryNothing");
         }
+        if (logMapper.claimRetry(id, l.getRetryCount() == null ? 0 : l.getRetryCount()) == 0) {
+            throw new BizException("ecom.error.auto.retryRunning");
+        }
         AutoEvent e = AutoStoredEvent.parse(l.getTriggerCode(), l.getObjectKey(), l.getEventJson());
         Map<Integer, AutoViews.ActionResult> retried = new HashMap<>();
-        engine.runActions(rule, e, failed).forEach(r -> retried.put(r.index(), r));
+        engine.runActions(rule, e, List.copyOf(failed.keySet())).forEach(r -> {
+            int origin = failed.get(r.index()).index();
+            retried.put(origin, new AutoViews.ActionResult(origin, r.type(), r.status(), r.message(), r.costMs(), r.actionId()));
+        });
         results.replaceAll(r -> retried.getOrDefault(r.index(), r));
         AutoResult result = AutoEngine.summarize(results);
         logMapper.update(Wrappers.<EcomAutoLog>lambdaUpdate().set(EcomAutoLog::getActionsJson, AutoRuleCodec.json(results))
                 .set(EcomAutoLog::getResult, result).set(EcomAutoLog::getErrorMsg, AutoText.cut(AutoEngine.firstError(results), 500))
-                .set(EcomAutoLog::getRetryCount, (l.getRetryCount() == null ? 0 : l.getRetryCount()) + 1).eq(EcomAutoLog::getId, id));
+                .eq(EcomAutoLog::getId, id));
         return detail(id);
+    }
+
+    /** 失败的动作在规则中现在的位置，原动作不在了为 -1；没有标识的旧日志只有在规则之后没有保存过（动作也没有标识）时按位置对应 */
+    private static int currentIndex(List<AutoRuleParts.Action> actions, AutoViews.ActionResult r) {
+        for (int i = 0; i < actions.size(); i++) {
+            AutoRuleParts.Action a = actions.get(i);
+            boolean same = r.actionId() == null ? a.id() == null && i == r.index() : r.actionId().equals(a.id());
+            if (same && a.type() == r.type()) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /** 近 N 天的统计：按结果计数、按天的执行与失败次数（没有记录的日期补 0）、规则数 */

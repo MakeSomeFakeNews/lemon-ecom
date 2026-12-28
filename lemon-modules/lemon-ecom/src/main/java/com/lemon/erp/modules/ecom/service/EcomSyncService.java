@@ -317,7 +317,8 @@ public class EcomSyncService {
         SaveStat stat = new SaveStat();
         retryFailures(store, drafts, stat);
         for (OrderDraft d : drafts) {
-            if (d.getPlatformOrderNo() != null && !d.getLines().isEmpty()) {
+            // 没有订单行的也写入：已有订单更新平台状态（取消等），新订单报错并留待重试
+            if (d.getPlatformOrderNo() != null) {
                 saveOne(store, d, stat);
             }
         }

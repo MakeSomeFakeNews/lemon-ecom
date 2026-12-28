@@ -85,6 +85,29 @@ public class EcomShipRetryService {
                 .eq(EcomShipRetry::getId, r.getId()).eq(EcomShipRetry::getTries, r.getTries()).eq(EcomShipRetry::getNextTime, r.getNextTime())) > 0;
     }
 
+    EcomShipRetry get(Long id) {
+        return retryMapper.selectById(id);
+    }
+
+    /** 次数已用完（上次重试中断，没有记下结果） */
+    boolean exhausted(EcomShipRetry r) {
+        return r.getTries() >= DELAY_MINUTES.length;
+    }
+
+    /** 本次重试是否没有记下结果：记录还在，次数和下次时间仍是占用时写入的（失败会改为按次数退避的时间，成功会删除记录） */
+    boolean unresolved(EcomShipRetry claimed) {
+        EcomShipRetry now = claimed == null ? null : retryMapper.selectById(claimed.getId());
+        return now != null && now.getTries().equals(claimed.getTries()) && now.getNextTime().equals(claimed.getNextTime());
+    }
+
+    /** 停止自动重试并提示人工处理 */
+    void giveUp(EcomShipRetry r, Collection<Long> orderIds, String message) {
+        remove(r);
+        if (!orderIds.isEmpty()) {
+            notice(orderIds, message);
+        }
+    }
+
     void remove(EcomShipRetry r) {
         retryMapper.deleteById(r.getId());
     }

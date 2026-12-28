@@ -82,6 +82,8 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class EcomOrderService {
 
+    /** 批量锁定订单时每批的数量 */
+    private static final int LOCK_BATCH = 500;
     /** 可以直接出库（不经过包裹）的处理状态 */
     private static final Set<EcomLocalStatus> OUTBOUND_ALLOWED = EnumSet.of(EcomLocalStatus.PENDING, EcomLocalStatus.EXCEPTION, EcomLocalStatus.OUT_OF_STOCK);
     /** 不能取消的处理状态（已出库的走退货退款） */
@@ -193,6 +195,19 @@ public class EcomOrderService {
      */
     EcomOrder lock(Long id) {
         return EcomStoreScope.require(() -> orderMapper.selectByIdsForUpdate(List.of(id)).stream().findFirst().orElse(null), "ecom.error.orderNotFound");
+    }
+
+    /** 按平台订单号锁定店铺的订单（按 ID 顺序加锁），不在系统中的忽略 */
+    void lockByOrderNos(Long storeId, List<String> orderNos) {
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < orderNos.size(); i += LOCK_BATCH) {
+            orderMapper.selectList(Wrappers.<EcomOrder>lambdaQuery().select(EcomOrder::getId).eq(EcomOrder::getStoreId, storeId)
+                    .in(EcomOrder::getPlatformOrderNo, orderNos.subList(i, Math.min(orderNos.size(), i + LOCK_BATCH)))).forEach(o -> ids.add(o.getId()));
+        }
+        List<Long> sorted = ids.stream().distinct().sorted().toList();
+        for (int i = 0; i < sorted.size(); i += LOCK_BATCH) {
+            orderMapper.selectByIdsForUpdate(sorted.subList(i, Math.min(sorted.size(), i + LOCK_BATCH)));
+        }
     }
 
     public List<EcomOrderItem> items(Long orderId) {
@@ -312,7 +327,10 @@ public class EcomOrderService {
             if (updateExisting) {
                 EcomOrder locked = lock(existing.getId());
                 boolean rerun = d.getStatus() != null && d.getStatus() != locked.getStatus() && syncStatus(locked, d.getStatus());
-                syncCancelRequest(orderMapper.selectById(existing.getId()), d);
+                // 买家取消申请在订单行上，没有返回订单行时不能当成已撤回
+                if (!d.getLines().isEmpty() || d.isCancelRequested()) {
+                    syncCancelRequest(orderMapper.selectById(existing.getId()), d);
+                }
                 boolean refreshed = refresh(existing.getId(), store, d);
                 if (rerun && !refreshed) {
                     eventPublisher.publishEvent(new OrderRefreshedEvent(existing.getId()));
@@ -321,6 +339,10 @@ public class EcomOrderService {
             return false;
         }
         if (d.getLines().isEmpty()) {
+            if (updateExisting && d.getStatus() == EcomOrderStatus.CANCELLED) {
+                // 本地没有、平台已取消且不再返回商品的订单：不需要处理
+                return false;
+            }
             throw new BizException("ecom.error.orderHasNoLines", d.getPlatformOrderNo());
         }
         allotOrderAmounts(d);
@@ -585,11 +607,13 @@ public class EcomOrderService {
         EcomOrder o = orderMapper.selectById(id);
         if (!REFRESH_ALLOWED.contains(o.getLocalStatus()) || packageService.hasActive(id)) {
             warnLinesChanged(o, d);
+            warnCurrencyChanged(o, d);
             warnFulfillmentChanged(o, d);
             return false;
         }
         List<String> changes = new ArrayList<>();
         BigDecimal before = Decimals.nz(o.getTotalAmount());
+        String currencyBefore = o.getCurrency();
         if (fulfillmentChanged(o, d)) {
             changes.add(EcomOrderLogService.text("ecom.log.refreshFulfillment", fulfillmentName(o.getFulfillment()), fulfillmentName(d.getFulfillment())));
             o.setFulfillment(d.getFulfillment());
@@ -602,7 +626,14 @@ public class EcomOrderService {
         }
         if (refreshAmounts(o, d)) {
             changes.add(EcomOrderLogService.text("ecom.log.refreshAmount", before.toPlainString(), o.getTotalAmount().toPlainString()));
+            if (!Objects.equals(currencyBefore, o.getCurrency())) {
+                changes.add(EcomOrderLogService.text("ecom.log.refreshCurrency", currencyBefore, o.getCurrency()));
+            }
             o.setPlatformFee(estimateCommission(store, o.getTotalAmount()));
+            if (Integer.valueOf(1).equals(o.getFeeActual())) {
+                // 已有确认的结算单：实际费用以结算为准（按新的币种、汇率重新折算），没有结算佣金的才用估算
+                setSettledFees(o, settledFees(settlementItemMapper.selectConfirmedFees(o.getStoreId(), o.getPlatformOrderNo())));
+            }
         }
         boolean address = !StringUtils.hasText(o.getShipAddress()) && StringUtils.hasText(d.getShipAddress())
                 || !StringUtils.hasText(o.getShipCountry()) && StringUtils.hasText(d.getShipCountry());
@@ -666,7 +697,18 @@ public class EcomOrderService {
         }
         Map<Long, OrderDraft.Line> pairs = new LinkedHashMap<>();
         List<OrderDraft.Line> added = new ArrayList<>();
+        // 行 ID、SKU 都相同的先对应（部分平台的行 ID 是商品 ID，同一订单中会重复），剩下的行 ID 相同即为同一行（SKU 被更换）
+        List<OrderDraft.Line> rest = new ArrayList<>();
         for (OrderDraft.Line l : lines) {
+            EcomOrderItem exact = l.getPlatformLineId() == null ? null : items.stream().filter(i -> !pairs.containsKey(i.getId())
+                    && l.getPlatformLineId().equals(i.getPlatformLineId()) && !skuChanged(i, l)).findFirst().orElse(null);
+            if (exact == null) {
+                rest.add(l);
+            } else {
+                pairs.put(exact.getId(), l);
+            }
+        }
+        for (OrderDraft.Line l : rest) {
             EcomOrderItem it = items.stream().filter(i -> !pairs.containsKey(i.getId()) && (l.getPlatformLineId() != null
                     ? l.getPlatformLineId().equals(i.getPlatformLineId()) : same(l.getSellerSku(), i.getSellerSku()))).findFirst().orElse(null);
             if (it == null) {
@@ -681,13 +723,20 @@ public class EcomOrderService {
         return new LineDiff(pairs, added, removed, reliable);
     }
 
-    /** 行、件数变化的说明：SKU 原件数 → 新件数；没有变化时为空 */
+    /** 同一平台行的 SKU 是否被更换；平台没有返回 SKU 时不算 */
+    private static boolean skuChanged(EcomOrderItem i, OrderDraft.Line l) {
+        return StringUtils.hasText(l.getSellerSku()) && (i.getSellerSku() == null || !l.getSellerSku().trim().equalsIgnoreCase(i.getSellerSku().trim()));
+    }
+
+    /** 行、SKU、件数变化的说明：SKU 原件数 → 新件数，更换 SKU 的为 原 SKU × 件数 → 新 SKU × 件数；没有变化时为空 */
     private static String describe(LineDiff diff, List<EcomOrderItem> items) {
         List<String> out = new ArrayList<>();
         for (EcomOrderItem i : items) {
             OrderDraft.Line l = diff.pairs().get(i.getId());
             BigDecimal now = l == null ? BigDecimal.ZERO : l.getQty() == null ? i.getQty() : Decimals.qty(l.getQty());
-            if (now.compareTo(i.getQty()) != 0) {
+            if (l != null && skuChanged(i, l)) {
+                out.add(i.getSellerSku() + " × " + plain(i.getQty()) + " → " + l.getSellerSku().trim() + " × " + plain(now)); // i18n-ignore 符号
+            } else if (now.compareTo(i.getQty()) != 0) {
                 out.add(i.getSellerSku() + " " + plain(i.getQty()) + " → " + plain(now));
             }
         }
@@ -719,6 +768,18 @@ public class EcomOrderService {
         String content = cut(EcomOrderLogService.text("ecom.log.platformLinesChanged", text), EXCEPTION_MAX);
         if (!logService.hasContent(o.getId(), content)) {
             stopShipping(o, content);
+        }
+    }
+
+    /** 已处理的订单平台更正了币种：应收、利润已按原币种折算，不改本地数据，挂起或提示人工处理 */
+    private void warnCurrencyChanged(EcomOrder o, OrderDraft d) {
+        if (o.getLocalStatus() == EcomLocalStatus.CLOSED || !StringUtils.hasText(d.getCurrency()) || o.getCurrency() == null
+                || d.getCurrency().trim().equalsIgnoreCase(o.getCurrency()) || diff(itemMapper.selectByOrderId(o.getId()), d) == null) {
+            return;
+        }
+        String content = EcomOrderLogService.text("ecom.log.platformCurrencyChanged", o.getCurrency(), d.getCurrency().trim().toUpperCase());
+        if (!logService.hasContent(o.getId(), content)) {
+            stopShipping(orderMapper.selectById(o.getId()), content);
         }
     }
 
@@ -872,7 +933,8 @@ public class EcomOrderService {
         allotOrderAmounts(d);
         Map<Long, OrderDraft.Line> pairs = diff.pairs();
         List<EcomOrderItem> items = new ArrayList<>(saved);
-        if (diff.structural()) {
+        boolean skuChanged = pairs.entrySet().stream().anyMatch(e -> saved.stream().anyMatch(i -> i.getId().equals(e.getKey()) && skuChanged(i, e.getValue())));
+        if (diff.structural() || skuChanged) {
             logService.log(o.getId(), EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.platformLinesUpdated", describe(diff, saved)));
             if (!diff.removed().isEmpty()) {
                 List<Long> ids = diff.removed().stream().map(EcomOrderItem::getId).toList();
@@ -889,8 +951,8 @@ public class EcomOrderService {
             }
         }
         BigDecimal item = BigDecimal.ZERO, shipping = BigDecimal.ZERO, tax = BigDecimal.ZERO, discount = BigDecimal.ZERO;
-        boolean changed = diff.structural();
-        boolean qtyChanged = diff.structural();
+        boolean changed = diff.structural() || skuChanged;
+        boolean rematch = changed;
         for (EcomOrderItem it : items) {
             OrderDraft.Line l = pairs.get(it.getId());
             BigDecimal qty = Decimals.qty(l.getQty());
@@ -899,7 +961,13 @@ public class EcomOrderService {
             BigDecimal lineTax = Decimals.money(Decimals.nz(l.getTax()));
             BigDecimal off = Decimals.money(Decimals.nz(l.getDiscount()));
             boolean qtyDiff = qty.compareTo(Decimals.nz(it.getQty())) != 0;
-            if (qtyDiff || amount.compareTo(Decimals.nz(it.getAmount())) != 0 || ship.compareTo(Decimals.nz(it.getShipping())) != 0
+            boolean sku = skuChanged(it, l);
+            if (sku) {
+                it.setSellerSku(l.getSellerSku().trim());
+                it.setPlatformItemId(l.getPlatformItemId());
+                it.setTitle(l.getTitle());
+            }
+            if (sku || qtyDiff || amount.compareTo(Decimals.nz(it.getAmount())) != 0 || ship.compareTo(Decimals.nz(it.getShipping())) != 0
                     || lineTax.compareTo(Decimals.nz(it.getTax())) != 0 || off.compareTo(Decimals.nz(it.getDiscount())) != 0) {
                 it.setQty(qty);
                 it.setPrice(Decimals.nz(l.getPrice()));
@@ -909,7 +977,7 @@ public class EcomOrderService {
                 it.setDiscount(off);
                 itemMapper.updateById(it);
                 changed = true;
-                qtyChanged |= qtyDiff;
+                rematch |= qtyDiff;
             }
             item = item.add(amount);
             shipping = shipping.add(ship);
@@ -917,11 +985,12 @@ public class EcomOrderService {
             discount = discount.add(off);
         }
         BigDecimal total = item.add(shipping).add(tax).subtract(discount);
-        if (!changed && total.compareTo(Decimals.nz(o.getTotalAmount())) == 0) {
+        String currency = StringUtils.hasText(d.getCurrency()) ? d.getCurrency().trim().toUpperCase() : o.getCurrency();
+        if (!changed && total.compareTo(Decimals.nz(o.getTotalAmount())) == 0 && currency.equals(o.getCurrency())) {
             return false;
         }
-        if (qtyChanged) {
-            // 行、件数变了：原来的缺货、未匹配判断不再适用
+        if (rematch) {
+            // 行、SKU、件数变了：原来的缺货、未匹配判断不再适用
             String exception = outboundSupport.matchAndSave(o.getStoreId(), items);
             EcomLocalStatus st = exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION;
             if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD) {
@@ -932,7 +1001,6 @@ public class EcomOrderService {
             o.setException(exception);
             orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, exception).eq(EcomOrder::getId, o.getId()));
         }
-        String currency = StringUtils.hasText(d.getCurrency()) ? d.getCurrency().trim().toUpperCase() : o.getCurrency();
         if (!currency.equals(o.getCurrency())) {
             o.setCurrency(currency);
             o.setExchangeRate(rateOf(currency, o.getOrderTime().toLocalDate()));
@@ -1274,6 +1342,13 @@ public class EcomOrderService {
             return;
         }
         EcomOrder o = lock(found.getId());
+        setSettledFees(o, fees);
+        o.setFeeActual(1);
+        saveRefunded(o);
+    }
+
+    /** 把已确认结算单中的累计费用折为订单币种填到订单（不保存），没有结算明细的费用栏不变 */
+    private void setSettledFees(EcomOrder o, List<SettledFee> fees) {
         Map<SettlementItemType.OrderFee, BigDecimal> sums = new EnumMap<>(SettlementItemType.OrderFee.class);
         fees.forEach(f -> sums.merge(f.column(), toOrderCurrency(o, f.currency(), f.amount(), f.amountBase()), BigDecimal::add));
         sums.forEach((column, sum) -> {
@@ -1286,8 +1361,6 @@ public class EcomOrderService {
                 case REFUND -> o.setRefundAmount(fee.max(registeredRefund(o.getId())).max(BigDecimal.ZERO));
             }
         });
-        o.setFeeActual(1);
-        saveRefunded(o);
     }
 
     /** 结算金额折为订单币种：币种相同取原币，不同时按本位币 ÷ 订单汇率 */

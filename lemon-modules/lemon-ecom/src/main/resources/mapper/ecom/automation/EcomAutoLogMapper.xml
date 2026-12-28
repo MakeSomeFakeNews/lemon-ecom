@@ -12,7 +12,7 @@
             <if test="q.ruleId != null">AND l.rule_id = #{q.ruleId}</if>
             <if test="q.trigger != null">AND l.trigger_code = #{q.trigger}</if>
             <if test="q.result != null">AND l.result = #{q.result}</if>
-            <if test="q.executed != null and q.executed">AND l.result IN ('SUCCESS', 'PARTIAL', 'FAILED')</if>
+            <if test="q.executed != null and q.executed">AND l.result IN ('RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED')</if>
             <if test="q.storeId != null">AND l.store_id = #{q.storeId}</if>
             <if test="q.beginDate != null">AND l.create_time &gt;= #{q.beginDate}</if>
             <if test="q.endDate != null">AND l.create_time &lt; #{q.endExclusive}</if>
@@ -26,12 +26,12 @@
 
     <select id="countExecuted" resultType="long">
         SELECT COUNT(*) FROM ecom_auto_log
-        WHERE rule_id = #{ruleId} AND object_key = #{objectKey} AND result IN ('SUCCESS', 'PARTIAL', 'FAILED') AND create_time &gt;= #{since}
+        WHERE rule_id = #{ruleId} AND object_key = #{objectKey} AND result IN ('RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED') AND create_time &gt;= #{since}
     </select>
 
     <select id="countRuleExecuted" resultType="long">
         SELECT COUNT(*) FROM ecom_auto_log
-        WHERE rule_id = #{ruleId} AND result IN ('SUCCESS', 'PARTIAL', 'FAILED') AND create_time &gt;= #{since}
+        WHERE rule_id = #{ruleId} AND result IN ('RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED') AND create_time &gt;= #{since}
     </select>
 
     <select id="countRuleResult" resultType="long">
@@ -47,7 +47,7 @@
 
     <select id="countByDay" resultType="java.util.Map">
         SELECT CAST(create_time AS DATE) AS "day",
-               SUM(CASE WHEN result IN ('SUCCESS', 'PARTIAL', 'FAILED') THEN 1 ELSE 0 END) AS "executed",
+               SUM(CASE WHEN result IN ('RUNNING', 'SUCCESS', 'PARTIAL', 'FAILED') THEN 1 ELSE 0 END) AS "executed",
                SUM(CASE WHEN result IN ('PARTIAL', 'FAILED') THEN 1 ELSE 0 END) AS "failed"
         FROM ecom_auto_log
         WHERE create_time &gt;= #{since}
@@ -63,6 +63,10 @@
         ORDER BY id DESC
         LIMIT #{limit}
     </select>
+
+    <update id="claimRetry">
+        UPDATE ecom_auto_log SET retry_count = retry_count + 1 WHERE id = #{id} AND retry_count = #{retryCount}
+    </update>
 
     <delete id="deleteBefore">
         DELETE FROM ecom_auto_log WHERE create_time &lt; #{before}

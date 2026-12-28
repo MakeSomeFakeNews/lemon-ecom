@@ -46,4 +46,11 @@
         GROUP BY ri.order_item_id, ri.package_id
     </select>
 
+    <!-- 出库单各明细对应的销售订单行还可退的数量 -->
+    <select id="selectReturnable" resultType="map">
+        SELECT oi.id AS "orderItemId", oi.done_qty - oi.return_qty AS qty
+        FROM scm_order_item oi
+        WHERE oi.id IN (SELECT i.order_item_id FROM scm_trade_doc_item i WHERE i.doc_id = #{tradeDocId})
+    </select>
+
 </mapper>

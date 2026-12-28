@@ -23,4 +23,7 @@ public interface EcomVatInvoiceMapper extends BaseMapper<EcomVatInvoice> {
 
     /** 发票已开贷项的含税金额合计 */
     BigDecimal sumCredited(@Param("originId") Long originId);
+
+    /** 发票已开贷项的税额合计 */
+    BigDecimal sumCreditedVat(@Param("originId") Long originId);
 }
