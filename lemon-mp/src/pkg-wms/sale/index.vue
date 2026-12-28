@@ -177,7 +177,7 @@ import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
 import { qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, loadSlots, loadUnits, overStock, ratioOf } from './lines'
+import { baseQty, basePrice, lineAmount, loadSlots, loadUnits, overStock, ratioOf, setBaseQty } from './lines'
 import { useGiftRows } from './gifts'
 import { useFreight } from './freight'
 import SaleRow from './SaleRow.vue'
@@ -337,6 +337,8 @@ function selectSheet(item) {
 async function onScan(code) {
   const hit = await resolveScan(code)
   if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
+  // 查询条码失败（断网等）时不能当作序列号录入
+  if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
   const row = activeRow.value
   if (row?.serialEnabled === 1) {
     if (allRows().some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
@@ -379,7 +381,7 @@ function addMaterial(m, ratio = 1, packUnit) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
     // 序列号物料的数量 = 扫描的序列号个数
-    if (m.serialEnabled !== 1) row.qty = qty4((Number(row.qty) || 0) + ratio / ratioOf(row))
+    if (m.serialEnabled !== 1) setBaseQty(row, baseQty(row) + ratio)
   } else {
     const pack = m.serialEnabled !== 1 && packUnit && packUnit !== m.unit && ratio !== 1
     rows.value.push(newRow(m, pack ? { qty: 1, unitName: packUnit, unitRatio: ratio } : { qty: m.serialEnabled === 1 ? 0 : ratio }))

@@ -92,6 +92,7 @@ import {
   unawardFreightQuote
 } from '@/api/ecom/freightRfq'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 import { sumWidth } from '@/composables/useColumns'
 import { useUserStore } from '@/store/user'
 import { money, qty } from '@/utils/number'
@@ -121,24 +122,29 @@ const history = ref([])
 const linksRef = ref()
 const quoteRef = ref()
 const applyRef = ref()
+const latest = useLatest()
 let currentId
 
 /** 体积重（kg）= 体积 × 1000000 ÷ 系数 */
 const volumeWeight = computed(() => (detail.value.volume != null ? `${qty((Number(detail.value.volume) * 1e6) / detail.value.volumeDivisor, 3)} (÷${detail.value.volumeDivisor})` : '-'))
 
 async function load(id) {
+  const isCurrent = latest.begin()
   loading.value = true
   try {
     const d = await getFreightRfq(id)
+    if (!isCurrent()) return
     detail.value = d
-    history.value = (await freightQuoteHistory({ destCountry: d.destCountry, excludeRfqId: id, current: 1, size: HISTORY_SIZE })).records
+    const { records } = await freightQuoteHistory({ destCountry: d.destCountry, excludeRfqId: id, current: 1, size: HISTORY_SIZE })
+    if (isCurrent()) history.value = records
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {
   currentId = id
   detail.value = undefined
+  history.value = []
   open.value = true
   return load(id)
 }
@@ -184,19 +190,19 @@ async function addSuppliers() {
   if (!adding.ids.length) return message.warning(t('ecomRfq.rfq.suppliersPh'))
   adding.saving = true
   try {
-    const links = await addFreightRfqSuppliers(currentId, adding.ids)
+    const links = await addFreightRfqSuppliers(detail.value.id, adding.ids)
     Object.assign(adding, { open: false, ids: [] })
     await showLinks(links)
   } finally {
     adding.saving = false
   }
 }
-const deadline = reactive({ open: false, saving: false, value: undefined })
-const openDeadline = () => Object.assign(deadline, { open: true, value: detail.value.deadline })
+const deadline = reactive({ open: false, saving: false, id: undefined, value: undefined })
+const openDeadline = () => Object.assign(deadline, { open: true, id: detail.value.id, value: detail.value.deadline })
 async function saveDeadline() {
   deadline.saving = true
   try {
-    await changeFreightDeadline(currentId, deadline.value)
+    await changeFreightDeadline(deadline.id, deadline.value)
     deadline.open = false
     message.success(t('common.msg.saveSuccess'))
     await after()

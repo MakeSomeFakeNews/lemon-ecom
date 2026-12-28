@@ -409,6 +409,7 @@ export const AutoRef = Object.freeze({
 
 /** com.lemon.erp.modules.ecom.automation.model.AutoResult（字典 ecom_auto_result） */
 export const AutoResult = Object.freeze({
+  RUNNING: 'RUNNING', // 执行中
   SUCCESS: 'SUCCESS', // 动作全部成功
   PARTIAL: 'PARTIAL', // 部分动作失败
   FAILED: 'FAILED', // 动作全部失败
@@ -1793,6 +1794,7 @@ export const OwhInboundStatus = Object.freeze({
 
 /** com.lemon.erp.modules.ecom.owh.model.OwhOutboundStatus（字典 ecom_owh_outbound_status） */
 export const OwhOutboundStatus = Object.freeze({
+  PUSHING: 'PUSHING', // 推送中
   FAILED: 'FAILED', // 推送失败
   PUSHED: 'PUSHED', // 已推送
   INTERCEPTING: 'INTERCEPTING', // 截单中

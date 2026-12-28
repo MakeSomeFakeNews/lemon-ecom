@@ -1,8 +1,10 @@
 import { getToken, setToken } from './auth'
-import { ensureUser, loadUser, userState } from '@/store/user'
+import { ensureUser, loadUser, resetUser, userState } from '@/store/user'
 
 /** 登录成功：保存令牌、加载用户；密码需要修改时进入修改密码页，否则回到工作台 */
 export async function afterLogin(res) {
+  // 可能换了账号或租户，不能沿用上一个会话的缓存
+  resetUser()
   setToken(res.token)
   await loadUser()
   if (res.passwordExpired) uni.reLaunch({ url: '/pages/mine/password?expired=1' })

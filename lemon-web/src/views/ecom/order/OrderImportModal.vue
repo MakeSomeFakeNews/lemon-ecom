@@ -12,19 +12,17 @@ import { EcomOrderStatus, FulfillmentType } from '@/constants/enums'
 /**
  * 平台订单 Excel 导入（POST /ecom/order/import，列对应后端 OrderImportRow）：
  * 一行一个订单行，同一订单的多行按店铺编码 + 平台订单号合并；下单 / 付款 / 承诺发货时间为日期时间，
- * 只填日期（或 Excel 日期单元格读出的 yyyy-MM-dd）时按 0 点补齐。ref 调用 open()
+ * Excel 日期单元格保留时分秒，只填日期时按 0 点补齐。ref 调用 open()
  */
 const emit = defineEmits(['success'])
 const { t } = useI18n()
 const open = ref(false)
 
-const DATETIME_KEYS = ['orderTime', 'paidTime', 'shipBy']
-
 const columns = [
   { title: t('ecomOrder.order.importStoreCode'), key: 'storeCode', required: true },
   { title: t('ecomOrder.common.platformOrderNo'), key: 'platformOrderNo', required: true },
-  { title: t('ecomOrder.order.orderTime'), key: 'orderTime', required: true },
-  { title: t('ecomOrder.order.paidTime'), key: 'paidTime' },
+  { title: t('ecomOrder.order.orderTime'), key: 'orderTime', type: 'datetime', required: true },
+  { title: t('ecomOrder.order.paidTime'), key: 'paidTime', type: 'datetime' },
   { title: t('ecomOrder.order.status'), key: 'status', dict: 'ecom_order_status' },
   { title: t('ecomOrder.order.fulfillment'), key: 'fulfillment', dict: 'ecom_fulfillment' },
   { title: t('ecomOrder.order.importBuyerName'), key: 'buyerName' },
@@ -37,7 +35,7 @@ const columns = [
   { title: t('ecomOrder.order.importShipPostcode'), key: 'shipPostcode' },
   { title: t('ecomOrder.order.importShipAddress'), key: 'shipAddress' },
   { title: t('ecomOrder.common.currency'), key: 'currency' },
-  { title: t('ecomOrder.order.importShipBy'), key: 'shipBy' },
+  { title: t('ecomOrder.order.importShipBy'), key: 'shipBy', type: 'datetime' },
   { title: t('ecomOrder.order.importNote'), key: 'note' },
   { title: t('ecomOrder.order.importPlatformLineId'), key: 'platformLineId' },
   { title: t('ecomOrder.common.sellerSku'), key: 'sellerSku', required: true },
@@ -49,6 +47,8 @@ const columns = [
   { title: t('ecomOrder.order.importTax'), key: 'tax', type: 'number' },
   { title: t('ecomOrder.order.importDiscount'), key: 'discount', type: 'number' }
 ]
+
+const DATETIME_KEYS = columns.filter((c) => c.type === 'datetime').map((c) => c.key)
 
 const sample = {
   storeCode: 'US01',

@@ -62,7 +62,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from '@/locales'
 import { money, price, qty } from '@/utils/format'
 import { qty4, toNumber } from '../mobile'
-import { baseQty, basePrice, changeUnit, lineAmount, unitRange } from '../sale/lines'
+import { baseQty, basePrice, changeUnit, lineAmount, ratioOf, setBaseQty, unitRange } from '../sale/lines'
 
 /**
  * 开单的一行商品（快速开单、快速入库共用）：图、名称、单价、数量步进、小计；直接修改 row。
@@ -106,6 +106,7 @@ function onUnit(e) {
 function setQty(v) {
   if (props.row.gift) return emit('gift-qty', v)
   props.row.qty = toNumber(v, 0) || 0
+  props.row.exact = null
   emit('changed')
 }
 
@@ -119,7 +120,11 @@ function onQty(e) {
 function step(n) {
   emit('activate')
   if (n < 0 && !canMinus.value) return
-  setQty(n < 0 ? Math.max(qty4(Number(props.row.qty) + n), 1) : qty4((Number(props.row.qty) || 0) + n))
+  if (props.row.gift) return setQty(n < 0 ? Math.max(qty4(Number(props.row.qty) + n), 1) : qty4((Number(props.row.qty) || 0) + n))
+  // 按基本数量加减一个录入单位，不受显示数量舍入的影响
+  const ratio = ratioOf(props.row)
+  setBaseQty(props.row, Math.max(baseQty(props.row) + n * ratio, n < 0 ? ratio : 0))
+  emit('changed')
 }
 
 function onPrice(e) {

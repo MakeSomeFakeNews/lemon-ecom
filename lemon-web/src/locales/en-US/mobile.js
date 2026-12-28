@@ -57,6 +57,7 @@ export default {
     noSuggestion: 'No location to suggest',
     fillMoves: 'Enter qty and target location',
     done: 'Put away',
+    approving: 'Submitted for approval, stock moves once approved',
     pending: 'Transfer order created, awaiting confirmation'
   },
   check: {
@@ -69,6 +70,7 @@ export default {
     gain: 'Gain',
     actual: 'Counted',
     actualScan: 'Counted {n}, scan serials:',
+    zero: 'Count as 0',
     diff: 'Diff lines',
     save: 'Save',
     locationLines: 'Location {code}, {n} lines',

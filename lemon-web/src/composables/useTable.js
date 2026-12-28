@@ -12,6 +12,7 @@ const EXPORT_MAX_PAGES = 20
 /**
  * 通用分页表格：fetcher 接收 { current, size, ...query }，返回 { records, total }
  * options.params：自定义请求参数（如时间范围拆分为 beginTime/endTime）
+ * options.keepSelection：换页、改查询条件后保留勾选（跨页多选且列出已选内容的选择器用）；默认清空，避免批量操作提交已看不到的行
  *
  * exportAll(columns)：按当前查询条件导出 Excel（传给 TableToolbar 的 exporter）。列取 dataIndex 或 key 对应的字段，
  * 列定义上 dict: '字典类型' 时导出字典标签，exportValue: (record) => 值 可自定义；操作列不导出。
@@ -35,13 +36,18 @@ export function useTable(fetcher, query = {}, options = {}) {
 
   // 请求序号：快速切换筛选条件时，只采用最后一次请求的结果，避免旧数据覆盖新数据
   let requestSeq = 0
+  let lastParams
 
   async function load() {
     const seq = ++requestSeq
     loading.value = true
     try {
-      const params = options.params ? options.params({ ...query }) : { ...query }
-      const res = await fetcher({ current: pagination.current, size: pagination.pageSize, ...params })
+      const params = { current: pagination.current, size: pagination.pageSize, ...(options.params ? options.params({ ...query }) : query) }
+      // 条件或页码变化后，之前勾选的行已不在列表中；条件不变的刷新保留勾选
+      const key = JSON.stringify(params)
+      if (lastParams !== undefined && key !== lastParams && !options.keepSelection && selectedKeys.value.length) selectedKeys.value = []
+      lastParams = key
+      const res = await fetcher(params)
       if (seq !== requestSeq) return
       list.value = res.records
       pagination.total = res.total

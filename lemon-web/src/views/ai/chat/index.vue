@@ -318,8 +318,13 @@ function remove(c) {
     title: t('ai.chat.deleteConfirm'),
     okType: 'danger',
     onOk: async () => {
+      // 正在生成回答的会话：先中止，避免删除后继续写入
+      if (c.id === currentId.value) stop()
       await deleteConversation(c.id)
-      if (c.id === currentId.value) newChat()
+      if (c.id === currentId.value) {
+        currentId.value = null
+        items.value = []
+      }
       loadConversations()
     }
   })

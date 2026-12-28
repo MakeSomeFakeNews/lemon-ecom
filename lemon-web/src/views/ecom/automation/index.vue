@@ -187,7 +187,7 @@ const query = reactive({ keyword: undefined, trigger: undefined, status: undefin
 const { list, loading, size, pagination, load, search, onTableChange } = useTable(pageAutoRules, query)
 
 const stats = ref({})
-const executed = computed(() => [AutoResult.SUCCESS, AutoResult.PARTIAL, AutoResult.FAILED].reduce((s, k) => s + (stats.value.results?.[k] || 0), 0))
+const executed = computed(() => [AutoResult.RUNNING, AutoResult.SUCCESS, AutoResult.PARTIAL, AutoResult.FAILED].reduce((s, k) => s + (stats.value.results?.[k] || 0), 0))
 const failed = computed(() => (stats.value.results?.[AutoResult.FAILED] || 0) + (stats.value.results?.[AutoResult.PARTIAL] || 0))
 const skipped = computed(() => (stats.value.results?.[AutoResult.DEBOUNCED] || 0) + (stats.value.results?.[AutoResult.LIMITED] || 0))
 const todayExecuted = computed(() => stats.value.days?.[stats.value.days.length - 1]?.executed || 0)

@@ -10,8 +10,12 @@ const LOGIN_PAGE = '/pages/login/index'
 
 let redirecting = false
 
+/** 登录过期时清理会话（store/user 注册为 resetUser，同时清空用户、字典、业务参数） */
+let expire = removeToken
+export const onSessionExpired = (fn) => (expire = fn)
+
 function toLogin() {
-  removeToken()
+  expire()
   if (redirecting) return
   redirecting = true
   const pages = getCurrentPages()
@@ -40,9 +44,10 @@ function headers() {
   return h
 }
 
-function handle(statusCode, res, silent) {
+/** @param token 发出请求时的令牌：已经重新登录时，旧会话迟到的 401 不能清掉新会话 */
+function handle(statusCode, res, silent, token) {
   if (statusCode === 401 || res?.code === 401) {
-    toLogin()
+    if (token === getToken()) toLogin()
     throw fail(res?.msg || t('common.relogin'), true)
   }
   if (statusCode === 403) throw fail(res?.msg || t('common.forbidden'), silent)
@@ -55,6 +60,7 @@ function handle(statusCode, res, silent) {
  *   params 拼接为查询参数（值为空的忽略）；silent 不弹出错误提示；timeout 毫秒，默认 15 秒，要等平台接口返回的操作（回传发货等）放宽
  */
 export function request({ url, method = 'GET', data, params, silent = false, timeout = 15000 }) {
+  const token = getToken()
   return new Promise((resolve, reject) => {
     uni.request({
       url: BASE_URL + url + query(params),
@@ -64,7 +70,7 @@ export function request({ url, method = 'GET', data, params, silent = false, tim
       timeout,
       success: ({ statusCode, data: res }) => {
         try {
-          resolve(handle(statusCode, res, silent))
+          resolve(handle(statusCode, res, silent, token))
         } catch (e) {
           reject(e)
         }
@@ -76,6 +82,7 @@ export function request({ url, method = 'GET', data, params, silent = false, tim
 
 /** 上传文件（表单字段 file），返回 data */
 export function upload(url, filePath, formData = {}) {
+  const token = getToken()
   return new Promise((resolve, reject) => {
     uni.uploadFile({
       url: BASE_URL + url,
@@ -85,7 +92,7 @@ export function upload(url, filePath, formData = {}) {
       header: headers(),
       success: ({ statusCode, data }) => {
         try {
-          resolve(handle(statusCode, JSON.parse(data || '{}'), false))
+          resolve(handle(statusCode, JSON.parse(data || '{}'), false, token))
         } catch (e) {
           reject(e)
         }

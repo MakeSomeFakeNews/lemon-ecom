@@ -39,7 +39,8 @@
             :class="diffClass(row)" />
         </div>
         <div v-if="row.serialEnabled === 1" class="m-serials">
-          <span class="sub-text">{{ $t('mobile.check.actualScan', { n: row.serials.length }) }}</span>
+          <span class="sub-text">{{ $t('mobile.check.actualScan', { n: actualOf(row) ?? '-' }) }}</span>
+          <a-button v-if="actualOf(row) == null" size="small" @click.stop="row.actualQty = 0">{{ $t('mobile.check.zero') }}</a-button>
           <a-tag v-for="s in row.serials" :key="s" closable @close="removeSerial(row, s)">{{ s }}</a-tag>
         </div>
       </div>
@@ -106,6 +107,7 @@ function leave() {
 const shown = computed(() =>
   currentLocation.value && onlyCurrent.value ? items.value.filter((r) => r.locationId === currentLocation.value.id) : items.value
 )
+/** 实盘数量，null 为尚未盘点；序列号物料没有扫到时须点「盘点为 0」明确盘零 */
 const actualOf = (r) => (r.serialEnabled === 1 ? (r.serials.length || r.actualQty != null ? r.serials.length : null) : r.actualQty)
 const countedCount = computed(() => items.value.filter((r) => actualOf(r) != null).length)
 const diffCount = computed(() => items.value.filter((r) => actualOf(r) != null && qty4(actualOf(r)) !== r.bookQty).length)
@@ -145,6 +147,8 @@ async function onScan(code) {
 }
 function removeSerial(row, s) {
   row.serials = row.serials.filter((x) => x !== s)
+  // 撤销最后一个序列号后回到未盘点
+  if (!row.serials.length) row.actualQty = null
 }
 
 async function save() {

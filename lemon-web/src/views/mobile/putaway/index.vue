@@ -151,8 +151,9 @@ async function submit() {
       }))
     })
     if (userStore.hasPerm('wms:transfer:confirm')) {
-      await confirmDoc('transfer', id)
-      message.success(t('mobile.putaway.done'))
+      // 启用了出入库审批时返回 true：已提交审批，库存还没有变动
+      const approving = await confirmDoc('transfer', id)
+      message.success(t(approving ? 'mobile.putaway.approving' : 'mobile.putaway.done'))
     } else {
       message.success(t('mobile.putaway.pending'))
     }

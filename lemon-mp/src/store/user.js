@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { getInfo } from '@/api/auth'
 import { getToken, removeToken } from '@/utils/auth'
+import { onSessionExpired } from '@/utils/request'
 import { clearDict } from './dict'
 import { clearBizRules } from './bizRules'
 
@@ -23,7 +24,10 @@ let loading = null
  */
 export function ensureUser() {
   if (userState.loaded || !getToken()) return Promise.resolve()
-  loading ||= loadUser().finally(() => (loading = null))
+  if (!loading) {
+    const p = loadUser().finally(() => loading === p && (loading = null))
+    loading = p
+  }
   return loading.then(
     () => {},
     () => {}
@@ -31,17 +35,23 @@ export function ensureUser() {
 }
 
 export async function loadUser() {
+  const token = getToken()
   const info = await getInfo()
+  // 等待期间已退出或换了账号，旧会话的用户信息不再使用
+  if (token !== getToken()) return info
   Object.assign(userState, { loaded: true, user: info.user, roles: info.roles || [], perms: info.perms || [], tenantName: info.tenantName })
   return info
 }
 
+/** 结束会话（退出、登录过期、重新登录前）：清空令牌、用户、字典、业务参数 */
 export function resetUser() {
   removeToken()
+  loading = null
   clearDict()
   clearBizRules()
   Object.assign(userState, { loaded: false, user: null, roles: [], perms: [], tenantName: null })
 }
+onSessionExpired(resetUser)
 
 /** 有任一权限即可；不传时为 true。读取的是响应式状态，在 computed / 模板中使用时用户信息加载后会自动更新 */
 export function hasPerm(perm) {

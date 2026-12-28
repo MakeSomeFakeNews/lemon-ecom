@@ -17,20 +17,25 @@ export function usePaged(fetcher, size = 20) {
     loaded: false
   })
 
+  // 请求序号：切换筛选条件、刷新后，之前的请求（含触底加载）晚返回时丢弃
+  let seq = 0
+
   async function fetch(page) {
+    const current = ++seq
     state.status = 'loading'
     try {
       const res = await fetcher({ current: page, size })
+      if (current !== seq) return
       const records = res?.records || []
       state.list = page === 1 ? records : state.list.concat(records)
       state.total = res?.total ?? state.list.length
       state.current = page
       state.status = state.list.length >= state.total || records.length < size ? 'noMore' : 'more'
     } catch (e) {
-      state.status = 'more'
+      if (current === seq) state.status = 'more'
       throw e
     } finally {
-      state.loaded = true
+      if (current === seq) state.loaded = true
     }
   }
 

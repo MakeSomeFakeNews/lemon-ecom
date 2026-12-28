@@ -316,6 +316,7 @@ export default {
     kindSuccess: '{kind} completed',
     // Drafts (business rule "Save trade documents as drafts first")
     saveDraft: 'Save Draft',
+    pricing: 'Prices are still loading, please submit again in a moment',
     post: 'Post',
     draftSaved: 'Draft saved; stock moves only after posting',
     editDraft: 'Edit {kind} Draft {no}',

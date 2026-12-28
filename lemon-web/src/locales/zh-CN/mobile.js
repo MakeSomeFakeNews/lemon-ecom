@@ -57,6 +57,7 @@ export default {
     noSuggestion: '没有可推荐的库位',
     fillMoves: '请填写上架数量和目标库位',
     done: '已上架',
+    approving: '已提交审批，审批通过后上架生效',
     pending: '已生成调拨单，等待确认'
   },
   check: {
@@ -69,6 +70,7 @@ export default {
     gain: '盘盈',
     actual: '实盘',
     actualScan: '实盘 {n}，扫描序列号：',
+    zero: '盘点为 0',
     diff: '差异行',
     save: '保存实盘',
     locationLines: '库位 {code}，{n} 行',

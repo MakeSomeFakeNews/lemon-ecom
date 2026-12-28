@@ -313,28 +313,44 @@ function applyMaterial(row, m) {
     batchEnabled: m.batchEnabled,
     serialEnabled: m.serialEnabled,
     priceAuto: true,
-    batchNo: undefined
+    batchNo: undefined,
+    // 上一个商品的单价、税率不能沿用
+    price: undefined,
+    priceSource: undefined,
+    taxRate: tax.fallback(props.form.invoiceKind)
   })
   clearSlot(row)
   fillPrices([row])
 }
 
-/** 按往来单位、日期带出默认价（只覆盖没有手工改过的单价） */
+/** 正在取价的请求数：取价完成前不能提交，避免按旧单价保存 */
+const pricing = ref(0)
+
+/** 按往来单位、日期带出默认价（只覆盖没有手工改过的单价）；没有默认价时清空之前自动带出的单价，由用户填写 */
 async function fillPrices(rows) {
   const targets = rows.filter((r) => r.materialId && r.priceAuto)
-  if (!targets.length || !props.form.partnerId) return
+  if (!targets.length) return
+  // 每行只采用最后一次查询的结果（连续换商品、改数量时）；没有往来单位时也作废之前的查询
+  const seqs = targets.map((r) => (r.priceSeq = (r.priceSeq || 0) + 1))
+  if (!props.form.partnerId) return
+  pricing.value++
   const list = await defaultPrices({
     kind: priceKind.value,
     partnerId: props.form.partnerId,
     materialIds: targets.map((r) => r.materialId),
     qtys: targets.map((r) => r.qty),
     date: props.form.bizDate
-  }).catch(() => [])
+  })
+    .catch(() => [])
+    .finally(() => pricing.value--)
   targets.forEach((r, i) => {
     // 默认价按行返回（与请求的物料一一对应，同一物料多行按各行数量匹配起订量）
     const p = list?.[i]?.materialId === r.materialId ? list[i] : undefined
-    if (!p || !r.priceAuto) return
-    if (p.price == null) return
+    if (!r.priceAuto || r.priceSeq !== seqs[i]) return
+    if (p?.price == null) {
+      if (r.priceSource) Object.assign(r, { price: undefined, priceSource: undefined })
+      return
+    }
     r.price = Number(p.price)
     // 选了发票类型时税率按发票类型，否则按价格来源的税率（没有时保持原税率）
     const rate = tax.sourceRate(props.form.invoiceKind, p.taxRate)
@@ -363,7 +379,7 @@ function pickPrice(price) {
   Object.assign(referenceRow, { price, priceAuto: false, priceSource: undefined })
 }
 
-defineExpose({ addRow, fillPrices })
+defineExpose({ addRow, fillPrices, pricing })
 </script>
 
 <style scoped>

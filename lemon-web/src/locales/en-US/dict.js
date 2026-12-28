@@ -1141,6 +1141,7 @@ export default {
   },
   // 海外仓出库单状态
   ecom_owh_outbound_status: {
+    'PUSHING': 'Pushing', // 推送中
     'FAILED': 'Push Failed', // 推送失败
     'PUSHED': 'Pushed', // 已推送
     'INTERCEPTING': 'Intercepting', // 截单中
@@ -1282,6 +1283,7 @@ export default {
   },
   // 自动化执行结果
   ecom_auto_result: {
+    'RUNNING': 'Running', // 执行中
     'SUCCESS': 'Success', // 成功
     'PARTIAL': 'Partial', // 部分成功
     'FAILED': 'Failed', // 失败

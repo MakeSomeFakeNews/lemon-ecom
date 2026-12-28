@@ -9,6 +9,8 @@ import { get } from '@/utils/request'
  *   bizRule('scm.directDoc.enabled', true)   // 未读取或读取失败时为默认值（与后端默认值一致）
  */
 const state = reactive({})
+/** 会话序号：清空后丢弃旧会话迟到的结果 */
+let session = 0
 
 /** 参数值的 JS 表示：true / false 转为布尔，其余保留字符串 */
 const parse = (v) => (v === 'true' ? true : v === 'false' ? false : v)
@@ -17,7 +19,9 @@ const parse = (v) => (v === 'true' ? true : v === 'false' ? false : v)
 export async function loadBizRules(keys) {
   const missing = keys.filter((k) => !(k in state))
   if (!missing.length) return
+  const current = session
   const values = await get('/system/biz-rule/values', { keys: missing }, { silent: true }).catch(() => null)
+  if (current !== session) return
   missing.forEach((k) => values && k in values && (state[k] = parse(values[k])))
 }
 
@@ -25,5 +29,6 @@ export async function loadBizRules(keys) {
 export const bizRule = (key, defaultValue) => (key in state ? state[key] : defaultValue)
 
 export function clearBizRules() {
+  session++
   Object.keys(state).forEach((k) => delete state[k])
 }

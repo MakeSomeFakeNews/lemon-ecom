@@ -222,6 +222,7 @@ export default {
     noSuggestion: 'No location to suggest',
     fillMoves: 'Enter qty and target location',
     done: 'Put away',
+    approving: 'Submitted for approval, stock moves once approved',
     pending: 'Transfer created',
     pickWarehouse: 'Choose a warehouse first',
     pickSource: 'Scan the source location (e.g. receiving), or choose it above',

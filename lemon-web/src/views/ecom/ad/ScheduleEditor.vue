@@ -62,10 +62,10 @@
     </a-spin>
     <template #footer>
       <div class="footer">
-        <a-button v-if="exists" v-perm="'ecom:ad:schedule'" danger :loading="saving" @click="remove">{{ $t('ecomAds.schedule.restore') }}</a-button>
+        <a-button v-if="exists" v-perm="'ecom:ad:schedule'" danger :loading="saving" :disabled="!ready" @click="remove">{{ $t('ecomAds.schedule.restore') }}</a-button>
         <span class="spacer" />
         <a-button @click="open = false">{{ $t('common.action.cancel') }}</a-button>
-        <a-button v-perm="'ecom:ad:schedule'" type="primary" :loading="saving" :disabled="!campaignId" @click="save">{{ $t('common.action.save') }}</a-button>
+        <a-button v-perm="'ecom:ad:schedule'" type="primary" :loading="saving" :disabled="!ready" @click="save">{{ $t('common.action.save') }}</a-button>
       </div>
     </template>
   </a-drawer>
@@ -75,6 +75,7 @@
 import { computed, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { deleteSchedule, getSchedule, pageCampaigns, saveSchedule } from '@/api/ecom/ads'
+import { useLatest } from '@/composables/useLatest'
 import { STATUS_DISABLED, STATUS_ENABLED } from '@/utils/constants'
 import { t } from '@/locales'
 
@@ -95,6 +96,10 @@ const enabled = ref(true)
 const minBid = ref()
 const maxBid = ref()
 const exists = ref(false)
+const latest = useLatest()
+/** 表单内容所属的活动：与选择的活动一致时才能保存、恢复 */
+const loadedId = ref()
+const ready = computed(() => !!campaignId.value && loadedId.value === campaignId.value)
 const fillValue = ref(1.2)
 const selection = ref(new Set())
 const dragging = ref(false)
@@ -106,14 +111,25 @@ function ones() {
   return Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 1))
 }
 
-async function show(id, storeId) {
-  open.value = true
-  selection.value = new Set()
-  fixedCampaign.value = !!id
-  campaignId.value = id || undefined
+/** 清空表单，作废进行中的读取 */
+function clear() {
+  latest.cancel()
+  loading.value = false
+  loadedId.value = undefined
   campaignName.value = ''
   factors.value = ones()
+  enabled.value = true
+  minBid.value = undefined
+  maxBid.value = undefined
   exists.value = false
+  selection.value = new Set()
+}
+
+async function show(id, storeId) {
+  open.value = true
+  clear()
+  fixedCampaign.value = !!id
+  campaignId.value = id || undefined
   if (!id) {
     const res = await pageCampaigns({ current: 1, size: 500, storeId })
     campaignOptions.value = (res?.records || []).map((c) => ({ value: c.id, label: `${c.name} · ${c.storeName}` }))
@@ -123,17 +139,21 @@ async function show(id, storeId) {
 }
 
 async function loadSchedule(id) {
+  clear()
+  const isCurrent = latest.begin()
   loading.value = true
   try {
     const s = await getSchedule(id)
+    if (!isCurrent()) return
     campaignName.value = s.campaignName || ''
     factors.value = (s.factors || ones()).map((r) => r.map(Number))
     enabled.value = s.id ? s.status === STATUS_ENABLED : true
     minBid.value = s.minBid == null ? undefined : Number(s.minBid)
     maxBid.value = s.maxBid == null ? undefined : Number(s.maxBid)
     exists.value = !!s.id
+    loadedId.value = id
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -180,9 +200,10 @@ function preset(key) {
 }
 
 async function save() {
+  if (!ready.value) return
   saving.value = true
   try {
-    const r = await saveSchedule(campaignId.value, {
+    const r = await saveSchedule(loadedId.value, {
       factors: factors.value,
       status: enabled.value ? STATUS_ENABLED : STATUS_DISABLED,
       minBid: minBid.value ?? null,
@@ -197,10 +218,11 @@ async function save() {
 }
 
 function remove() {
+  const id = loadedId.value
   Modal.confirm({
     title: t('ecomAds.schedule.confirmDelete'),
     onOk: async () => {
-      const r = await deleteSchedule(campaignId.value)
+      const r = await deleteSchedule(id)
       message.success(t('ecomAds.schedule.applied', { msg: r.message }))
       open.value = false
       emit('success')

@@ -1,6 +1,6 @@
 <template>
   <a-modal v-model:open="open" :title="$t('ecomDev.order.createTitle')" width="980px" :confirm-loading="creating" :ok-text="$t('ecomDev.order.create')"
-           :ok-button-props="{ disabled: !preview?.canOrder }" @ok="create">
+           :ok-button-props="{ disabled: !ready }" @ok="create">
     <a-form v-if="!fixedPo" layout="inline" class="po-select">
       <a-form-item :label="$t('ecomDev.order.po')">
         <RemoteSelect v-model:value="poId" :fetch="fetchPo" :to-label="poText" class="po" :placeholder="$t('ecomDev.order.poPh')"
@@ -80,6 +80,7 @@ import { ShopOutlined } from '@ant-design/icons-vue'
 import DictTag from '@/components/DictTag.vue'
 import RemoteSelect from '@/components/common/RemoteSelect.vue'
 import { createAli1688Order, listAli1688Account, previewAli1688Order } from '@/api/ecom/dev'
+import { useLatest } from '@/composables/useLatest'
 import { OrderStatus } from '@/constants/enums'
 import request from '@/utils/request'
 import { money, price, qty, symMoney } from '@/utils/number'
@@ -100,6 +101,10 @@ const accountId = ref()
 const accounts = ref([])
 const messageText = ref('')
 
+const latest = useLatest()
+/** 预览已加载、与当前选择的采购订单一致且可以下单 */
+const ready = computed(() => !loading.value && !!preview.value?.canOrder && preview.value.scmOrderId === poId.value)
+
 const accountOptions = computed(() =>
   accounts.value.filter((a) => a.authorized && a.status === 1).map((a) => ({ value: a.id, label: a.isDefault === 1 ? `${a.name} ★` : a.name }))
 )
@@ -118,22 +123,25 @@ const fetchPo = ({ keyword, current, size }) =>
 const poText = (o) => `${o.orderNo} ${o.partnerName || ''}`
 
 async function loadPreview() {
+  const isCurrent = latest.begin()
+  preview.value = undefined
   await Promise.resolve()
-  if (!poId.value) {
-    preview.value = undefined
-    return
-  }
-  loading.value = true
+  if (!isCurrent()) return
+  loading.value = !!poId.value
+  if (!poId.value) return
   try {
-    preview.value = await previewAli1688Order(poId.value)
+    const p = await previewAli1688Order(poId.value)
+    if (isCurrent()) preview.value = p
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 async function show(scmOrderId) {
   fixedPo.value = !!scmOrderId
   poId.value = scmOrderId
+  latest.cancel()
+  loading.value = false
   preview.value = undefined
   messageText.value = ''
   accountId.value = undefined
@@ -143,9 +151,10 @@ async function show(scmOrderId) {
 }
 
 async function create() {
+  if (!ready.value) return
   creating.value = true
   try {
-    const r = await createAli1688Order({ scmOrderId: poId.value, accountId: accountId.value ?? null, message: messageText.value || null })
+    const r = await createAli1688Order({ scmOrderId: preview.value.scmOrderId, accountId: accountId.value ?? null, message: messageText.value || null })
     open.value = false
     if (r.failures?.length) {
       Modal.warning({

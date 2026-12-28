@@ -111,7 +111,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -207,10 +207,25 @@ const emptyQuery = () => ({
   addressInvalid: false
 })
 const query = reactive(emptyQuery())
-// 从看板、首页待办跳转过来时带上处理状态 / 只看逾期（?localStatus=PENDING、?overdue=1）
+// 从看板、首页待办、物流追踪、订单标签跳转过来时带上筛选条件（?localStatus=PENDING、?overdue=1、?keyword=单号、?tagId=）
 const route = useRoute()
-const tab = ref(route.query.localStatus ? tabOfStatus(String(route.query.localStatus)) : 'pending')
-if (route.query.overdue === '1' || route.query.overdue === 'true') query.overdue = true
+const tab = ref('pending')
+const ROUTE_FILTERS = ['localStatus', 'overdue', 'tagId', 'keyword']
+/** 按地址参数重设筛选条件；没有指定处理状态时查全部状态，否则已发货等订单查不到 */
+function applyRoute() {
+  const q = route.query
+  if (!ROUTE_FILTERS.some((k) => q[k])) return false
+  Object.assign(query, emptyQuery(), {
+    keyword: q.keyword ? String(q.keyword) : undefined,
+    overdue: ['1', 'true'].includes(q.overdue),
+    tagId: Number(q.tagId) || undefined
+  })
+  tab.value = q.localStatus ? tabOfStatus(String(q.localStatus)) : 'all'
+  return true
+}
+/** 处理后去掉地址中的参数，再次从同一链接进入时仍会生效 */
+const clearRoute = () => router.replace({ query: { ...route.query, ...Object.fromEntries(ROUTE_FILTERS.map((k) => [k, undefined])) } })
+const routed = applyRoute()
 
 const baseParams = ({ range, overdue, country, urgency, addressInvalid, ...rest }) => ({
   ...rest,
@@ -274,8 +289,21 @@ function afterChange() {
   detail.value?.reload()
   selectedKeys.value = []
 }
-useRouteOpen({ id: (id) => detail.value.open(id), keyword: (kw) => (query.keyword = kw), reload: () => search() })
-onMounted(reload)
+useRouteOpen({ id: (id) => detail.value.open(id) })
+onMounted(() => {
+  reload()
+  if (routed) clearRoute()
+})
+// 页面已打开时再次跳转（只有参数变化）
+const pagePath = route.path
+watch(
+  () => ROUTE_FILTERS.map((k) => route.query[k]),
+  () => {
+    if (route.path !== pagePath || !applyRoute()) return
+    search()
+    clearRoute()
+  }
+)
 
 const { batchActions } = useOrderBatch({
   selectedKeys,

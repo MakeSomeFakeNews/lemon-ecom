@@ -66,6 +66,7 @@ import StepPlan from './StepPlan.vue'
 import StepTransport from './StepTransport.vue'
 import { cancelFbaPlan, getFbaPlan, reconcileFbaPlan, refreshFbaPlan } from '@/api/ecom/fbaInbound'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { FbaPlanOpStatus, FbaPlanStatus } from '@/constants/enums'
 import { findDict } from '@/utils/dict'
@@ -92,6 +93,7 @@ const detail = ref()
 const step = ref(0)
 const current = computed(() => (detail.value ? stepOf(detail.value) : 0))
 const busy = computed(() => acting.value || !!detail.value?.running)
+const latest = useLatest()
 let currentId
 let timer = null
 
@@ -127,6 +129,8 @@ const canReconcile = computed(() => can('submit') && !isDraft(detail.value) && d
 
 /** 采用最新的详情：状态推进时跳到新的步骤，处理中时继续定时查询 */
 function apply(d) {
+  // 等待期间已关闭或打开了另一个计划
+  if (!open.value || d.id !== currentId) return
   const from = detail.value ? stepOf(detail.value) : null
   const status = detail.value?.status
   detail.value = d
@@ -163,15 +167,18 @@ async function run(fn, successKey) {
 }
 
 async function load(id) {
+  const isCurrent = latest.begin()
   loading.value = true
   try {
-    apply(await getFbaPlan(id))
+    const d = await getFbaPlan(id)
+    if (isCurrent()) apply(d)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {
   currentId = id
+  clearTimeout(timer)
   detail.value = undefined
   open.value = true
   return load(id)
@@ -179,19 +186,21 @@ function show(id) {
 const reload = () => (open.value && currentId ? load(currentId) : undefined)
 function close() {
   open.value = false
+  latest.cancel()
+  loading.value = false
   clearTimeout(timer)
   emit('changed')
 }
 onBeforeUnmount(() => clearTimeout(timer))
 
-const reconcile = () => run(() => reconcileFbaPlan(currentId), 'ecomFbaInbound.wizard.reconciled').catch(() => {})
+const reconcile = () => run(() => reconcileFbaPlan(detail.value.id), 'ecomFbaInbound.wizard.reconciled').catch(() => {})
 function cancel() {
   const d = detail.value
   Modal.confirm({
     title: t('ecomFbaInbound.wizard.cancelConfirm', { no: d.planNo }),
     content: isDraft(d) ? '' : t('ecomFbaInbound.wizard.cancelContent'),
     okType: 'danger',
-    onOk: () => run(() => cancelFbaPlan(currentId))
+    onOk: () => run(() => cancelFbaPlan(d.id))
   })
 }
 

@@ -33,12 +33,13 @@ export function asPrefilled(fn) {
  * @param {Function} [options.fetch]    (record) => Promise<详情>，不传则直接使用表格行数据
  * @param {Function} options.create     (payload) => Promise
  * @param {Function} options.update     (id, payload) => Promise
+ * @param {Function} [options.beforeSubmit] (form) => boolean，提交前检查，返回 false 时不提交（自行提示原因）
  * @param {Function} [options.toPayload] (form) => 提交数据，默认去掉 id 和只读字段
  * @param {Function} [options.onSuccess] 保存成功后回调，一般用于刷新列表
  * @param {string|Function} [options.successMessage] 保存成功的提示，函数在保存成功后取值（同一表单有多种保存方式时用）
  */
 export function useFormDrawer(options) {
-  const { emptyForm, beforeOpen, fetch, create, update, toPayload, onSuccess, successMessage = t('common.msg.saveSuccess') } = options
+  const { emptyForm, beforeOpen, fetch, create, update, beforeSubmit, toPayload, onSuccess, successMessage = t('common.msg.saveSuccess') } = options
 
   const open = ref(false)
   const loading = ref(false)
@@ -86,6 +87,7 @@ export function useFormDrawer(options) {
 
   async function submit() {
     if (saving.value || loading.value) return
+    if (beforeSubmit?.(form.value) === false) return
     try {
       await formRef.value?.validate()
     } catch {

@@ -126,7 +126,7 @@ import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
 import { fillPutaway, locationRange, qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, loadUnits, ratioOf } from '../sale/lines'
+import { baseQty, basePrice, lineAmount, loadUnits, ratioOf, setBaseQty } from '../sale/lines'
 import { loadMaterials, partnerItems, useSheet } from '../components/useSheet'
 import { useInvoiceKind } from '../components/useInvoiceKind'
 import { saveModes, saveTrade } from '../tradeSave'
@@ -241,6 +241,8 @@ async function onScan(code) {
     return tip.show(t('wms.common.currentLocationN', { code: hit.location.code }))
   }
   if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
+  // 查询条码失败（断网等）时不能当作序列号录入
+  if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
   const row = activeRow.value
   if (row?.serialEnabled === 1) {
     if (rows.value.some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
@@ -260,7 +262,7 @@ async function onScan(code) {
 function addMaterial(m, ratio = 1, packUnit) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
-    if (m.serialEnabled !== 1) row.qty = qty4((Number(row.qty) || 0) + ratio / ratioOf(row))
+    if (m.serialEnabled !== 1) setBaseQty(row, baseQty(row) + ratio)
   } else {
     const pack = m.serialEnabled !== 1 && packUnit && packUnit !== m.unit && ratio !== 1
     row = {

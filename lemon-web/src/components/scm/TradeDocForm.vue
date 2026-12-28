@@ -77,7 +77,7 @@
         </a-checkbox>
       </a-form-item>
 
-      <TradeDocItems :kind="kind" :form="form" :direct="direct" :line-warehouse="lineWarehouse" />
+      <TradeDocItems ref="itemsRef" :kind="kind" :form="form" :direct="direct" :line-warehouse="lineWarehouse" />
 
       <!-- 运费：采购入库生成运费应付单；销售出库、退货的运费见 TradeFreight（issue #72、#73） -->
       <TradeFreight :kind="kind" :form="form" :purchase-freight-cost="bizRules['scm.purchaseFreight.cost']" />
@@ -189,8 +189,17 @@ async function saveDraft(id, data) {
   emit('success', { posted: posted() })
 }
 
+const itemsRef = ref()
+/** 正在带出单价时不能提交（此时看到的可能还是旧单价） */
+function checkPricing() {
+  if (!itemsRef.value?.pricing) return true
+  message.warning(t('scm.trade.pricing'))
+  return false
+}
+
 const drawer = useFormDrawer({
   emptyForm,
+  beforeSubmit: checkPricing,
   fetch: (record) => loadDraft(record.id),
   create: saveNew,
   update: saveDraft,

@@ -276,6 +276,8 @@ function changeCost(row, v) {
 
 function removeSerial(row, s) {
   row.serials = row.serials.filter((x) => x !== s)
+  // 撤销最后一个序列号后回到未盘点，盘零须点「盘点为 0」
+  if (!row.serials.length) row.actualQty = null
 }
 
 /** 保存的明细：没有录入数量的盘盈行不保存 */

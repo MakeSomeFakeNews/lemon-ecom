@@ -66,6 +66,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import DictTag from '@/components/DictTag.vue'
 import { getCsThreadOrder, linkCsThreadOrder } from '@/api/ecom/cs'
+import { useLatest } from '@/composables/useLatest'
 import { qty } from '@/utils/number'
 import { fcMoney } from '../order/order'
 
@@ -84,19 +85,34 @@ const linkNo = ref('')
 const order = computed(() => panel.value?.order)
 const recent = computed(() => (panel.value?.recentOrders || []).filter((o) => o.id !== order.value?.id))
 
+const latest = useLatest()
+/** 已加载订单信息的会话，与 threadId 不同时不能关联订单 */
+const loadedId = ref(null)
+
 async function load() {
+  const id = props.threadId
+  const isCurrent = latest.begin()
+  if (loadedId.value !== id) {
+    loadedId.value = null
+    panel.value = null
+    linkNo.value = ''
+  }
   loading.value = true
   try {
-    panel.value = await getCsThreadOrder(props.threadId)
+    const p = await getCsThreadOrder(id)
+    if (!isCurrent()) return
+    panel.value = p
+    loadedId.value = id
     linkNo.value = ''
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 watch(() => [props.threadId, props.refreshKey], load, { immediate: true })
 
 async function link() {
+  if (loadedId.value !== props.threadId) return
   linking.value = true
   try {
     await linkCsThreadOrder(props.threadId, linkNo.value?.trim() || null)

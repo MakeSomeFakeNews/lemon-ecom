@@ -141,6 +141,7 @@ import { useOwhPackages } from '@/components/ecom/owh/owhPackages'
 import McfModal from '../mcf/McfModal.vue'
 import McfPackageCell from '../mcf/McfPackageCell.vue'
 import { mcfOccupied, useMcfPackages } from '../mcf/mcfPackages'
+import { owhOccupied } from '../owh-outbound/owh'
 import { owhAllMappings } from '@/api/ecom/owh'
 import {
   cancelEcomPackage,
@@ -339,7 +340,7 @@ const rowActions = (record) => [
     label: t('ecomMcf.action'),
     icon: AmazonOutlined,
     perm: 'ecom:mcf:add',
-    show: record.status === EcomPackageStatus.WAIT_LABEL && !mcfOccupied(mcfMap.value[record.id]),
+    show: record.status === EcomPackageStatus.WAIT_LABEL && !mcfOccupied(mcfMap.value[record.id]) && !owhOccupied(owhMap.value[record.id]),
     more: true,
     onClick: () => mcfModal.value.open({ packageId: record.id })
   },

@@ -414,12 +414,13 @@ function refillAutoPrices() {
 }
 
 let rateSeq = 0
-/** 按订单日期带出记账汇率（可修改） */
+/** 按订单日期带出记账汇率（可修改）；先清空原汇率，没有维护时须手工填写 */
 async function refreshRate() {
-  if (!foreign.value) return
   const seq = ++rateSeq
+  if (!foreign.value) return
+  form.value.exchangeRate = undefined
   const rate = await fetchRate(form.value.currency, form.value.orderDate)
-  if (seq !== rateSeq || rate == null) return
+  if (seq !== rateSeq || rate == null || form.value.exchangeRate != null) return
   form.value.exchangeRate = rate
   refillAutoPrices()
 }
@@ -427,6 +428,7 @@ async function refreshRate() {
 async function onCurrencyChange(code) {
   form.value.currency = code
   if (!isForeign(code)) {
+    rateSeq++
     form.value.exchangeRate = 1
     refillAutoPrices()
     return
@@ -574,6 +576,9 @@ function applyMaterial(row, material) {
     materialName: material.name,
     unit: material.unit,
     serialEnabled: material.serialEnabled,
+    // 上一个商品的单价、税率不能沿用
+    unitPrice: undefined,
+    taxRate: tax.fallback(form.value.invoiceKind),
     // 扫辅助单位条码时直接选该单位
     unitName: material.scanUnit || null,
     unitRatio: material.scanUnit ? Number(material.scanRatio) || 1 : 1,

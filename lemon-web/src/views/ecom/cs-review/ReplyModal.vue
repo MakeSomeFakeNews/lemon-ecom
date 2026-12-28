@@ -106,7 +106,7 @@ async function submit() {
   try {
     if (kind.value === 'review') await replyCsReview(record.value.id, { content: content.value, recordOnly: recordOnly.value })
     else await replyCsFeedback(record.value.id, { content: content.value, recordOnly: true })
-    message.success(t('ecomCs.review.replied'))
+    message.success(t('ecomCs.review.replySaved'))
     open.value = false
     emit('success')
   } finally {

@@ -316,6 +316,7 @@ export default {
     kindSuccess: '{kind}成功',
     // 草稿（业务参数「进销存单据先存草稿」）
     saveDraft: '保存草稿',
+    pricing: '正在带出单价，请稍候再提交',
     post: '审核',
     draftSaved: '草稿已保存，审核后才出入库',
     editDraft: '修改{kind}草稿 {no}',

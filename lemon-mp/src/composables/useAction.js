@@ -4,7 +4,7 @@ import { t } from '@/locales'
  * 单条操作：确认 → 调接口 → 提示 → 回调
  *
  *   await runAction(() => approveTask(id, data), { confirm: '…', success: '…', then: reload })
- * 返回是否执行成功
+ * success 可以是函数，按执行结果返回提示。返回是否执行成功
  */
 export async function runAction(action, { confirm, success, then } = {}) {
   if (confirm) {
@@ -23,7 +23,7 @@ export async function runAction(action, { confirm, success, then } = {}) {
     uni.hideLoading()
   }
   // 带图标的提示只能显示约 7 个汉字，文字较长时不带图标
-  const title = success || t('common.success')
+  const title = (typeof success === 'function' ? success() : success) || t('common.success')
   uni.showToast({ title, icon: title.length > 7 ? 'none' : 'success' })
   if (then) await then()
   return true

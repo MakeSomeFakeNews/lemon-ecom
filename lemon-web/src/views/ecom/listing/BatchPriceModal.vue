@@ -1,11 +1,11 @@
 <template>
   <a-modal v-model:open="visible" :title="$t('ecomPublish.batch.title', { n: listings.length })" width="min(960px, 100vw)" :footer="null" destroy-on-close>
-    <a-form layout="inline" class="form">
+    <a-form layout="inline" class="form" :disabled="applying">
       <a-form-item :label="$t('ecomPublish.batch.changeType')">
-        <a-radio-group v-model:value="form.changeType" :options="typeOptions" @change="reset" />
+        <a-radio-group v-model:value="form.changeType" :options="typeOptions" />
       </a-form-item>
       <a-form-item :label="$t('ecomPublish.batch.mode')">
-        <a-select v-model:value="form.mode" :options="modeOptions" class="mode" @change="reset" />
+        <a-select v-model:value="form.mode" :options="modeOptions" class="mode" />
       </a-form-item>
       <a-form-item v-if="form.mode !== PriceAdjustMode.FORMULA" :label="$t('ecomPublish.batch.value')">
         <a-input-number v-model:value="form.value" :precision="form.changeType === PriceChangeType.STOCK ? 0 : 2" class="value"
@@ -25,8 +25,8 @@
     <a-alert v-if="form.changeType === PriceChangeType.STOCK" type="warning" show-icon class="hint"
              :message="form.lockStock ? $t('ecomPublish.batch.lockTip') : $t('ecomPublish.batch.noLockTip')" />
     <div class="actions">
-      <a-button :loading="previewing" @click="preview">{{ $t('ecomPublish.batch.preview') }}</a-button>
-      <a-button v-perm="'ecom:priceChange:add'" type="primary" :loading="applying" :disabled="!rows.length || applied" @click="apply">{{ $t('ecomPublish.batch.apply') }}</a-button>
+      <a-button :loading="previewing" :disabled="applying" @click="preview">{{ $t('ecomPublish.batch.preview') }}</a-button>
+      <a-button v-perm="'ecom:priceChange:add'" type="primary" :loading="applying" :disabled="!rows.length || applied || previewing" @click="apply">{{ $t('ecomPublish.batch.apply') }}</a-button>
       <span v-if="summary" class="summary">{{ summary }}</span>
     </div>
     <a-table row-key="listingId" size="small" :columns="columns" :data-source="rows" :pagination="{ pageSize: 10 }" :scroll="{ x: 860 }">
@@ -55,11 +55,12 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DictTag from '@/components/DictTag.vue'
 import { applyPriceChange, previewPriceChange, priceTemplateOptions } from '@/api/ecom/publish'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { PriceAdjustMode, PriceChangeType } from '@/constants/enums'
 import { toOptions } from '@/utils/dict'
 import { price, qty } from '@/utils/number'
@@ -80,6 +81,9 @@ const summary = ref('')
 const applied = ref(false)
 const previewing = ref(false)
 const applying = ref(false)
+const latest = useLatest()
+/** 生成当前预览的参数，执行时原样提交；修改任何参数后作废，必须重新预览 */
+let previewed = null
 
 const typeOptions = computed(() => toOptions(dict.ecom_price_change_type))
 const modeOptions = computed(() => toOptions(dict.ecom_price_adjust_mode).filter((o) => form.value.changeType === PriceChangeType.PRICE || o.value !== PriceAdjustMode.FORMULA))
@@ -99,7 +103,11 @@ async function open(list) {
   visible.value = true
   priceTemplates.value = (await priceTemplateOptions()) || []
 }
+watch(form, reset, { deep: true })
 function reset() {
+  latest.cancel()
+  previewed = null
+  previewing.value = false
   rows.value = []
   summary.value = ''
   applied.value = false
@@ -107,23 +115,33 @@ function reset() {
 const payload = () => ({ ...form.value, listingIds: listings.value.map((l) => l.id) })
 
 async function preview() {
+  const data = payload()
+  const isCurrent = latest.begin()
   previewing.value = true
   try {
-    const r = await previewPriceChange(payload())
+    const r = await previewPriceChange(data)
+    if (!isCurrent()) return
+    previewed = data
     rows.value = r.rows
     applied.value = false
     summary.value = r.failed ? t('ecomPublish.batch.invalidN', { n: r.failed }) : ''
   } finally {
-    previewing.value = false
+    if (isCurrent()) previewing.value = false
   }
 }
 async function apply() {
+  if (!previewed || applied.value) return
+  // 带上预览的新值，后端重新计算后不一致的商品不修改
+  const expected = Object.fromEntries(rows.value.map((r) => [r.listingId, r.newValue]))
+  const isCurrent = latest.begin()
   applying.value = true
   try {
-    const r = await applyPriceChange(payload())
-    rows.value = r.rows
-    applied.value = true
-    summary.value = t('ecomPublish.batch.result', { ok: r.succeeded, failed: r.failed, local: r.local, batch: r.batchNo })
+    const r = await applyPriceChange({ ...previewed, expected })
+    if (isCurrent()) {
+      rows.value = r.rows
+      applied.value = true
+      summary.value = t('ecomPublish.batch.result', { ok: r.succeeded, failed: r.failed, local: r.local, batch: r.batchNo })
+    }
     emit('success')
   } finally {
     applying.value = false

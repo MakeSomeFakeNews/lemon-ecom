@@ -85,7 +85,7 @@ const columns = [
 ]
 
 const query = reactive({ username: undefined })
-const { list, loading, pagination, selectedKeys, load, search, onTableChange } = useTable((params) => props.fetcher(params), query)
+const { list, loading, pagination, selectedKeys, load, search, onTableChange } = useTable((params) => props.fetcher(params), query, { keepSelection: true })
 
 // 跨页选择时记住选中行的数据，确定时一并返回
 const rowCache = new Map()

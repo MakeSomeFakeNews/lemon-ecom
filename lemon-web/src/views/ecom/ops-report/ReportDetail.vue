@@ -97,6 +97,7 @@ import {
 import SubPage from '@/components/SubPage.vue'
 import DictTag from '@/components/DictTag.vue'
 import { getOpsReport, pushOpsReport } from '@/api/ecom/assistant'
+import { useLatest } from '@/composables/useLatest'
 import { useDict } from '@/composables/useDict'
 import { money, num } from '@/utils/number'
 import { change, pct, signedPct, trendClass } from './report'
@@ -116,6 +117,7 @@ const pushing = ref(false)
 const report = ref()
 const content = ref()
 const tab = ref('stores')
+const latest = useLatest()
 let currentId
 
 const title = computed(() => (report.value ? t('ecomAsst.detail.title', { date: report.value.reportDate }) : ''))
@@ -139,13 +141,15 @@ const hlIcon = (level) => ({ GOOD: CheckCircleOutlined, BAD: CloseCircleOutlined
 
 async function load(id) {
   currentId = id
+  const isCurrent = latest.begin()
   loading.value = true
   try {
     const d = await getOpsReport(id)
+    if (!isCurrent()) return
     report.value = d.report
     content.value = d.content
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -165,7 +169,7 @@ async function reload() {
 async function push() {
   pushing.value = true
   try {
-    const n = await pushOpsReport(currentId)
+    const n = await pushOpsReport(report.value.id)
     message.success(t('ecomAsst.report.pushDone', { n }))
     await reload()
   } finally {

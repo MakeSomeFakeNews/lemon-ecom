@@ -134,7 +134,7 @@ const { t } = useI18n()
 const router = useRouter()
 const dict = useDict('ecom_owh_outbound_status')
 const PENDING = 'PENDING'
-const STATUS_TABS = [OwhOutboundStatus.FAILED, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND, OwhOutboundStatus.SHIPPED, OwhOutboundStatus.CANCELLED]
+const STATUS_TABS = [OwhOutboundStatus.PUSHING, OwhOutboundStatus.FAILED, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND, OwhOutboundStatus.SHIPPED, OwhOutboundStatus.CANCELLED]
 const TABS = computed(() => [
   { key: PENDING, label: t('ecomOwh.outbound.tabPending') },
   ...STATUS_TABS.map((s) => ({ key: s, label: findDict(dict.ecom_owh_outbound_status, s)?.label || s })),

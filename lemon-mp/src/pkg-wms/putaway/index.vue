@@ -253,6 +253,7 @@ async function submit() {
   rows.value.forEach((r) => setQty(r, r.qty))
   if (!moves.value.length) return uni.showToast({ title: t('wms.putaway.fillMoves'), icon: 'none' })
   const canConfirm = hasPerm('wms:transfer:confirm')
+  let approving = false
   saving.value = true
   try {
     await runAction(
@@ -267,9 +268,10 @@ async function submit() {
             serialNos: r.serialEnabled === 1 ? r.serials.join(',') : null
           }))
         })
-        if (canConfirm) await confirmDoc('transfer', id)
+        // 启用了出入库审批时返回 true：已提交审批，库存还没有变动
+        if (canConfirm) approving = (await confirmDoc('transfer', id)) === true
       },
-      { success: canConfirm ? t('wms.putaway.done') : t('wms.putaway.pending'), then: () => ((tip.text = ''), loadStock()) }
+      { success: () => t(!canConfirm ? 'wms.putaway.pending' : approving ? 'wms.putaway.approving' : 'wms.putaway.done'), then: () => ((tip.text = ''), loadStock()) }
     )
   } finally {
     saving.value = false

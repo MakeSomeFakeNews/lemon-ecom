@@ -50,7 +50,7 @@
         {{ $t('fin.settlementForm.settledTotal') }} <b class="total">{{ foreign ? settleCurrency + ' ' : '¥' }}{{ formatMoney(total) }}</b>
         <template v-if="advanceTotal"> · {{ conf.advanceOffsetLabel }} <b>{{ foreign ? settleCurrency + ' ' : '¥' }}{{ formatMoney(advanceTotal) }}</b> · {{ conf.paidLabel }} <b>{{ foreign ? settleCurrency + ' ' : '¥' }}{{ formatMoney(cash) }}</b></template>
         <template v-if="discountTotal"> · {{ $t('fin.settlementForm.discountTotal') }} <b>{{ foreign ? settleCurrency + ' ' : '¥' }}{{ formatMoney(discountTotal) }}</b></template>
-        <template v-if="foreign"> · {{ conf.foreignTotal(settleCurrency, formatMoney(total)) }} <b>{{ symMoney(baseTotal) }}</b></template>
+        <template v-if="foreign"> · {{ conf.foreignTotal(settleCurrency, formatMoney(cash)) }} <b>{{ symMoney(baseTotal) }}</b></template>
       </span>
     </div>
     <a-alert v-if="cash < 0" type="error" show-icon class="block" :message="$t('fin.settlementForm.advanceTooMuch', { amount: formatMoney(-cash) })" />
@@ -149,6 +149,7 @@ import SettlementAdvances from './SettlementAdvances.vue'
 import SourceDocLink from '@/components/common/SourceDocLink.vue'
 import { addSettlement, getSettlement, settlementAdvances, unsettledBills, updateSettlement } from '@/api/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useBizRules } from '@/composables/useBizRules'
 import { toOptions } from '@/utils/dict'
 import { nz, round2, symMoney } from '@/utils/number'
@@ -241,15 +242,17 @@ const foreign = computed(() => isForeign(settleCurrency.value))
 /** 已勾选了其他币种的单据时不能再勾选 */
 const blocked = (b) => checkedBills.value.length > 0 && curOf(b) !== settleCurrency.value
 const exchangeRate = ref()
-/** 实收 / 实付本位币 = 原币合计 × 汇率 */
-const baseTotal = computed(() => round2(total.value * (Number(exchangeRate.value) || 0)))
+/** 实收 / 实付本位币 = 实收实付原币（已扣除冲抵的预收预付）× 汇率，与后端一致 */
+const baseTotal = computed(() => round2(cash.value * (Number(exchangeRate.value) || 0)))
 
-let rateSeq = 0
+const latestRate = useLatest()
+/** 带出收付款日期的记账汇率；币种、日期变化后原汇率作废，未维护时手工填写 */
 async function refreshRate() {
+  const isCurrent = latestRate.begin()
+  exchangeRate.value = undefined
   if (!isForeign(settleCurrency.value)) return
-  const seq = ++rateSeq
   const rate = await fetchRate(settleCurrency.value, form.value.settleDate)
-  if (seq === rateSeq && rate != null) exchangeRate.value = rate
+  if (isCurrent() && rate != null && exchangeRate.value == null) exchangeRate.value = rate
 }
 let keepRate = false
 watch(settleCurrency, (c, old) => {
@@ -259,7 +262,6 @@ watch(settleCurrency, (c, old) => {
     keepRate = false
     return
   }
-  exchangeRate.value = undefined
   refreshRate()
 })
 watch(settleCurrency, () => {
@@ -271,6 +273,7 @@ watch(settleCurrency, () => {
 })
 
 function reset() {
+  latestRate.cancel()
   bills.value = []
   checked.value = []
   advances.value = []

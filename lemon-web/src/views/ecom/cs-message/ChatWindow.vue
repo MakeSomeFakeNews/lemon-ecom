@@ -101,6 +101,9 @@
           </div>
         </div>
       </div>
+      <a-empty v-else-if="!loading" class="load-failed" :description="$t('ecomCs.message.loadFailed')">
+        <a-button @click="load(true)">{{ $t('common.action.refresh') }}</a-button>
+      </a-empty>
       <ThreadEditModal ref="editModal" @success="afterChange" />
     </a-spin>
   </div>
@@ -118,6 +121,7 @@ import { useEcomAi } from '@/components/ecom/ai/useEcomAi'
 import { draftThreadReply, translateCsText } from '@/api/ecom/aiText'
 import { closeCsThread, getCsThread, readCsThread, reopenCsThread, replyCsThread, resendCsMessage } from '@/api/ecom/cs'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { CsDirection, CsSendStatus, CsThreadStatus } from '@/constants/enums'
 import ThreadEditModal from './ThreadEditModal.vue'
@@ -150,25 +154,35 @@ const sending = ref(false)
 const scroller = ref()
 const editModal = ref()
 
+const latest = useLatest()
+/** 会话是否仍是当前显示的（等待接口期间可能已切换） */
+const showing = (id) => id === props.threadId && thread.value?.id === id
+
 async function load(markRead = false) {
+  const id = props.threadId
+  const isCurrent = latest.begin()
   loading.value = true
   try {
-    detail.value = await getCsThread(props.threadId)
+    const d = await getCsThread(id)
+    if (!isCurrent()) return
+    detail.value = d
     recordOnly.value = !detail.value.canSend
     await nextTick()
     if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
-    if (markRead && thread.value.unread > 0) {
-      await readCsThread(props.threadId)
+    if (isCurrent() && markRead && d.thread.unread > 0) {
+      await readCsThread(id)
       emit('changed')
     }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 watch(
   () => props.threadId,
   () => {
+    // 先清空上一个会话：加载完成前（或加载失败）不显示旧会话，也不能回复
+    detail.value = null
     content.value = ''
     templateId.value = null
     Object.keys(translations).forEach((k) => delete translations[k])
@@ -184,8 +198,9 @@ function applyTemplate({ templateId: id, content: text }) {
 
 /** AI 草拟回复（默认用买家的语言，可指定语言、补充要求），结果放入回复框由人工确认 */
 async function draft(params) {
-  const r = await draftThreadReply(props.threadId, params)
-  return r?.text
+  const { id } = thread.value
+  const r = await draftThreadReply(id, params)
+  return showing(id) ? r?.text : null
 }
 function applyDraft(text) {
   templateId.value = null
@@ -198,8 +213,9 @@ async function toBuyer() {
     message.warning(t('ecomFix.ai.contentFirst'))
     return null
   }
-  const r = await translateCsText({ text: content.value, threadId: props.threadId })
-  return r?.text
+  const { id } = thread.value
+  const r = await translateCsText({ text: content.value, threadId: id })
+  return showing(id) ? r?.text : null
 }
 const hideTranslation = (m) => delete translations[m.id]
 /** 买家消息译成界面语言 */
@@ -223,12 +239,17 @@ function onKeydown(e) {
 }
 
 async function send() {
-  if (!content.value.trim() || sending.value) return
+  // 发送目标为已加载并显示的会话
+  const id = thread.value?.id
+  if (!content.value.trim() || sending.value || !showing(id)) return
+  const recorded = recordOnly.value
   sending.value = true
   try {
-    const m = await replyCsThread(props.threadId, { content: content.value, templateId: templateId.value, recordOnly: recordOnly.value })
+    const m = await replyCsThread(id, { content: content.value, templateId: templateId.value, recordOnly: recorded })
     if (m.sendStatus === CsSendStatus.FAILED) message.error(t('ecomCs.message.sendFailed', { msg: m.errorMessage || '' }))
-    else message.success(recordOnly.value ? t('ecomCs.message.recordedOk') : t('ecomCs.message.sent'))
+    else message.success(recorded ? t('ecomCs.message.recordedOk') : t('ecomCs.message.sent'))
+    // 发送期间切换了会话：不清空新会话的输入
+    if (!showing(id)) return emit('changed')
     content.value = ''
     templateId.value = null
     await afterChange()
@@ -274,6 +295,9 @@ const fileName = (url) => url.split('?')[0].split('/').pop() || url
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+.load-failed {
+  padding-top: 120px;
 }
 .chat-head {
   padding: 12px 16px;

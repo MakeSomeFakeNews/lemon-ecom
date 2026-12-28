@@ -5,6 +5,7 @@ import { availableQty, locationText, qty4 } from '../mobile'
 
 /**
  * 快速开单的明细行（与 Web 端 OrderForm 的辅助单位处理一致）：
+ * row.exact 记录折算前的基本单位数量：按包装单位显示的数量有舍入（13 件 = 1.0833 箱），提交、累加、换单位都以它为准。
  * 行上的 qty / price 是所选单位（unitName，空为基本单位）的数量和含税单价，提交、默认价、促销、库存比较都折算为基本单位
  * （基本数量 = qty × 换算率，基本单价 = price ÷ 换算率）。序列号物料只按基本单位录入（数量 = 序列号个数）
  */
@@ -12,8 +13,19 @@ import { availableQty, locationText, qty4 } from '../mobile'
 /** 所选单位的换算率，基本单位为 1 */
 export const ratioOf = (row) => (row.unitName ? Number(row.unitRatio) || 1 : 1)
 
-/** 基本单位数量 */
-export const baseQty = (row) => qty4((Number(row.qty) || 0) * ratioOf(row))
+/** 基本单位数量；qty 是由基本数量折算来的且没有再改过时，直接取原来的基本数量，不经过舍入 */
+export function baseQty(row) {
+  const ratio = ratioOf(row)
+  const e = row.exact
+  return e && e.qty === row.qty && e.ratio === ratio ? e.base : qty4((Number(row.qty) || 0) * ratio)
+}
+
+/** 按基本单位数量设置本行数量（扫码累加、步进、换单位） */
+export function setBaseQty(row, base) {
+  const ratio = ratioOf(row)
+  row.qty = qty4(base / ratio)
+  row.exact = { qty: row.qty, ratio, base: qty4(base) }
+}
 
 /** 基本单位含税单价（四位小数，与后端保存的单价一致） */
 export const basePrice = (row) => (row.price == null ? null : qty4(Number(row.price) / ratioOf(row)))
@@ -35,7 +47,7 @@ export function changeUnit(row, unit) {
   const price = basePrice(row)
   row.unitName = unit?.unit || null
   row.unitRatio = unit?.unit ? Number(unit.ratio) || 1 : 1
-  row.qty = qty4(base / row.unitRatio)
+  setBaseQty(row, base)
   if (price != null) row.price = qty4(price * row.unitRatio)
 }
 

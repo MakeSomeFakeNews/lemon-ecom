@@ -32,6 +32,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import { getOwhTransfer, receiveOwhTransfer } from '@/api/ecom/owh'
+import { useLatest } from '@/composables/useLatest'
 import { qty } from '@/utils/number'
 
 /** 调入本地仓的在途调拨确认收货：逐物料填写实收（默认等于调拨数量），不一致的记为收货差异（短少差异出库待处理）。open(record) */
@@ -51,11 +52,16 @@ const columns = [
 ]
 const hasDiff = computed(() => lines.value.some((l) => Number(l.actual) !== Number(l.qty)))
 
+const latest = useLatest()
 async function open(r) {
+  const isCurrent = latest.begin()
+  visible.value = false
+  const d = await getOwhTransfer(r.id)
+  if (!isCurrent()) return
+  // 单据与明细一起设置，保证签收的数量属于这张单
   record.value = r
   date.value = dayjs().format('YYYY-MM-DD')
   reason.value = ''
-  const d = await getOwhTransfer(r.id)
   lines.value = (d.items || []).map((i) => ({ materialId: i.materialId, materialCode: i.materialCode, materialName: i.materialName, qty: Number(i.qty), actual: Number(i.qty) }))
   visible.value = true
 }

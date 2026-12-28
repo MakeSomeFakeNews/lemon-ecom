@@ -62,14 +62,18 @@ export async function writeWorkbook(name, sheets) {
   saveBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${name}_${stamp()}.xlsx`)
 }
 
-const cellText = (v) => {
+/** 单元格的文字；日期单元格为 yyyy-MM-dd，withTime 时为 yyyy-MM-dd HH:mm:ss */
+const cellText = (v, withTime = false) => {
   if (v === null || v === undefined) return undefined
   if (v instanceof Date) {
     const p = (n) => String(n).padStart(2, '0')
-    return `${v.getUTCFullYear()}-${p(v.getUTCMonth() + 1)}-${p(v.getUTCDate())}`
+    // Excel 的时间是一天的小数，换算后可能差几毫秒，按秒取整
+    const d = withTime ? new Date(Math.round(v.getTime() / 1000) * 1000) : v
+    const date = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`
+    return withTime ? `${date} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}` : date
   }
   if (typeof v === 'object') {
-    if ('result' in v) return cellText(v.result)
+    if ('result' in v) return cellText(v.result, withTime)
     if ('text' in v) return String(v.text).trim()
     if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join('').trim()
     return undefined
@@ -81,7 +85,7 @@ const cellText = (v) => {
 /**
  * 读取 xlsx 第一个工作表：第一行为表头，按表头名称对应字段
  * @param {File} file
- * @param {{title: string, key: string}[]} columns
+ * @param {{title: string, key: string, type?: string}[]} columns type 为 datetime 的列保留日期单元格的时分秒
  * @param {Record<string, string>} [headerMap] 字段 → Excel 表头（表头与模板不一致时按此对应，见 AI 对应字段；不在其中的字段不读取）
  * @returns {Promise<{rowNum: number, [key: string]: string}[]>} 值均为去掉首尾空格的字符串，rowNum 为 Excel 行号
  */
@@ -107,7 +111,7 @@ export async function readExcel(file, columns, headerMap) {
     let empty = true
     columns.forEach((c) => {
       const col = titleOf(c) ? header[titleOf(c)] : undefined
-      const v = col ? cellText(row.getCell(col).value) : undefined
+      const v = col ? cellText(row.getCell(col).value, c.type === 'datetime') : undefined
       if (v !== undefined) {
         item[c.key] = v
         empty = false

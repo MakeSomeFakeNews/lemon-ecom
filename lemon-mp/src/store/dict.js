@@ -12,15 +12,15 @@ const pending = new Map()
 function load(type) {
   if (cache[type]) return Promise.resolve(cache[type])
   if (!pending.has(type)) {
-    pending.set(
-      type,
-      get(`/system/dict/data/type/${type}`, null, { silent: true })
-        .then((list) => {
-          cache[type] = (list || []).map((d) => ({ ...d, label: dictLabel(type, d.value, d.label) }))
-          return cache[type]
-        })
-        .finally(() => pending.delete(type))
-    )
+    const request = get(`/system/dict/data/type/${type}`, null, { silent: true })
+      .then((list) => {
+        const items = (list || []).map((d) => ({ ...d, label: dictLabel(type, d.value, d.label) }))
+        // 等待期间换了会话（clearDict）时不写入缓存
+        if (pending.get(type) === request) cache[type] = items
+        return items
+      })
+      .finally(() => pending.get(type) === request && pending.delete(type))
+    pending.set(type, request)
   }
   return pending.get(type)
 }
@@ -46,5 +46,6 @@ export function dictColor(list, value) {
 }
 
 export function clearDict() {
+  pending.clear()
   Object.keys(cache).forEach((k) => delete cache[k])
 }

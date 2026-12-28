@@ -205,6 +205,7 @@ import VoucherDetail from '@/components/fin/VoucherDetail.vue'
 import { addAdvance, applyAdvance, deleteAdvance, getAdvance, pageAdvance, unsettledBills } from '@/api/fin'
 import { sumWidth } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useTable } from '@/composables/useTable'
 import { toOptions } from '@/utils/dict'
 import { today } from '@/components/wms/wms'
@@ -280,12 +281,15 @@ function openCreate() {
     currency: BASE_CURRENCY, exchangeRate: undefined }
   createOpen.value = true
 }
-/** 外币：带出登记日期的记账汇率（未维护时手工填写） */
+const latestRate = useLatest()
+/** 外币：带出登记日期的记账汇率；币种、日期变化后原汇率作废，未维护时手工填写 */
 async function refreshRate() {
   const f = form.value
+  const isCurrent = latestRate.begin()
+  f.exchangeRate = undefined
   if (!isForeign(f.currency)) return
   const rate = await fetchRate(f.currency, f.advanceDate)
-  if (rate != null) f.exchangeRate = rate
+  if (isCurrent() && rate != null && f.exchangeRate == null) f.exchangeRate = rate
 }
 async function submit() {
   await formRef.value.validate()
