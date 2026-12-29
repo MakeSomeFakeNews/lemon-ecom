@@ -128,6 +128,7 @@ export default {
     secBasic: 'Basic info',
     secVariants: 'Variants, price & stock',
     publishTemplateExtra: 'Fills in category, attributes, logistics and policy defaults',
+    templateLoading: 'The template is still loading',
     saveAndPublish: 'Save & publish',
     switchConfirm: 'Unsaved changes to this store will be lost if you switch.',
     variantSummary: '{n} variant(s), total stock {qty}'

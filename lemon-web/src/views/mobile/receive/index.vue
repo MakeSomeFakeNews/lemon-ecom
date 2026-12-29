@@ -89,21 +89,28 @@ const rows = ref([])
 const activeRow = ref()
 const saving = ref(false)
 
+const latestOrder = useLatest()
+const latestSearch = useLatest()
+/** 查询和自动选单是同一次操作：之后又查询、点选了订单或已进入收货的，旧查询不再生效 */
 async function searchOrders(orderNo) {
+  const isCurrent = latestSearch.begin()
+  latestOrder.cancel()
   loading.value = true
   try {
     const res = await pageOrder('purchase', { orderNo: orderNo || undefined, current: 1, size: 50 })
+    if (!isCurrent()) return
     orders.value = res.records.filter((o) => [OrderStatus.APPROVED, OrderStatus.PARTIAL].includes(o.status))
     if (orderNo && orders.value.length === 1) selectOrder(orders.value[0].id)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(() => searchOrders())
 
-const latestOrder = useLatest()
 /** 连续点选时只采用最后选择的订单 */
 async function selectOrder(id) {
+  latestSearch.cancel()
+  loading.value = false
   const isCurrent = latestOrder.begin()
   const o = await getOrder('purchase', id)
   if (!isCurrent()) return

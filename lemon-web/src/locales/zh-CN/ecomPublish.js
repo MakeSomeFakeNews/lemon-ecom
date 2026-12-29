@@ -128,6 +128,7 @@ export default {
     secBasic: '基本信息',
     secVariants: '变体价格库存',
     publishTemplateExtra: '选择后带入类目、属性、物流与政策等默认值',
+    templateLoading: '刊登模板正在读取，请稍候',
     saveAndPublish: '保存并发布',
     switchConfirm: '当前店铺的修改尚未保存，切换后将丢失。',
     variantSummary: '共 {n} 个变体，库存合计 {qty}'

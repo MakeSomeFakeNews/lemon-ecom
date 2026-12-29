@@ -20,12 +20,19 @@ export function baseQty(row) {
   return e && e.qty === row.qty && e.ratio === ratio ? e.base : qty4((Number(row.qty) || 0) * ratio)
 }
 
-/** 按基本单位数量设置本行数量（扫码累加、步进、换单位） */
-export function setBaseQty(row, base) {
+/** 按包装录入的行混入了散件（或由基本单位换算而来）：数量以基本数量为准，换算率变化时不能按包装数重算；手工改过数量后不再算混合 */
+const isMixed = (row) => !!row.exact?.mixed && row.exact.qty === row.qty
+
+/** 按基本单位数量设置本行数量（扫码累加、步进、换单位）；mixed 为本次加入的不是所选包装的整数 */
+export function setBaseQty(row, base, mixed = false) {
   const ratio = ratioOf(row)
+  const kept = mixed || isMixed(row)
   row.qty = qty4(base / ratio)
-  row.exact = { qty: row.qty, ratio, base: qty4(base) }
+  row.exact = { qty: row.qty, ratio, base: qty4(base), mixed: kept }
 }
+
+/** 扫码累加：扫到的不是所选包装（散件、其他包装）时为混合录入 */
+export const addBaseQty = (row, n) => setBaseQty(row, baseQty(row) + n, n !== ratioOf(row))
 
 /** 基本单位含税单价（四位小数，与后端保存的单价一致） */
 export const basePrice = (row) => (row.price == null ? null : qty4(Number(row.price) / ratioOf(row)))
@@ -47,7 +54,7 @@ export function changeUnit(row, unit) {
   const price = basePrice(row)
   row.unitName = unit?.unit || null
   row.unitRatio = unit?.unit ? Number(unit.ratio) || 1 : 1
-  setBaseQty(row, base)
+  setBaseQty(row, base, true)
   if (price != null) row.price = qty4(price * row.unitRatio)
 }
 
@@ -59,7 +66,9 @@ const fetchUnits = async (materialId) =>
  *
  *   const units = useUnits()
  *   units.attach(row)                  // 加入商品后读取可选单位
- *   await units.changedRow(rows)       // 保存前：换算率已变的第一行（已按新换算率更新），没有时为 null；读取失败时抛错
+ *   await units.changedRow(rows)       // 保存前：换算率已变的第一行（已更新并弹窗列出全部变化，由用户核对后重新保存），没有时为 null；读取失败时抛错
+ *
+ * 整包装录入的行保留包装数、按新换算率计算；混合录入的行（13 件 = 1.0833 箱）保留精确的基本数量，改为按基本单位录入
  */
 export function useUnits() {
   /** 当前单位不在设置中时也保留，保存时由后端提示 */
@@ -83,18 +92,29 @@ export function useUnits() {
       uni.hideLoading()
     }
     let first = null
+    const notes = []
     used.forEach((row) => {
       const list = latest.get(row.materialId)
       const unit = list.find((u) => u.unit === row.unitName)
       row.units = withCurrent(row, list)
       if (!unit || unit.ratio === ratioOf(row)) return
-      // 按包装录入的数量不变，基本数量按新换算率；基本单价不变
       const price = basePrice(row)
-      row.unitRatio = unit.ratio
-      row.exact = null
-      if (price != null) row.price = qty4(price * unit.ratio)
+      const text = { name: row.materialName, unit: row.unitName, ratio: `${qty(unit.ratio)}${row.unit || ''}` }
+      if (isMixed(row)) {
+        // 不能用显示的包装数（有舍入）乘新换算率
+        const base = baseQty(row)
+        Object.assign(row, { unitName: null, unitRatio: 1, qty: base, exact: null, price })
+        notes.push(t('wms.sale.unitChangedMixed', { ...text, qty: `${qty(base)}${row.unit || ''}` }))
+      } else {
+        // 包装数不变，基本数量按新换算率；基本单价不变
+        row.unitRatio = unit.ratio
+        row.exact = null
+        if (price != null) row.price = qty4(price * unit.ratio)
+        notes.push(t('wms.sale.unitChangedPack', { ...text, n: qty(row.qty), qty: `${qty(baseQty(row))}${row.unit || ''}` }))
+      }
       first = first || row
     })
+    if (notes.length) uni.showModal({ title: t('wms.sale.unitChangedTitle'), content: notes.join('\n'), showCancel: false })
     return first
   }
 

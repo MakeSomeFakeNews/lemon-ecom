@@ -193,27 +193,35 @@ onLoad(() => {
   searchOrders()
 })
 
-/** 待入库的采购订单：已审核、部分入库（接口只能按一个状态查询，分两次取） */
+const latestOrder = useLatest()
+const latestSearch = useLatest()
+/**
+ * 待入库的采购订单：已审核、部分入库（接口只能按一个状态查询，分两次取）。
+ * 查询和自动选单是同一次操作：之后又查询、点选了订单或已进入收货的，旧查询不再生效
+ */
 async function searchOrders(no) {
+  const isCurrent = latestSearch.begin()
+  latestOrder.cancel()
   orderNo.value = no || ''
   try {
     const pages = await Promise.all(
       [OrderStatus.APPROVED, OrderStatus.PARTIAL].map((status) => pagePurchaseOrder({ orderNo: no || undefined, status, current: 1, size: 50 }))
     )
+    if (!isCurrent()) return
     orders.value = pages.flatMap((p) => p.records || []).sort((a, b) => b.id - a.id)
   } catch {
     // 错误已提示
     return
   } finally {
-    loaded.value = true
+    if (isCurrent()) loaded.value = true
   }
   if (no && orders.value.length === 1) await selectOrder(orders.value[0].id)
 }
 
-const latestOrder = useLatest()
 const latestLocations = useLatest()
 /** 连续点选时只采用最后选择的订单 */
 async function selectOrder(id) {
+  latestSearch.cancel()
   const isCurrent = latestOrder.begin()
   const o = await getPurchaseOrder(id).catch(() => null)
   if (!o || !isCurrent()) return

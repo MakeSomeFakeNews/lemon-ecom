@@ -49,6 +49,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
 import { OrderKind } from '@web/constants/enums'
 import { lookupReference } from '@/api/lookup'
+import { useLatest } from '@web/composables/useLatest'
 import { useTitle } from '@/composables/useTitle'
 import { price, qty } from '@/utils/format'
 
@@ -86,14 +87,18 @@ onLoad((q) => {
   load()
 })
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    data.value = (await lookupReference({ materialId: materialId.value, keyword: keyword.value.trim() || undefined }).catch(() => null)) || {}
+    const res = (await lookupReference({ materialId: materialId.value, keyword: keyword.value.trim() || undefined }).catch(() => null)) || {}
+    if (!isCurrent()) return
+    data.value = res
     const keys = tabs.value.map((o) => o.value)
     if (!keys.includes(tab.value)) tab.value = keys.includes(initialTab) ? initialTab : keys[0] || ''
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 </script>

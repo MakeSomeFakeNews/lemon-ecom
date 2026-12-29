@@ -97,7 +97,7 @@
 </template>
 
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLatest } from '@/composables/useLatest'
 import FormDrawer from '@/components/FormDrawer.vue'
@@ -159,10 +159,10 @@ const drawer = useFormDrawer({
 })
 const { formRef, form } = drawer
 
-/** 已读取的订单详情（含明细），按 ID 缓存 */
-const orderCache = new Map()
-/** 当前订单 */
-const order = computed(() => orderCache.get(form.value.orderId))
+/** 已读取的订单详情（含明细） */
+const loadedOrder = ref()
+/** 当前订单：与所选订单一致时才有 */
+const order = computed(() => (loadedOrder.value?.id === form.value.orderId ? loadedOrder.value : undefined))
 const isReturn = computed(() => form.value.returnType === ReturnType.RETURN_REFUND)
 const shippedPackages = computed(() => (order.value?.packages || []).filter((p) => p.status === EcomPackageStatus.SHIPPED))
 const selectedItems = (f) => f.items.filter((i) => f.selected.includes(i.orderItemId) && Number(i.qty) > 0)
@@ -194,15 +194,22 @@ const fetchOrdersByIds = (ids) => Promise.all(ids.map((id) => getEcomOrder(id)))
 
 /** 读取订单明细，默认全部勾选、退回全部数量、退款金额为该行商品金额 */
 const latestOrder = useLatest()
+/** 上一次选择的订单：换订单时重置随订单带出的内容 */
+let sourceId = null
 async function loadOrder(id) {
   if (!id) return
   const isCurrent = latestOrder.begin()
+  // 类型、原因、仓库（包括手工改过的）属于原订单，换订单后按新订单重新带出；首次选择时保留已填写的
+  if (sourceId != null && sourceId !== id) Object.assign(form.value, { returnType: undefined, reason: undefined, warehouseId: undefined })
+  sourceId = id
+  loadedOrder.value = undefined
+  form.value.refundAmount = undefined
   // 原订单的明细不能提交到新选的订单
   form.value.items = []
   form.value.selected = []
   const o = await getEcomOrder(id)
-  orderCache.set(id, o)
   if (!isCurrent()) return
+  loadedOrder.value = o
   if (form.value.orderId !== id) form.value.orderId = id
   form.value.items = (o.items || []).map((i) => ({
     orderItemId: i.id,
@@ -216,7 +223,6 @@ async function loadOrder(id) {
     packageId: undefined
   }))
   form.value.selected = form.value.items.map((i) => i.orderItemId)
-  form.value.refundAmount = undefined
   // 已出库 / 已发货的订单默认退货退款（退回出库仓库），否则仅退款
   const outbound = [EcomLocalStatus.OUTBOUND, EcomLocalStatus.SHIPPED, EcomLocalStatus.PARTIAL].includes(o.localStatus)
   if (!form.value.returnType) form.value.returnType = outbound ? ReturnType.RETURN_REFUND : ReturnType.REFUND_ONLY
@@ -242,6 +248,8 @@ function onTypeChange(v) {
 /** 新增：可带入订单 ID（从订单页跳转） */
 async function openCreate(defaults = {}) {
   latestOrder.cancel()
+  sourceId = null
+  loadedOrder.value = undefined
   await drawer.openCreate(defaults)
   if (defaults.orderId) await loadOrder(defaults.orderId)
 }

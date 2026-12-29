@@ -79,7 +79,7 @@
             <a-row :gutter="16">
               <a-col :xs="24" :sm="12">
                 <a-form-item :label="$t('ecomPublish.item.publishTemplate')" :extra="$t('ecomPublish.item.publishTemplateExtra')">
-                  <a-select v-model:value="form.publishTemplateId" allow-clear :options="templateOptions" @change="applyTemplate" />
+                  <a-select v-model:value="form.publishTemplateId" allow-clear :options="templateOptions" :loading="templateLoading" @change="applyTemplate" />
                 </a-form-item>
               </a-col>
               <a-col :xs="24" :sm="12">
@@ -228,6 +228,7 @@ const drawer = useFormDrawer({
   emptyForm,
   fetch: async (record) => {
     const isCurrent = latest.begin()
+    resetTemplate()
     const item = await getPublishItem(record.id)
     const draftId = item.draftId ?? record.draftId
     const [c, ts, ps, d] = await Promise.all([
@@ -238,6 +239,7 @@ const drawer = useFormDrawer({
     ])
     // 已经切换到另一个店铺：这次的数据由 useFormDrawer 丢弃
     if (!isCurrent()) return item
+    templateId = item.publishTemplateId ?? undefined
     caps.value = c
     templates.value = ts || []
     priceTemplates.value = ps || []
@@ -254,6 +256,8 @@ const drawer = useFormDrawer({
     }
   },
   update: updatePublishItem,
+  // 刊登模板还没有读取完时不能保存：模板 ID 与类目、运费等内容要一致
+  beforeSubmit: () => templateReady(),
   toPayload: itemPayload,
   onSuccess: () => emit('success')
 })
@@ -303,7 +307,7 @@ function switchTo(id) {
 
 /** 保存（留在工作台，便于继续编辑其他店铺）；publish 时保存后提交发布 */
 async function save(publish) {
-  if (saving.value) return
+  if (saving.value || !templateReady()) return
   try {
     await formRef.value?.validate()
   } catch {
@@ -312,6 +316,8 @@ async function save(publish) {
   if (publish && !(await beforePublish())) return
   saving.value = true
   try {
+    // 违禁词确认期间换了模板
+    if (!templateReady()) return
     const id = form.value.id
     await updatePublishItem(id, itemPayload(form.value))
     if (publish) {
@@ -328,25 +334,74 @@ async function save(publish) {
   }
 }
 
-/** 选择刊登模板：带入类目、属性（合并）、运费模板、退货政策、备货天数、配送方式、价格模板、其他参数 */
+// ---------------------------------------------------------------- 刊登模板
+const latestTemplate = useLatest()
+/** 正在读取所选模板，此时不能保存、发布 */
+const templateLoading = ref(false)
+/** 已带入内容的模板 ID：读取失败时恢复选择 */
+let templateId
+/** 上一个模板带入的内容，换模板时撤销没有手工改过的：{ fields: { 字段: [原值, 带入值] }, attributes, extra } */
+let applied = null
+
+function resetTemplate() {
+  latestTemplate.cancel()
+  templateLoading.value = false
+  templateId = undefined
+  applied = null
+}
+
+function templateReady() {
+  if (templateLoading.value) message.warning(t('ecomPublish.item.templateLoading'))
+  return !templateLoading.value
+}
+
+function undoTemplate(f) {
+  if (!applied) return
+  for (const [k, [from, to]] of Object.entries(applied.fields)) if (f[k] === to) f[k] = from
+  for (const k of ['attributes', 'extra']) f[k] = Object.fromEntries(Object.entries(f[k] || {}).filter(([n, v]) => applied[k][n] !== v))
+  applied = null
+}
+
+/** 选择刊登模板：带入类目、属性（合并）、运费模板、退货政策、备货天数、配送方式、价格模板、其他参数；只采用最后选择的模板，清空时保留已有内容 */
 async function applyTemplate(id) {
-  if (!id) return
+  const isCurrent = latestTemplate.begin()
   const f = form.value
-  const tpl = await getPublishTemplate(id)
-  // 读取期间切换了店铺
-  if (form.value !== f) return
-  if (tpl.categoryId) {
-    f.categoryId = tpl.categoryId
-    f.categoryName = tpl.categoryName
+  templateLoading.value = !!id
+  if (!id) {
+    templateId = undefined
+    return
   }
-  f.attributes = { ...(tpl.attributes || {}), ...(f.attributes || {}) }
-  f.extra = { ...(tpl.extra || {}), ...(f.extra || {}) }
-  f.shippingTemplate = tpl.shippingTemplate || f.shippingTemplate
-  f.returnPolicy = tpl.returnPolicy || f.returnPolicy
-  f.handlingDays = tpl.handlingDays ?? f.handlingDays
-  f.fulfillment = tpl.fulfillment || f.fulfillment
-  if (!f.brand && tpl.brand) f.brand = tpl.brand
-  if (tpl.priceTemplateId) f.priceTemplateId = tpl.priceTemplateId
+  let tpl
+  try {
+    tpl = await getPublishTemplate(id)
+  } catch (e) {
+    if (isCurrent()) f.publishTemplateId = templateId
+    throw e
+  } finally {
+    if (isCurrent()) templateLoading.value = false
+  }
+  // 读取期间换了模板或店铺
+  if (!isCurrent() || form.value !== f || f.publishTemplateId !== id) return
+  undoTemplate(f)
+  const done = { fields: {}, attributes: {}, extra: {} }
+  const set = (k, v) => {
+    done.fields[k] = [f[k], v]
+    f[k] = v
+  }
+  if (tpl.categoryId) {
+    set('categoryId', tpl.categoryId)
+    set('categoryName', tpl.categoryName)
+  }
+  for (const k of ['attributes', 'extra']) {
+    const own = f[k] || {}
+    done[k] = Object.fromEntries(Object.entries(tpl[k] || {}).filter(([n]) => !(n in own)))
+    f[k] = { ...(tpl[k] || {}), ...own }
+  }
+  for (const k of ['shippingTemplate', 'returnPolicy', 'fulfillment', 'priceTemplateId']) if (tpl[k]) set(k, tpl[k])
+  if (tpl.handlingDays != null) set('handlingDays', tpl.handlingDays)
+  if (!f.brand && tpl.brand) set('brand', tpl.brand)
+  applied = done
+  templateId = id
 }
 
 /** 外部修改了内容（如应用主内容）后重新加载 */

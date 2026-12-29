@@ -153,8 +153,8 @@
             </div>
           </template>
           <template v-else-if="column.key === 'amount'">
-            <div class="amount">{{ symbol }}{{ formatMoney(lineAmount(record.unitQty, record.unitPrice)) }}</div>
-            <div class="sub-text">{{ $t('scm.orderForm.taxValue', { amount: formatMoney(lineTax(lineAmount(record.unitQty, record.unitPrice), record.taxRate)) }) }}</div>
+            <div class="amount">{{ symbol }}{{ formatMoney(rowAmount(record)) }}</div>
+            <div class="sub-text">{{ $t('scm.orderForm.taxValue', { amount: formatMoney(lineTax(rowAmount(record), record.taxRate)) }) }}</div>
           </template>
           <template v-else-if="column.key === 'deliveryDate'">
             <a-date-picker v-model:value="record.deliveryDate" value-format="YYYY-MM-DD" :placeholder="$t('scm.orderForm.sameAsOrder')" class="full" />
@@ -263,13 +263,16 @@ const emptyForm = () => ({
 
 const toRow = (item) => {
   const unitRatio = item.unitName && Number(item.unitRatio) ? Number(item.unitRatio) : 1
+  const unitQty = item.qty != null ? qty4(Number(item.qty) / unitRatio) : undefined
   return {
     ...item,
     key: item.id ? `item-${item.id}` : rowKey(),
     materialLabel: item.materialCode ? `${item.materialCode} ${item.materialName}` : undefined,
     unitName: item.unitName || null,
     unitRatio,
-    unitQty: item.qty != null ? qty4(Number(item.qty) / unitRatio) : undefined,
+    unitQty,
+    // 折算前的基本数量：按包装显示有舍入（13 件 = 1.0833 箱），没有改过数量时按它提交
+    exact: unitQty != null ? { qty: unitQty, ratio: unitRatio, base: Number(item.qty) } : undefined,
     unitPrice: item.price != null ? qty4(Number(item.price) * unitRatio) : undefined,
     taxRate: item.taxRate != null ? Number(item.taxRate) : undefined,
     units: []
@@ -301,11 +304,24 @@ async function attachUnits(row) {
   const units = list.map((u) => ({ unit: u.unit, ratio: Number(u.ratio) }))
   if (row.unitName && !units.some((u) => u.unit === row.unitName)) units.push({ unit: row.unitName, ratio: row.unitRatio })
   row.units = units
+  // 已保存的行：包装换算后来改过时，基本数量和基本单价不变，按新换算率显示
+  const latest = row.id && row.unitName ? units.find((u) => u.unit === row.unitName) : null
+  if (latest && latest.ratio !== ratioOf(row) && row.unitQty != null) {
+    const base = baseQty(row)
+    const price = basePrice(row)
+    row.unitRatio = latest.ratio
+    row.unitQty = qty4(base / latest.ratio)
+    row.exact = { qty: row.unitQty, ratio: latest.ratio, base }
+    if (price != null) row.unitPrice = qty4(price * latest.ratio)
+  }
 }
 
 const ratioOf = (row) => (row.unitName ? Number(row.unitRatio) || 1 : 1)
+const isExact = (row) => !!row.exact && row.exact.qty === row.unitQty && row.exact.ratio === ratioOf(row)
 /** 基本单位数量 */
-const baseQty = (row) => (row.unitQty == null ? 0 : qty4(Number(row.unitQty) * ratioOf(row)))
+const baseQty = (row) => (row.unitQty == null ? 0 : isExact(row) ? row.exact.base : qty4(Number(row.unitQty) * ratioOf(row)))
+/** 行金额：由基本数量折算来的按基本数量计算，不受包装数舍入影响 */
+const rowAmount = (row) => (isExact(row) && row.unitPrice != null ? lineAmount(baseQty(row), basePrice(row)) : lineAmount(row.unitQty, row.unitPrice))
 /** 基本单位单价 */
 const basePrice = (row) => (row.unitPrice == null ? null : qty4(Number(row.unitPrice) / ratioOf(row)))
 
@@ -468,7 +484,7 @@ function onRateChange() {
 }
 
 const totalQty = computed(() => form.value.items.reduce((sum, i) => sum + baseQty(i), 0))
-const totalAmount = computed(() => form.value.items.reduce((sum, i) => sum + lineAmount(i.unitQty, i.unitPrice), 0))
+const totalAmount = computed(() => form.value.items.reduce((sum, i) => sum + rowAmount(i), 0))
 
 // 按规格录入：款式的规格矩阵中填写的各 SKU 数量逐行加入明细（单价按物料自动带出）
 const matrixOpen = ref(false)

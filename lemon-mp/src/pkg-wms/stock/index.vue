@@ -83,6 +83,7 @@ import { onLoad, onPullDownRefresh, onReachBottom } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
 import { materialByBarcode, pageStock, pageStockSummary } from '@/api/wms'
 import { useTitle } from '@/composables/useTitle'
+import { useLatest } from '@web/composables/useLatest'
 import { usePaged } from '@/composables/usePaged'
 import { vibrate } from '@/composables/useAction'
 import { money, price, qty, today } from '@/utils/format'
@@ -132,9 +133,12 @@ function reload() {
   return paged.refresh()
 }
 
-/** 先按条码 / 编码精确匹配物料，匹配不到时按编码、名称模糊查询 */
+const latestScan = useLatest()
+/** 先按条码 / 编码精确匹配物料，匹配不到时按编码、名称模糊查询；连续扫码、清除筛选时只采用最后一次 */
 async function onScan(code) {
+  const isCurrent = latestScan.begin()
   const hit = await materialByBarcode(code).catch(() => null)
+  if (!isCurrent()) return
   if (hit?.material) {
     materialId.value = hit.material.id
     keyword.value = ''
@@ -147,10 +151,11 @@ async function onScan(code) {
   }
   await reload()
   // 只有一个物料时直接展开明细
-  if (paged.list.length === 1) toggle(paged.list[0])
+  if (isCurrent() && paged.list.length === 1) toggle(paged.list[0])
 }
 
 function clearFilter() {
+  latestScan.cancel()
   materialId.value = null
   keyword.value = ''
   filterText.value = ''

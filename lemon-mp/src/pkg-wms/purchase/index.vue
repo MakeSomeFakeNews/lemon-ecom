@@ -125,8 +125,8 @@ import { useTitle } from '@/composables/useTitle'
 import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
-import { fillPutaway, locationRange, qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, ratioOf, setBaseQty, useUnits } from '../sale/lines'
+import { fillPutaway, locationRange, qty4, resolveScan, rowKey, useScanQueue, useScanTip } from '../mobile'
+import { addBaseQty, basePrice, baseQty, lineAmount, ratioOf, useUnits } from '../sale/lines'
 import { loadMaterials, partnerItems, useSheet } from '../components/useSheet'
 import { useInvoiceKind } from '../components/useInvoiceKind'
 import { saveModes, saveTrade } from '../tradeSave'
@@ -234,9 +234,13 @@ function selectSheet(item) {
 
 // ---------------------------------------------------------------- 明细
 /** 扫码：库位条码（设为当前库位）→ 物料条码 / 包装条码 → 当前序列号物料的序列号 → 按编码、名称搜索 */
-async function onScan(code) {
+const onScan = useScanQueue(async (code) => {
+  const scanRow = activeRow.value
+  const wh = warehouseId.value
   const hit = await resolveScan(code, locations.value)
   if (hit.type === 'location') {
+    // 查询期间换了仓库
+    if (warehouseId.value !== wh) return
     currentLocation.value = hit.location
     if (activeRow.value && !activeRow.value.locationId) activeRow.value.locationId = hit.location.id
     return tip.show(t('wms.common.currentLocationN', { code: hit.location.code }))
@@ -244,7 +248,8 @@ async function onScan(code) {
   if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
   // 查询条码失败（断网等）时不能当作序列号录入
   if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
-  const row = activeRow.value
+  // 查询期间选中了其他行：序列号仍属于扫码时的行
+  const row = scanRow && rows.value.includes(scanRow) ? scanRow : activeRow.value
   if (row?.serialEnabled === 1) {
     if (rows.value.some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
     row.serials.push(code)
@@ -257,13 +262,13 @@ async function onScan(code) {
   if (exact || list.length === 1) return addMaterial(exact || list[0], 1)
   if (!list.length) return tip.show(t('wms.common.unknownCode', { code }), false)
   sheet.open('material', code)
-}
+})
 
 /** 加入商品：已有该商品（且未分批次）时累加数量；扫包装条码新增的行默认按该包装单位录入 */
 function addMaterial(m, ratio = 1, packUnit) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
-    if (m.serialEnabled !== 1) setBaseQty(row, baseQty(row) + ratio)
+    if (m.serialEnabled !== 1) addBaseQty(row, ratio)
   } else {
     const pack = m.serialEnabled !== 1 && packUnit && packUnit !== m.unit && ratio !== 1
     row = {
@@ -347,7 +352,7 @@ async function submit(mode) {
   }
   saving.value = mode
   try {
-    // 开单期间包装换算可能被修改：核对后再保存，变了的行按新换算率显示，由用户确认数量
+    // 开单期间包装换算可能被修改：核对后再保存，变了的行弹窗列出，由用户核对数量后重新保存
     let changed
     try {
       changed = await units.changedRow(rows.value)
@@ -355,8 +360,8 @@ async function submit(mode) {
       return toast(t('wms.sale.unitCheckFailed'))
     }
     if (changed) {
-      fillPrices(rows.value)
-      return failRow(changed, t('wms.sale.unitChanged', { name: changed.materialName, unit: changed.unitName, ratio: `${qty(changed.unitRatio)}${changed.unit || ''}` }))
+      activeRow.value = changed
+      return fillPrices(rows.value)
     }
     await saveTrade(
       KIND,

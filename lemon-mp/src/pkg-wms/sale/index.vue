@@ -176,8 +176,8 @@ import { useTitle } from '@/composables/useTitle'
 import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
-import { qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, loadSlots, overStock, ratioOf, setBaseQty, useUnits } from './lines'
+import { qty4, resolveScan, rowKey, useScanQueue, useScanTip } from '../mobile'
+import { addBaseQty, basePrice, baseQty, lineAmount, loadSlots, overStock, ratioOf, useUnits } from './lines'
 import { useGiftRows } from './gifts'
 import { useFreight } from './freight'
 import SaleRow from './SaleRow.vue'
@@ -335,12 +335,14 @@ function selectSheet(item) {
 
 // ---------------------------------------------------------------- 明细
 /** 扫码：物料条码 / 包装条码（按换算比例累加）；序列号物料选中后扫描序列号；都不是时按编码、名称搜索 */
-async function onScan(code) {
+const onScan = useScanQueue(async (code) => {
+  const scanRow = activeRow.value
   const hit = await resolveScan(code)
   if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
   // 查询条码失败（断网等）时不能当作序列号录入
   if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
-  const row = activeRow.value
+  // 查询期间选中了其他行：序列号仍属于扫码时的行
+  const row = scanRow && allRows().includes(scanRow) ? scanRow : activeRow.value
   if (row?.serialEnabled === 1) {
     if (allRows().some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
     // 赠品的数量由促销决定，序列号不能超过赠品数量
@@ -358,7 +360,7 @@ async function onScan(code) {
   if (!list.length) return tip.show(t('wms.common.unknownCode', { code }), false)
   // 多个候选：打开搜索弹层选择
   sheet.open('material', code)
-}
+})
 
 /** 新的明细行（qty、price 为所选单位的数量、单价） */
 function newRow(m, extra) {
@@ -382,7 +384,7 @@ function addMaterial(m, ratio = 1, packUnit) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
     // 序列号物料的数量 = 扫描的序列号个数
-    if (m.serialEnabled !== 1) setBaseQty(row, baseQty(row) + ratio)
+    if (m.serialEnabled !== 1) addBaseQty(row, ratio)
   } else {
     const pack = m.serialEnabled !== 1 && packUnit && packUnit !== m.unit && ratio !== 1
     rows.value.push(newRow(m, pack ? { qty: 1, unitName: packUnit, unitRatio: ratio } : { qty: m.serialEnabled === 1 ? 0 : ratio }))
@@ -602,7 +604,7 @@ async function submit(mode) {
   }
   saving.value = mode
   try {
-    // 开单期间包装换算可能被修改：核对后再保存，变了的行按新换算率显示，由用户确认数量
+    // 开单期间包装换算可能被修改：核对后再保存，变了的行弹窗列出，由用户核对数量后重新保存
     let changed
     try {
       changed = await units.changedRow(rows.value)
@@ -610,8 +612,8 @@ async function submit(mode) {
       return toast(t('wms.sale.unitCheckFailed'))
     }
     if (changed) {
-      fillPrices(rows.value)
-      return failRow(changed, t('wms.sale.unitChanged', { name: changed.materialName, unit: changed.unitName, ratio: `${qty(changed.unitRatio)}${changed.unit || ''}` }))
+      activeRow.value = changed
+      return fillPrices(rows.value)
     }
     await saveTrade(
       'salesOut',
