@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -104,12 +105,22 @@ public final class OwhHttp {
         return MAPPER.createArrayNode();
     }
 
+    /** 列表查询的结果，用于判断「没有」：字段缺失、不是数组且没有给出总数 0 时含义不清，抛错而不是当成空 */
+    static JsonNode requireArray(JsonNode node, String provider, String... fields) {
+        JsonNode list = array(node, fields);
+        if (list.isEmpty() && !node.isArray() && Arrays.stream(fields).noneMatch(f -> node.get(f) != null && node.get(f).isArray())
+                && !"0".equals(first(node, "total", "count", "totalCount"))) {
+            throw new BizException("ecom.error.owh.badResponse", provider, abbreviate(String.valueOf(node)));
+        }
+        return list;
+    }
+
     /** 是否服务商明确拒绝（不是网络错误、HTTP 错误） */
     public static boolean isRejected(BizException e) {
         return "ecom.error.owh.rejected".equals(e.getMessageKey());
     }
 
-    /** 服务商明确返回失败（查不到）时为 null；网络错误等照常抛出 */
+    /** 服务商返回失败时为 null；网络错误等照常抛出。失败不等于不存在，只能用于重复创建会被服务商拒绝、且不据此释放占用的查询 */
     static String nullIfRejected(Supplier<String> query) {
         try {
             return query.get();

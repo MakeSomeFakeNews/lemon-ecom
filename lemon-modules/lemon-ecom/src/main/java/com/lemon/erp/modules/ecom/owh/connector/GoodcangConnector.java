@@ -15,6 +15,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -44,7 +45,7 @@ import java.util.Set;
  * </ul>
  * 文档：https://oms.goodcang.com/default/open/api-call。测试环境为谷仓的 UAT 地址，需向谷仓申请账号。
  * <p>
- * 说明：按谷仓开放接口公开文档实现，尚未用真实账号联调。需要用真实账号核对的点：get_order_by_ref_code 查不到时的返回（按 ask = Failure 处理）；
+ * 说明：按谷仓开放接口公开文档实现，尚未用真实账号联调。需要用真实账号核对的点：get_order_by_ref_code 查不到时的返回（文档没有说明，失败时再核对订单列表）；
  * 仓租明细的产品代码是否为「客户代码-SKU」（按仓租单号中的客户代码去掉前缀）；
  * 退款、调账等入款流水不同步，需要人工核对；待审核的退件单废弃后还要谷仓确认
  */
@@ -55,6 +56,9 @@ public class GoodcangConnector implements OwhConnector {
     static final String PROD_URL = "https://oms.goodcang.net/public_open";
     static final String TEST_URL = "https://uat-oms.eminxing.com/public_open";
     private static final String ASK_OK = "Success";
+    /** 按参考号核对订单列表时每页条数（接口上限）与最多页数，超过时无法确认 */
+    private static final int FIND_PAGE_SIZE = 100;
+    private static final int FIND_MAX_PAGES = 50;
     private static final int PAGE_SIZE = 200;
     /** 地址行的最大长度，超出的部分放到第二行 */
     private static final int ADDRESS_MAX = 50;
@@ -163,10 +167,10 @@ public class GoodcangConnector implements OwhConnector {
                 }
             }
             if (list.size() < 100) {
-                break;
+                return null;
             }
         }
-        return null;
+        throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
     }
 
     @Override
@@ -222,10 +226,55 @@ public class GoodcangConnector implements OwhConnector {
         return new OwhData.OutboundResult(require(call(ctx, "order/create_order", body), "order_code"), null, null, null);
     }
 
-    /** 参考号对应的有效订单（废弃的不返回） */
+    /**
+     * 参考号对应的有效订单（废弃的不返回）。get_order_by_ref_code 的公开文档没有说明「不存在」的错误码，返回失败可能是不存在，也可能是
+     * 系统繁忙、授权问题：再按创建时间逐页核对草稿 / 待审核列表和订单列表，全部查完仍没有的才是不存在
+     */
     @Override
-    public String findOutbound(OwhContext ctx, String refNo) {
-        return OwhHttp.nullIfRejected(() -> OwhHttp.first(call(ctx, "order/get_order_by_ref_code", Map.of("reference_no", refNo)), "order_code"));
+    public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
+        try {
+            String no = OwhHttp.first(call(ctx, "order/get_order_by_ref_code", Map.of("reference_no", refNo)), "order_code");
+            if (no != null) {
+                return no;
+            }
+        } catch (BizException e) {
+            if (!OwhHttp.isRejected(e)) {
+                throw e;
+            }
+        }
+        LocalDate from = (since == null ? LocalDateTime.now().minusDays(30) : since).toLocalDate().minusDays(1);
+        // 先查草稿再查正式订单：查询期间审核通过的不会漏掉
+        for (String status : List.of("H", "C")) {
+            String no = findInList(ctx, "order/get_draft_order_list", refNo, from, status);
+            if (no != null) {
+                return no;
+            }
+        }
+        return findInList(ctx, "order/get_order_list", refNo, from, null);
+    }
+
+    private String findInList(OwhContext ctx, String path, String refNo, LocalDate from, String status) {
+        for (int page = 1; page <= FIND_MAX_PAGES; page++) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("page", page);
+            body.put("pageSize", FIND_PAGE_SIZE);
+            body.put("create_date_from", from + " 00:00:00");
+            body.put("create_date_to", LocalDate.now().plusDays(2) + " 00:00:00");
+            if (status != null) {
+                body.put("order_status", status);
+            }
+            JsonNode resp = callRaw(ctx, path, body);
+            JsonNode list = "0".equals(OwhHttp.text(resp, "count")) ? OwhHttp.MAPPER.createArrayNode() : OwhHttp.requireArray(resp, NAME, "data");
+            for (JsonNode n : list) {
+                if (refNo.equals(OwhHttp.text(n, "reference_no")) && !"X".equals(OwhHttp.text(n, "order_status"))) {
+                    return require(n, "order_code");
+                }
+            }
+            if (list.size() < FIND_PAGE_SIZE) {
+                return null;
+            }
+        }
+        throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
     }
 
     @Override

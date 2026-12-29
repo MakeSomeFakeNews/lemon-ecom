@@ -365,8 +365,9 @@ public class WildberriesConnector implements ChannelConnector {
         l.setQty(BigDecimal.ONE);
         BigDecimal price = reportPrice(r);
         price = price == null ? reportPrice(sale) : price;
-        l.setPrice(price == null ? BigDecimal.ZERO : price);
-        l.setAmount(l.getPrice());
+        // 平台没有返回单价时留空，不当成 0
+        l.setPrice(price);
+        l.setAmount(price);
         d.getLines().add(l);
         return d;
     }

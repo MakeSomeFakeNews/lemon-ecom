@@ -353,16 +353,17 @@ public class EcomPayoutService {
         }
         String currency = r.getCurrency().trim().toUpperCase(Locale.ROOT);
         Long storeId = StringUtils.hasText(r.getStoreCode()) ? stores.get(r.getStoreCode().trim()).getId() : req.storeId();
-        EcomPayout best = bestCandidate(r, currency, storeId, req, used);
+        // 本行试过的候选：已被其他请求登记的换下一条。成功写入后才计入 used，跳过的重复流水不占用候选
+        Set<Long> tried = new HashSet<>(used);
+        EcomPayout best = bestCandidate(r, currency, storeId, req, tried);
         while (best != null) {
-            used.add(best.getId());
-            // 锁定后确认仍未到账：可能刚被其他人登记或匹配，换下一条
+            tried.add(best.getId());
             EcomPayout locked = payoutMapper.selectByIdsForUpdate(List.of(best.getId())).stream().findFirst().orElse(null);
             if (locked != null && locked.getStatus() == PayoutStatus.PENDING) {
                 best = locked;
                 break;
             }
-            best = bestCandidate(r, currency, storeId, req, used);
+            best = bestCandidate(r, currency, storeId, req, tried);
         }
         // 等待应到账记录的锁期间，同一流水可能已由其他请求导入：再确认一次，不能另选一条
         if (ref != null && refUsed(ref)) {
@@ -393,6 +394,7 @@ public class EcomPayoutService {
             fill(best, r.getPayoutDate(), r.getAmount(), currency, currency.equals(best.getCurrency()) ? r.getExchangeRate() : null);
             copyFlow(flow, best);
             payoutMapper.updateById(best);
+            used.add(best.getId());
         } catch (DuplicateKeyException e) {
             counts[3]++;
             return;

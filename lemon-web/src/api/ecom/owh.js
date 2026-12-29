@@ -71,6 +71,8 @@ export const pushOwhOutbound = (data) => request.post('/ecom/owh/outbound/push',
 /** 同步出库状态（出库单 ID）→ { 出库单号: 失败原因 } */
 export const syncOwhOutbound = (ids) => request.post('/ecom/owh/outbound/sync', { ids: [].concat(ids) })
 /** 取消 / 截单：{ reason, cancelPackage } → CANCELLED / INTERCEPTING */
+/** 作废待核对的服务商单：confirmed 为已在服务商后台处理；返回 false 表示已提交截单、之后再核对 */
+export const voidLateOwhOutbound = (id, confirmed) => request.post(`/ecom/owh/outbound/${id}/void-late`, null, { params: { confirmed } })
 export const cancelOwhOutbound = (id, data) => request.post(`/ecom/owh/outbound/${id}/cancel`, data)
 
 // ---------------------------------------------------------------- 费用

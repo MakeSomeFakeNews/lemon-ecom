@@ -52,6 +52,9 @@ public class EcomOwhOutbound extends BaseEntity {
     /** 推送中占用者的标识：每次推送、取消生成新的，占用超时被接手后原操作不能再改写 */
     @JsonIgnore
     private String pushToken;
+    /** 推送占用被接手之后服务商才返回的受理单号（多个用逗号分隔），待核对；处理之前包裹视为被海外仓占用 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String lateOrderNo;
     private String errorMsg;
     private String remark;
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)

@@ -131,12 +131,13 @@ async function preview() {
 }
 async function apply() {
   if (!previewed || applied.value) return
-  // 带上预览的新值，后端重新计算后不一致的商品不修改
+  // 带上预览的新值和目标，后端重新计算后不一致、已更换平台商品的不修改
   const expected = Object.fromEntries(rows.value.map((r) => [r.listingId, r.newValue]))
+  const targets = Object.fromEntries(rows.value.map((r) => [r.listingId, r.target]))
   const isCurrent = latest.begin()
   applying.value = true
   try {
-    const r = await applyPriceChange({ ...previewed, expected })
+    const r = await applyPriceChange({ ...previewed, expected, targets })
     if (isCurrent()) {
       rows.value = r.rows
       applied.value = true

@@ -116,6 +116,7 @@ public class AutoLogService {
         return detail(id);
     }
 
+    /** 写入本次重试的实际结果：只核对重试次数，超时后被恢复为失败、还没有再次重试的也以实际结果为准 */
     private void finishRetry(Long id, int version, List<AutoViews.ActionResult> results, String error) {
         logMapper.update(Wrappers.<EcomAutoLog>lambdaUpdate().set(EcomAutoLog::getActionsJson, AutoRuleCodec.json(results))
                 .set(EcomAutoLog::getResult, AutoEngine.summarize(results)).set(EcomAutoLog::getErrorMsg, AutoText.cut(error, 500))
@@ -124,15 +125,19 @@ public class AutoLogService {
 
     /**
      * 重试中途中断（进程退出）的日志恢复为失败，注明动作可能已经执行，由人工核对后决定是否再重试；定时扫描前调用。
-     * 首次执行中断的没有动作结果，仍停在执行中
+     * 恢复时再次核对仍是执行中、同一次重试且已超时：读取之后刚完成的不覆盖。首次执行中断的没有动作结果，仍停在执行中
      *
      * @return 恢复的条数
      */
     public int recoverInterruptedRetries() {
-        List<EcomAutoLog> list = logMapper.selectInterruptedRetries(LocalDateTime.now().minusMinutes(RETRY_TIMEOUT_MINUTES));
-        list.forEach(l -> finishRetry(l.getId(), l.getRetryCount(), actions(l.getActionsJson()),
-                Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.auto.retryInterrupted")));
-        return list.size();
+        LocalDateTime before = LocalDateTime.now().minusMinutes(RETRY_TIMEOUT_MINUTES);
+        List<EcomAutoLog> list = logMapper.selectInterruptedRetries(before);
+        int count = 0;
+        for (EcomAutoLog l : list) {
+            count += logMapper.recoverRetry(l.getId(), l.getRetryCount(), before, AutoEngine.summarize(actions(l.getActionsJson())),
+                    AutoText.cut(Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.auto.retryInterrupted"), 500), LocalDateTime.now());
+        }
+        return count;
     }
 
     /** 失败的动作在规则中现在的位置，原动作不在了为 -1；没有标识的旧日志只有在规则之后没有保存过（动作也没有标识）时按位置对应 */

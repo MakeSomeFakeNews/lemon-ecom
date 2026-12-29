@@ -169,6 +169,8 @@ export default {
     cancelled: 'Cancelled'
   },
   outbound: {
+    late: 'To verify',
+    voidLate: 'Void order to verify',
     keywordPh: 'Outbound no. / provider no. / tracking / package / order no.',
     tabPending: 'To Push',
     push: 'Push to Overseas',
@@ -214,6 +216,10 @@ export default {
     multiAccount: 'The selected packages belong to several overseas accounts and are pushed with each package channel / warehouse default product'
   },
   cancel: {
+    lateTitle: 'Overseas order to verify {no}',
+    lateTip: 'The warehouse accepted this order only after it was pushed again or cancelled, so it may still ship. Void it before cancelling the package, changing warehouse or using another channel.',
+    lateConfirmed: 'Already verified and handled in the provider portal, do not call the API',
+    lateDone: 'Resolved',
     title: 'Cancel Overseas Outbound {no}',
     tip: 'Orders not yet processed are cancelled directly; picked orders get an intercept request, sync later for the result. The package returns to To Push after cancelling.',
     reason: 'Reason',

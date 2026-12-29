@@ -167,13 +167,23 @@ public class EcomOwhTransferService {
         itemMapper.insertBatch(items);
     }
 
-    @Transactional
+    /** 取消草稿：以前提交调出仓失败过的先向服务商核实（可能超时、实际已创建），已创建的要重新提交关联后再取消 */
     public void cancelDraft(Long id) {
-        EcomOwhTransfer t = transferMapper.selectForUpdate(id);
-        if (t.getStatus() != OwhTransferStatus.DRAFT) {
-            throw new BizException("ecom.error.owh.transferNotDraft", t.getTransferNo());
+        EcomOwhTransfer draft = detail(id);
+        if (draft.getStatus() == OwhTransferStatus.DRAFT && draft.getErrorMsg() != null && draft.getFromMappingId() != null) {
+            EcomOwhAccount a = accountService.get(accountService.mapping(draft.getFromMappingId()).getAccountId());
+            if (support.connector(a.getProvider()).findOutbound(support.context(a), draft.getTransferNo(), draft.getCreateTime()) != null) {
+                throw new BizException("ecom.error.owh.transferAccepted", draft.getTransferNo());
+            }
         }
-        setStatus(id, OwhTransferStatus.CANCELLED);
+        transactionTemplate.executeWithoutResult(s -> {
+            EcomOwhTransfer t = transferMapper.selectForUpdate(id);
+            // 核实期间又提交过的（失败原因变了）要重新核实
+            if (t.getStatus() != OwhTransferStatus.DRAFT || !Objects.equals(t.getErrorMsg(), draft.getErrorMsg())) {
+                throw new BizException("ecom.error.owh.transferStatusChanged", t.getTransferNo());
+            }
+            setStatus(id, OwhTransferStatus.CANCELLED);
+        });
     }
 
     // ---------------------------------------------------------------- 提交、同步、收货、取消
@@ -200,7 +210,7 @@ public class EcomOwhTransferService {
                     null, null, t.getRemark());
             OwhConnector connector = support.connector(a.getProvider());
             OwhContext ctx = support.context(a);
-            OwhData.OutboundResult r = EcomOwhSupport.createOnce(t.getErrorMsg() != null, () -> connector.findOutbound(ctx, draft.refNo()),
+            OwhData.OutboundResult r = EcomOwhSupport.createOnce(t.getErrorMsg() != null, () -> connector.findOutbound(ctx, draft.refNo(), t.getCreateTime()),
                     () -> connector.createTransferOut(ctx, draft), no -> new OwhData.OutboundResult(no, null, null, null));
             markPushed(id, r.owhOrderNo());
             return OwhTransferStatus.OUT_PUSHED;

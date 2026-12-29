@@ -63,6 +63,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1018,8 +1019,9 @@ public class EcomOrderService {
             return false;
         }
         String unpriced = null;
-        allotOrderAmounts(d);
         Map<Long, OrderDraft.Line> pairs = diff.pairs();
+        Set<Long> kept = keepUnpriced(saved, pairs, d);
+        allotOrderAmounts(d);
         List<EcomOrderItem> items = new ArrayList<>(saved);
         boolean skuChanged = pairs.entrySet().stream().anyMatch(e -> saved.stream().anyMatch(i -> i.getId().equals(e.getKey()) && skuChanged(i, e.getValue())));
         if (diff.structural() || skuChanged) {
@@ -1045,23 +1047,24 @@ public class EcomOrderService {
             OrderDraft.Line l = pairs.get(it.getId());
             BigDecimal qty = Decimals.qty(l.getQty());
             boolean sku = skuChanged(it, l);
-            // 更换了商品而这一行没有返回金额：保留原金额，不以空值覆盖
-            boolean keep = sku && l.getPrice() == null && l.getAmount() == null && Decimals.nz(it.getAmount()).signum() != 0;
-            if (keep) {
-                unpriced = (unpriced == null ? "" : unpriced + ", ") + it.getSellerSku() + " → " + l.getSellerSku().trim(); // i18n-ignore 符号
-            }
-            BigDecimal amount = keep ? it.getAmount() : lineAmount(l);
+            boolean keep = kept.contains(it.getId());
+            BigDecimal amount = lineAmount(l);
             BigDecimal ship = Decimals.money(Decimals.nz(l.getShipping()));
             BigDecimal lineTax = Decimals.money(Decimals.nz(l.getTax()));
             BigDecimal off = Decimals.money(Decimals.nz(l.getDiscount()));
             boolean qtyDiff = qty.compareTo(Decimals.nz(it.getQty())) != 0;
+            if (keep && (sku || qtyDiff)) {
+                // 商品、件数变了而金额未知：保留的是原金额，挂起待核对
+                unpriced = (unpriced == null ? "" : unpriced + ", ") + it.getSellerSku() + " × " + plain(it.getQty()) + " → " // i18n-ignore 符号
+                        + (sku ? l.getSellerSku().trim() : it.getSellerSku()) + " × " + plain(qty); // i18n-ignore 符号
+            }
             if (sku) {
                 replaceSku(it, l);
             }
             if (sku || qtyDiff || amount.compareTo(Decimals.nz(it.getAmount())) != 0 || ship.compareTo(Decimals.nz(it.getShipping())) != 0
                     || lineTax.compareTo(Decimals.nz(it.getTax())) != 0 || off.compareTo(Decimals.nz(it.getDiscount())) != 0) {
                 it.setQty(qty);
-                it.setPrice(keep ? it.getPrice() : Decimals.nz(l.getPrice()));
+                it.setPrice(Decimals.nz(l.getPrice()));
                 it.setAmount(amount);
                 it.setShipping(ship);
                 it.setTax(lineTax);
@@ -1097,6 +1100,40 @@ public class EcomOrderService {
         o.setTotalAmount(total);
         o.setTotalBase(Decimals.money(total.multiply(o.getExchangeRate())));
         return true;
+    }
+
+    /** 平台是否给出了这一行的金额：明确的 0 也算；只有单价为 0、没有金额的是连接器对缺少金额的占位，不算 */
+    private static boolean priced(OrderDraft.Line l) {
+        return l.getAmount() != null || Decimals.nz(l.getPrice()).signum() != 0;
+    }
+
+    /**
+     * 平台这次没有给出金额的行沿用已保存的金额，不以空值覆盖（不论商品是否更换，同一报文重复同步结果不变；之后平台给出金额时照常更新）。
+     * 运费、税在订单级给出时仍按商品金额重新分摊
+     *
+     * @return 沿用金额的订单行 ID
+     */
+    private static Set<Long> keepUnpriced(List<EcomOrderItem> saved, Map<Long, OrderDraft.Line> pairs, OrderDraft d) {
+        Set<Long> kept = new HashSet<>();
+        for (EcomOrderItem it : saved) {
+            OrderDraft.Line l = pairs.get(it.getId());
+            if (l == null || priced(l) || Decimals.nz(it.getAmount()).signum() == 0) {
+                continue;
+            }
+            kept.add(it.getId());
+            l.setPrice(it.getPrice());
+            l.setAmount(it.getAmount());
+            if (l.getShipping() == null && d.getShippingAmount() == null) {
+                l.setShipping(it.getShipping());
+            }
+            if (l.getTax() == null && d.getTaxAmount() == null) {
+                l.setTax(it.getTax());
+            }
+            if (l.getDiscount() == null) {
+                l.setDiscount(it.getDiscount());
+            }
+        }
+        return kept;
     }
 
     /**

@@ -10,6 +10,7 @@ import com.lemon.erp.common.util.Decimals;
 import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
 import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
+import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.AdjustLine;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.AdjustRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhViews.AdjustResult;
 import com.lemon.erp.modules.ecom.owh.dto.OwhViews.SyncResult;
@@ -27,6 +28,7 @@ import com.lemon.erp.modules.wms.model.StockOutType;
 import com.lemon.erp.modules.wms.service.WmsStockDocService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -40,6 +42,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -178,11 +181,22 @@ public class EcomOwhStockService {
 
     /**
      * 按海外仓数量调整 ERP 账面库存：选中行的差异（海外仓可用 + 锁定 − ERP 账面）按仓库汇总，盘盈生成一张其他入库、盘亏生成一张其他出库
-     * （已确认，来源单号 OWH-时间）；没有匹配物料、没有差异的行跳过
+     * （已确认，来源单号 OWH-时间）。先锁定库存行再重新计算差异（与库存同步、重复提交互斥），与确认时看到的不一致时整单不调整，
+     * 提示重新核对；没有匹配物料、没有差异的行跳过
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AdjustResult adjust(AdjustRequest req) {
-        List<EcomOwhStock> rows = stockMapper.selectWithErp(req.ids());
+        Map<Long, AdjustLine> confirmed = req.lines().stream().collect(Collectors.toMap(AdjustLine::id, l -> l, (a, b) -> a));
+        stockMapper.lockByIds(confirmed.keySet().stream().sorted().toList());
+        List<EcomOwhStock> rows = stockMapper.selectWithErp(confirmed.keySet());
+        String changed = rows.stream().filter(r -> {
+            AdjustLine l = confirmed.get(r.getId());
+            return !Objects.equals(l.warehouseId(), r.getWarehouseId()) || !Objects.equals(l.materialId(), r.getMaterialId())
+                    || l.diffQty().compareTo(Decimals.nz(r.getDiffQty())) != 0;
+        }).map(EcomOwhStock::getSku).limit(5).collect(Collectors.joining(", "));
+        if (!changed.isEmpty() || rows.size() != confirmed.size()) {
+            throw new BizException("ecom.error.owh.diffChanged", changed);
+        }
         LocalDate date = req.bizDate() == null ? LocalDate.now() : req.bizDate();
         String sourceNo = "OWH-" + LocalDateTime.now().format(SOURCE_TS);
         Map<Long, List<StockDocItemRequest>> ins = new LinkedHashMap<>();

@@ -74,6 +74,9 @@
             <a-tooltip v-if="record.errorMsg" :title="record.errorMsg">
               <ExclamationCircleOutlined class="error-icon" />
             </a-tooltip>
+            <a-tooltip v-if="record.lateOrderNo" :title="$t('ecomOwh.cancel.lateTip')">
+              <a-tag color="red" :bordered="false">{{ $t('ecomOwh.outbound.late') }}</a-tag>
+            </a-tooltip>
           </template>
           <template v-else-if="column.key === 'pendingError'">
             <a-tooltip v-if="record.errorMsg" :title="record.errorMsg">
@@ -94,7 +97,7 @@
       </a-table>
     </a-card>
 
-    <OutboundDetail ref="detailRef" @sync="(d) => syncIds([d.id])" @repush="(d) => pushRef.open([d.packageId], [d.accountId])" @cancel="(d) => cancelRef.open(d)" />
+    <OutboundDetail ref="detailRef" @sync="(d) => syncIds([d.id])" @repush="(d) => pushRef.open([d.packageId], [d.accountId])" @cancel="(d) => cancelRef.open(d)" @void-late="(d) => cancelRef.open(d, true)" />
     <PushModal ref="pushRef" @done="afterChange" />
     <CancelModal ref="cancelRef" @done="afterChange" />
   </div>
@@ -263,7 +266,8 @@ const rowActions = (record) => [
   { type: 'view', onClick: () => detailRef.value.open(record.id) },
   { key: 'sync', label: t('ecomOwh.outbound.sync'), icon: SyncOutlined, perm: 'ecom:owhOutbound:sync', show: canSyncOutbound(record), onClick: () => syncIds([record.id]) },
   { key: 'repush', label: t('ecomOwh.outbound.repush'), icon: RedoOutlined, perm: 'ecom:owhOutbound:push', show: canRepush(record), onClick: () => pushRef.value.open([record.packageId], [record.accountId]) },
-  { key: 'cancel', label: t('ecomOwh.outbound.cancel'), icon: CloseCircleOutlined, perm: 'ecom:owhOutbound:cancel', show: canCancelOutbound(record), more: true, danger: true, onClick: () => cancelRef.value.open(record) }
+  { key: 'cancel', label: t('ecomOwh.outbound.cancel'), icon: CloseCircleOutlined, perm: 'ecom:owhOutbound:cancel', show: canCancelOutbound(record), more: true, danger: true, onClick: () => cancelRef.value.open(record) },
+  { key: 'voidLate', label: t('ecomOwh.outbound.voidLate'), icon: CloseCircleOutlined, perm: 'ecom:owhOutbound:cancel', show: !!record.lateOrderNo, more: true, danger: true, onClick: () => cancelRef.value.open(record, true) }
 ]
 </script>
 

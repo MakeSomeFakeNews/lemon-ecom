@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lemon.erp.modules.ecom.automation.dto.AutoLogQuery;
 import com.lemon.erp.modules.ecom.automation.entity.EcomAutoLog;
+import com.lemon.erp.modules.ecom.automation.model.AutoResult;
 import com.lemon.erp.modules.ecom.automation.model.AutoTrigger;
 import org.apache.ibatis.annotations.Param;
 
@@ -38,6 +39,10 @@ public interface EcomAutoLogMapper extends BaseMapper<EcomAutoLog> {
 
     /** 某时间之前开始、一直没有结束的重试（进程中断） */
     List<EcomAutoLog> selectInterruptedRetries(@Param("before") LocalDateTime before);
+
+    /** 恢复一条中断的重试：仍为执行中、重试次数不变且在 before 之前开始的才更新，返回 0 表示已经完成 */
+    int recoverRetry(@Param("id") Long id, @Param("retryCount") int retryCount, @Param("before") LocalDateTime before,
+                     @Param("result") AutoResult result, @Param("error") String error, @Param("now") LocalDateTime now);
 
     /** 清理某时间之前的日志 */
     int deleteBefore(@Param("before") LocalDateTime before);

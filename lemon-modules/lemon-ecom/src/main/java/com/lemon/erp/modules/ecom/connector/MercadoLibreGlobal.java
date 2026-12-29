@@ -414,8 +414,9 @@ public final class MercadoLibreGlobal {
         BigDecimal qty = ConnectorJson.decimal(oi, "quantity");
         l.setQty(qty == null || qty.signum() == 0 ? BigDecimal.ONE : qty);
         BigDecimal price = ConnectorJson.decimal(oi, "unit_price");
-        l.setPrice(price == null ? BigDecimal.ZERO : price);
-        l.setAmount(l.getPrice().multiply(l.getQty()).setScale(2, RoundingMode.HALF_UP));
+        // 平台没有返回单价时留空，不当成 0
+        l.setPrice(price);
+        l.setAmount(price == null ? null : price.multiply(l.getQty()).setScale(2, RoundingMode.HALF_UP));
         return l;
     }
 

@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -64,6 +65,9 @@ public class FourPxFb4Connector implements OwhConnector {
     /** 按单号查询列表时往前查的段数（出库每段 30 天、入库每段 90 天） */
     private static final int OUTBOUND_WINDOWS = 6;
     private static final int INBOUND_WINDOWS = 4;
+    /** 按参考号查找时最多往前查的段数与每段条数，超过时无法确认 */
+    private static final int FIND_MAX_WINDOWS = 12;
+    private static final int FIND_PAGE_SIZE = 50;
     private static final Set<String> RETURN_GOOD = Set.of("G", "GOOD", "正常", "正品"); // i18n-ignore 服务商返回的中文状态
     private static final OwhInfo INFO = new OwhInfo(OwhProvider.FOURPX_FB4, "ecom.label.owh.provider.fourpx", List.of(
             CarrierField.text("appKey", "ecom.label.owh.cred.appKey", true),
@@ -186,8 +190,7 @@ public class FourPxFb4Connector implements OwhConnector {
 
     @Override
     public String findInbound(OwhContext ctx, String refNo) {
-        JsonNode n = search(ctx, "fu.wms.inbound.getlist", "ref_no", refNo, 90, 1);
-        return n == null || Set.of("X", "D").contains(String.valueOf(OwhHttp.first(n, "status"))) ? null : OwhHttp.first(n, "consignment_no");
+        return findActive(ctx, "fu.wms.inbound.getlist", refNo, 90, 1);
     }
 
     @Override
@@ -256,9 +259,33 @@ public class FourPxFb4Connector implements OwhConnector {
     }
 
     @Override
-    public String findOutbound(OwhContext ctx, String refNo) {
-        JsonNode n = search(ctx, "fu.wms.outbound.getlist", "ref_no", refNo, 30, 1);
-        return n == null || Set.of("X", "D").contains(String.valueOf(OwhHttp.first(n, "status"))) ? null : OwhHttp.first(n, "consignment_no");
+    public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
+        long days = since == null ? 1 : Math.max(1, Duration.between(since, LocalDateTime.now()).toDays() + 2);
+        return findActive(ctx, "fu.wms.outbound.getlist", refNo, 30, (int) Math.min(days / 30 + 1, 1000));
+    }
+
+    /** 按参考号查找没有取消的委托单：往前查 windows 段（每段 windowDays 天）；同一参考号可能有已取消的和重新创建的，已取消的跳过 */
+    private String findActive(OwhContext ctx, String method, String refNo, int windowDays, int windows) {
+        if (windows > FIND_MAX_WINDOWS) {
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+        }
+        Instant end = Instant.now().plus(Duration.ofMinutes(10));
+        for (int i = 0; i < windows; i++) {
+            Instant begin = end.minus(Duration.ofDays(windowDays)).plusSeconds(1);
+            JsonNode list = OwhHttp.requireArray(call(ctx, method, V1, Map.of("ref_no", refNo, "create_time_start", begin.toEpochMilli(),
+                    "create_time_end", end.toEpochMilli(), "page_no", 1, "page_size", FIND_PAGE_SIZE)), NAME, "data", "list");
+            for (JsonNode n : list) {
+                if (refNo.equals(OwhHttp.first(n, "ref_no")) && !Set.of("X", "D").contains(require(n, "status"))) {
+                    return require(n, "consignment_no");
+                }
+            }
+            if (list.size() >= FIND_PAGE_SIZE) {
+                // 没有按参考号筛选、结果不完整，不能认定没有
+                throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+            }
+            end = begin;
+        }
+        return null;
     }
 
     @Override

@@ -35,19 +35,24 @@ import com.lemon.erp.modules.ecom.service.EcomStoreService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.DigestUtils;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -93,17 +98,19 @@ public class EcomPriceChangeService {
 
     /** 预览：计算新值，不保存、不推送 */
     public PublishViews.ChangeResult preview(PublishRequests.BatchChange req) {
-        List<PublishViews.ChangeRow> rows = compute(req);
+        List<PublishViews.ChangeRow> rows = compute(req, listingMapper.selectByIds(req.listingIds()));
         int invalid = (int) rows.stream().filter(r -> r.status() == PriceChangeStatus.FAILED).count();
         return new PublishViews.ChangeResult(null, rows.size(), 0, invalid, 0, rows);
     }
 
     /** 执行：计算、推送、写历史 */
     public PublishViews.ChangeResult apply(PublishRequests.BatchChange req) {
-        List<PublishViews.ChangeRow> computed = checkPreviewed(compute(req), req.expected());
+        // 计算、核对、推送、记录都用这一次读取的商品，之后更换了平台商品的不会推送到新的目标
+        List<EcomListing> snapshot = listingMapper.selectByIds(req.listingIds());
+        List<PublishViews.ChangeRow> computed = checkPreviewed(compute(req, snapshot), req.expected(), req.targets());
         String batchNo = newBatchNo();
         boolean push = !Boolean.FALSE.equals(req.push());
-        Map<Long, EcomListing> listings = listingMapper.selectByIds(req.listingIds()).stream().collect(Collectors.toMap(EcomListing::getId, Function.identity()));
+        Map<Long, EcomListing> listings = snapshot.stream().collect(Collectors.toMap(EcomListing::getId, Function.identity()));
         Map<Long, List<PublishViews.ChangeRow>> byStore = new LinkedHashMap<>();
         List<PublishViews.ChangeRow> out = new ArrayList<>();
         for (PublishViews.ChangeRow r : computed) {
@@ -130,28 +137,30 @@ public class EcomPriceChangeService {
         return new PublishViews.ChangeResult(batchNo, out.size(), ok, failed, local, out);
     }
 
-    /** 预览之后价格、成本、汇率等有变化，新值与预览不一致的商品不修改，提示重新预览 */
-    private static List<PublishViews.ChangeRow> checkPreviewed(List<PublishViews.ChangeRow> rows, Map<Long, BigDecimal> expected) {
+    /** 预览之后价格、成本、汇率等有变化使新值不一致，或者更换了平台商品的不修改，提示重新预览 */
+    private static List<PublishViews.ChangeRow> checkPreviewed(List<PublishViews.ChangeRow> rows, Map<Long, BigDecimal> expected,
+                                                               Map<Long, String> targets) {
         if (expected == null) {
             return rows;
         }
         return rows.stream().map(r -> {
             BigDecimal previewed = expected.get(r.listingId());
-            if (r.status() == PriceChangeStatus.FAILED || (previewed != null && previewed.compareTo(r.newValue()) == 0)) {
+            if (r.status() == PriceChangeStatus.FAILED || previewed != null && previewed.compareTo(r.newValue()) == 0
+                    && targets != null && r.target().equals(targets.get(r.listingId()))) {
                 return r;
             }
             return new PublishViews.ChangeRow(r.listingId(), r.storeId(), r.storeName(), r.sellerSku(), r.title(), r.currency(), r.oldValue(),
-                    r.newValue(), r.estMargin(), PriceChangeStatus.FAILED, Messages.get("ecom.error.pub.previewStale"));
+                    r.newValue(), r.estMargin(), PriceChangeStatus.FAILED, Messages.get("ecom.error.pub.previewStale"), r.target());
         }).toList();
     }
 
     private static PublishViews.ChangeRow withMargin(PublishViews.ChangeRow r, BigDecimal margin) {
         return new PublishViews.ChangeRow(r.listingId(), r.storeId(), r.storeName(), r.sellerSku(), r.title(), r.currency(), r.oldValue(), r.newValue(),
-                margin, r.status(), r.message());
+                margin, r.status(), r.message(), r.target());
     }
 
     /** 计算每个在线商品的新值；不能计算的行状态为 FAILED（message 为原因） */
-    List<PublishViews.ChangeRow> compute(PublishRequests.BatchChange req) {
+    List<PublishViews.ChangeRow> compute(PublishRequests.BatchChange req, List<EcomListing> listings) {
         if (req.mode() != PriceAdjustMode.FORMULA && req.value() == null) {
             throw new BizException("ecom.error.pub.adjustValueRequired");
         }
@@ -162,7 +171,6 @@ public class EcomPriceChangeService {
         if (req.mode() == PriceAdjustMode.FORMULA && template == null) {
             throw new BizException("ecom.error.pub.priceTemplateRequired");
         }
-        List<EcomListing> listings = listingMapper.selectByIds(req.listingIds());
         Map<Long, EcomStore> stores = storeService.byIds(listings.stream().map(EcomListing::getStoreId).distinct().toList()).stream()
                 .collect(Collectors.toMap(EcomStore::getId, Function.identity()));
         Map<Long, BigDecimal> costs = template == null ? Map.of() : support.listingCosts(listings.stream().map(EcomListing::getId).toList());
@@ -203,9 +211,26 @@ public class EcomPriceChangeService {
                 error = e.getMessage();
             }
             rows.add(new PublishViews.ChangeRow(l.getId(), l.getStoreId(), storeName, l.getSellerSku(), l.getTitle(), currency, old, value, margin,
-                    error == null ? null : PriceChangeStatus.FAILED, error));
+                    error == null ? null : PriceChangeStatus.FAILED, error, target(l, currency)));
         }
         return rows;
+    }
+
+    /** 修改目标的摘要：店铺、币种和推送用到的平台标识，任何一项变化都要重新预览 */
+    private static String target(EcomListing l, String currency) {
+        String text = String.join("\n", String.valueOf(l.getStoreId()), String.valueOf(currency), String.valueOf(l.getSellerSku()),
+                String.valueOf(l.getPlatformItemId()), String.valueOf(l.getParentItemId()),
+                String.valueOf(new TreeMap<>(EcomPublishSupport.readMap(l.getPlatformExtra()))));
+        return DigestUtils.md5DigestAsHex(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 锁定并返回推送之后仍是原目标的在线商品 ID：推送期间更换了平台商品的，结果不能记到新的上 */
+    private Set<Long> lockUnchanged(Collection<EcomListing> snapshot) {
+        Map<Long, EcomListing> now = channelMapper.selectListingsForUpdate(snapshot.stream().map(EcomListing::getId).sorted().toList()).stream()
+                .collect(Collectors.toMap(EcomListing::getId, Function.identity()));
+        return snapshot.stream().filter(l -> now.containsKey(l.getId())
+                        && target(l, l.getCurrency()).equals(target(now.get(l.getId()), now.get(l.getId()).getCurrency())))
+                .map(EcomListing::getId).collect(Collectors.toSet());
     }
 
     /** 固定值 / 百分比 / 金额加减（原值为空时只能用固定值） */
@@ -253,21 +278,27 @@ public class EcomPriceChangeService {
         List<PublishViews.ChangeRow> rows = new ArrayList<>();
         List<EcomPriceChange> history = new ArrayList<>();
         Long operator = SecurityUtils.getUserIdOrNull();
-        for (PriceTarget t : targets) {
-            EcomListing l = t.listing();
-            PriceResult r = results.get(l.getSellerSku());
-            PriceChangeStatus status = r == null ? fallback : r.success() ? PriceChangeStatus.SUCCESS : PriceChangeStatus.FAILED;
-            String message = r == null ? fallbackMessage : r.message();
-            String currency = StringUtils.hasText(l.getCurrency()) ? l.getCurrency() : store.getCurrency();
-            rows.add(new PublishViews.ChangeRow(l.getId(), store.getId(), store.getName(), l.getSellerSku(), l.getTitle(), currency, l.getPrice(),
-                    t.newPrice(), null, status, message));
-            history.add(change(batchNo, l, store, PriceChangeType.PRICE, l.getPrice(), t.newPrice(), currency, source, status, message, ruleId, operator));
-        }
+        PriceChangeStatus missing = fallback;
+        String missingMessage = fallbackMessage;
         transactionTemplate.executeWithoutResult(s -> {
-            for (PublishViews.ChangeRow r : rows) {
-                if (r.status() != PriceChangeStatus.FAILED) {
-                    listingMapper.update(Wrappers.<EcomListing>lambdaUpdate().set(EcomListing::getPrice, r.newValue()).eq(EcomListing::getId, r.listingId()));
+            Set<Long> unchanged = targets.isEmpty() ? Set.of() : lockUnchanged(targets.stream().map(PriceTarget::listing).toList());
+            for (PriceTarget t : targets) {
+                EcomListing l = t.listing();
+                PriceResult r = results.get(l.getSellerSku());
+                PriceChangeStatus status = r == null ? missing : r.success() ? PriceChangeStatus.SUCCESS : PriceChangeStatus.FAILED;
+                String message = r == null ? missingMessage : r.message();
+                if (status != PriceChangeStatus.FAILED) {
+                    if (unchanged.contains(l.getId())) {
+                        listingMapper.update(Wrappers.<EcomListing>lambdaUpdate().set(EcomListing::getPrice, t.newPrice()).eq(EcomListing::getId, l.getId()));
+                    } else {
+                        status = PriceChangeStatus.FAILED;
+                        message = Messages.get(Messages.DEFAULT_LOCALE, "ecom.error.pub.targetChanged");
+                    }
                 }
+                String currency = StringUtils.hasText(l.getCurrency()) ? l.getCurrency() : store.getCurrency();
+                rows.add(new PublishViews.ChangeRow(l.getId(), store.getId(), store.getName(), l.getSellerSku(), l.getTitle(), currency, l.getPrice(),
+                        t.newPrice(), null, status, message, target(l, currency)));
+                history.add(change(batchNo, l, store, PriceChangeType.PRICE, l.getPrice(), t.newPrice(), currency, source, status, message, ruleId, operator));
             }
             if (!history.isEmpty()) {
                 changeMapper.insertBatch(history);
@@ -312,6 +343,7 @@ public class EcomPriceChangeService {
         transactionTemplate.executeWithoutResult(s -> {
             LocalDateTime now = LocalDateTime.now();
             List<EcomPriceChange> history = new ArrayList<>();
+            Set<Long> unchanged = lockUnchanged(rows.stream().map(r -> listings.get(r.listingId())).toList());
             for (PublishViews.ChangeRow r : rows) {
                 EcomListing l = listings.get(r.listingId());
                 PriceChangeStatus rowStatus = result;
@@ -320,7 +352,7 @@ public class EcomPriceChangeService {
                     rowStatus = PriceChangeStatus.FAILED;
                     rowMessage = PublishSupport.cut(rejected.get(l.getSellerSku()), 1000);
                 }
-                if (rowStatus == PriceChangeStatus.SUCCESS
+                if (rowStatus != PriceChangeStatus.FAILED && !unchanged.contains(l.getId()) || rowStatus == PriceChangeStatus.SUCCESS
                         && channelMapper.updateStockPushed(EcomListingSyncService.pushMark(l, r.newValue()), lock, now) == 0) {
                     // 推送期间更换了平台商品：结果属于旧的，不能记到新的上
                     rowStatus = PriceChangeStatus.FAILED;
@@ -330,7 +362,7 @@ public class EcomPriceChangeService {
                             .set(lock, EcomListing::getStockLocked, 1).eq(EcomListing::getId, r.listingId()));
                 }
                 out.add(new PublishViews.ChangeRow(r.listingId(), r.storeId(), r.storeName(), r.sellerSku(), r.title(), r.currency(), r.oldValue(),
-                        r.newValue(), null, rowStatus, rowMessage));
+                        r.newValue(), null, rowStatus, rowMessage, r.target()));
                 history.add(change(batchNo, l, store, PriceChangeType.STOCK, r.oldValue(), r.newValue(), null, PriceChangeSource.BATCH, rowStatus, rowMessage,
                         null, operator));
             }

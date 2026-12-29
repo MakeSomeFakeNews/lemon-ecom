@@ -7921,6 +7921,7 @@ CREATE TABLE ecom_owh_outbound (
     push_count      INT            NOT NULL DEFAULT 0 COMMENT '推送次数',
     unconfirmed     TINYINT        NOT NULL DEFAULT 0 COMMENT '推送请求已发出、结果未确认 1是（服务商可能已收到，核实前包裹不能取消、改仓、拆合）',
     push_token      VARCHAR(32)             DEFAULT NULL COMMENT '推送中占用者的标识',
+    late_order_no   VARCHAR(255)            DEFAULT NULL COMMENT '占用被接手后才返回受理的服务商单号（待核对，逗号分隔）',
     error_msg       VARCHAR(500)            DEFAULT NULL COMMENT '最近一次推送 / 同步 / 发货失败的原因',
     remark          VARCHAR(255)            DEFAULT NULL COMMENT '备注',
     create_by       BIGINT                  DEFAULT NULL COMMENT '创建人',
@@ -10350,5 +10351,6 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_04_fulfi
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_02_ecom_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_06_ecom_recheck_fixes.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_08_owh_late_order.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_05_fin_fx_revaluation.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_07_scm_receipt_adjust.sql', NOW());

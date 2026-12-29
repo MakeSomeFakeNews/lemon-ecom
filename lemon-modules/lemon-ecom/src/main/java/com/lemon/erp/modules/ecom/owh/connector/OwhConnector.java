@@ -3,6 +3,7 @@ package com.lemon.erp.modules.ecom.owh.connector;
 import com.lemon.erp.modules.ecom.owh.model.OwhProvider;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -38,14 +39,19 @@ public interface OwhConnector {
 
     /**
      * 按参考号查找服务商已有的有效入库单（不含已取消的）：推送超时、结果未知后重推前调用，避免重复创建。
-     * 没有时为 null；服务商没有查询接口时也为 null
+     * 没有时为 null；服务商没有查询接口时也为 null。查询被拒绝、返回的内容无法判断时抛错，不能当成没有
      */
     default String findInbound(OwhContext ctx, String refNo) {
         return null;
     }
 
-    /** 按参考号查找服务商已有的有效出库单 / 调拨出库单，规则同 {@link #findInbound} */
-    default String findOutbound(OwhContext ctx, String refNo) {
+    /**
+     * 按参考号查找服务商已有的有效出库单 / 调拨出库单。返回 null 会释放包裹、允许改用其他渠道发货，因此只有服务商明确没有
+     * （查询成功且完整，不存在或只有已作废的）时才能返回 null；业务拒绝、系统繁忙、返回内容无法判断、超出可查询的范围一律抛错
+     *
+     * @param since 首次推送的时间，只需要查找之后创建的
+     */
+    default String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
         return null;
     }
 

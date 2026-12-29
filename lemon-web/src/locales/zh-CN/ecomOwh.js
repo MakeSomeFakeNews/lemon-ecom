@@ -169,6 +169,8 @@ export default {
     cancelled: '已取消'
   },
   outbound: {
+    late: '待核对',
+    voidLate: '作废待核对单',
     keywordPh: '出库单号 / 服务商单号 / 运单号 / 包裹号 / 平台订单号',
     tabPending: '待推送',
     push: '推送海外仓',
@@ -214,6 +216,10 @@ export default {
     multiAccount: '选中的包裹属于多个海外仓账号，按各包裹的物流渠道 / 仓库默认产品推送'
   },
   cancel: {
+    lateTitle: '待核对的海外仓单 {no}',
+    lateTip: '重推或取消之后海外仓才返回已受理这张单，可能会实际发货。作废后包裹才能取消、改仓或改用其他渠道。',
+    lateConfirmed: '已在服务商后台核实并处理，不再调用接口',
+    lateDone: '已处理',
     title: '取消海外仓出库单 {no}',
     tip: '服务商还没有作业的直接取消；已开始拣货的提交截单申请，之后同步结果。取消后包裹回到待推送。',
     reason: '原因',

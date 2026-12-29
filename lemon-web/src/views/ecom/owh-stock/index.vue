@@ -201,13 +201,19 @@ async function openAdjust() {
 async function doAdjust() {
   adjusting.value = true
   try {
-    const r = await adjustOwhStock({ ids: adjustRows.value.map((r) => r.id), bizDate: adjustDate.value })
+    // 带上确认的仓库、物料、差异：后端重新计算后有变化的不调整
+    const lines = adjustRows.value.map((r) => ({ id: r.id, warehouseId: r.warehouseId, materialId: r.materialId, diffQty: r.diffQty }))
+    const r = await adjustOwhStock({ lines, bizDate: adjustDate.value })
     adjustOpen.value = false
     Modal.success({
       title: t('ecomOwh.stock.adjusted', { n: r.lines }),
       content: [r.inDocNo && t('ecomOwh.stock.inDoc', { no: r.inDocNo }), r.outDocNo && t('ecomOwh.stock.outDoc', { no: r.outDocNo })].filter(Boolean).join(' / ')
     })
     selectedKeys.value = []
+    reload()
+  } catch {
+    // 差异已变化等：关闭确认框并刷新，重新核对后再调整
+    adjustOpen.value = false
     reload()
   } finally {
     adjusting.value = false

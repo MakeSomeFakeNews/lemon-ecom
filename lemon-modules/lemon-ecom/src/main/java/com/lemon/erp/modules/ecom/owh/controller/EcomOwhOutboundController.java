@@ -109,4 +109,12 @@ public class EcomOwhOutboundController {
     public R<OwhOutboundStatus> cancel(@PathVariable Long id, @Validated @RequestBody(required = false) CancelRequest req) {
         return R.ok(outboundService.cancel(id, req));
     }
+
+    /** 作废待核对的服务商单（取消、重推之后才返回受理的）：confirmed 为已在服务商后台核实处理。返回是否已处理完，false 为已提交截单 */
+    @PostMapping("/{id}/void-late")
+    @PreAuthorize("@ss.hasPerm('ecom:owhOutbound:cancel')")
+    @OperLog(title = "作废待核对的海外仓单", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
+    public R<Boolean> voidLate(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean confirmed) {
+        return R.ok(outboundService.voidLate(id, confirmed));
+    }
 }

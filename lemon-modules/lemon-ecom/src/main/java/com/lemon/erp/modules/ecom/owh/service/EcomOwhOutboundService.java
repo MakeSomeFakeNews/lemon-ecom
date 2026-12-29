@@ -44,6 +44,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -247,16 +248,16 @@ public class EcomOwhOutboundService {
             pushFailed(id, claim.token(), e.getMessage());
             throw e;
         }
-        tx.run(() -> pushSucceeded(id, result));
+        tx.run(() -> pushSucceeded(claim, result));
         return id;
     }
 
     /**
-     * 向服务商创建出库单，防止重复：以前推送失败过的先按参考号查找，已存在时直接使用。发出请求之前记为结果未确认；
+     * 向服务商创建出库单，防止重复：以前的推送结果没有确认的先按参考号查找，已存在时直接使用。发出请求之前记为结果未确认；
      * 创建失败后再查一次，服务商明确拒绝且确实查不到的才算没有提交，其余（超时、查询也失败）保持结果未确认，由取消或重推时向服务商核实
      */
     private OwhData.OutboundResult submit(Claim claim, OwhConnector connector, OwhContext ctx, OwhData.OutboundDraft draft) {
-        String existing = claim.retry() ? connector.findOutbound(ctx, draft.refNo()) : null;
+        String existing = claim.retry() && claim.unconfirmed() ? connector.findOutbound(ctx, draft.refNo(), claim.outbound().getCreateTime()) : null;
         if (existing != null) {
             return new OwhData.OutboundResult(existing, null, null, null);
         }
@@ -269,7 +270,7 @@ public class EcomOwhOutboundService {
         } catch (RuntimeException e) {
             String no;
             try {
-                no = connector.findOutbound(ctx, draft.refNo());
+                no = connector.findOutbound(ctx, draft.refNo(), claim.outbound().getCreateTime());
             } catch (RuntimeException ignored) {
                 // 查不了：结果未确认
                 throw e;
@@ -291,21 +292,71 @@ public class EcomOwhOutboundService {
 
     /**
      * 服务商已受理：记为已推送。下单时返回的运单号只说明已取号、还没有出库，等同步到已出库再发货。
-     * 等待期间占用已超时、被取消的，服务商实际会发货，恢复为已推送并提示重新取消（包裹已重新推送的除外）
+     * 占用超时、已被重推或取消接手的不改写新的操作，把服务商单号登记为待核对，处理之前包裹不能取消、改仓或改用其他渠道
      */
-    private void pushSucceeded(Long id, OwhData.OutboundResult result) {
+    private void pushSucceeded(Claim claim, OwhData.OutboundResult result) {
+        Long id = claim.outbound().getId();
+        String no = result.owhOrderNo();
         EcomOwhOutbound locked = outboundMapper.selectForUpdate(id);
-        boolean cancelled = locked.getStatus() == OwhOutboundStatus.CANCELLED;
-        if (locked.getStatus() != OwhOutboundStatus.PUSHING && locked.getStatus() != OwhOutboundStatus.FAILED
-                && !(cancelled && !outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery()
-                .eq(EcomOwhOutbound::getPackageId, locked.getPackageId()).in(EcomOwhOutbound::getStatus, OwhOutboundStatus.ACTIVE)))) {
+        if (locked.getStatus() == OwhOutboundStatus.PUSHING && claim.token().equals(locked.getPushToken())) {
+            outboundMapper.update(owned(id, claim.token()).set(EcomOwhOutbound::getOwhOrderNo, no)
+                    .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED).set(EcomOwhOutbound::getEstimateFee, result.estimateFee())
+                    .set(EcomOwhOutbound::getFeeCurrency, result.feeCurrency()).set(EcomOwhOutbound::getUnconfirmed, 0)
+                    .set(EcomOwhOutbound::getLateOrderNo, withoutLate(locked.getLateOrderNo(), no)).set(EcomOwhOutbound::getErrorMsg, null));
             return;
         }
-        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getOwhOrderNo, result.owhOrderNo())
-                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED).set(EcomOwhOutbound::getEstimateFee, result.estimateFee())
-                .set(EcomOwhOutbound::getFeeCurrency, result.feeCurrency()).set(EcomOwhOutbound::getUnconfirmed, 0)
-                .set(EcomOwhOutbound::getErrorMsg, cancelled ? Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.owh.acceptedAfterCancel") : null)
+        if (no.equals(locked.getOwhOrderNo()) && locked.getStatus() != OwhOutboundStatus.PUSHING && locked.getStatus() != OwhOutboundStatus.FAILED) {
+            // 接手的操作已经查到并处理了同一张单
+            return;
+        }
+        String late = withoutLate(locked.getLateOrderNo(), no);
+        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getLateOrderNo, late == null ? no : late + "," + no)
                 .eq(EcomOwhOutbound::getId, id));
+    }
+
+    /** 从待核对的单号中去掉一个，没有剩余时为 null */
+    private static String withoutLate(String late, String no) {
+        if (late == null) {
+            return null;
+        }
+        String rest = Arrays.stream(late.split(",")).filter(x -> !x.equals(no)).collect(Collectors.joining(","));
+        return rest.isEmpty() ? null : rest;
+    }
+
+    /**
+     * 作废待核对的服务商单（占用被接手后才返回受理的）：已作废的直接清除，否则向服务商取消，成功的清除；服务商已开始作业、提交截单的保留，之后再核对。
+     * 不影响出库单当前的状态
+     *
+     * @param confirmed 人工已在服务商后台核实处理完，不再调用接口
+     * @return 是否已全部处理
+     */
+    public boolean voidLate(Long id, boolean confirmed) {
+        EcomOwhOutbound o = detail(id);
+        if (o.getLateOrderNo() == null) {
+            throw new BizException("ecom.error.owh.outboundChanged", o.getOutboundNo());
+        }
+        EcomOwhAccount a = confirmed ? null : accountService.get(o.getAccountId());
+        boolean done = true;
+        for (String no : o.getLateOrderNo().split(",")) {
+            if (!confirmed) {
+                OwhConnector connector = support.connector(a.getProvider());
+                OwhContext ctx = support.context(a);
+                if (connector.queryOutbound(ctx, no).status() != OwhOutboundStatus.CANCELLED && !connector.cancelOutbound(ctx, no, null)) {
+                    done = false;
+                    continue;
+                }
+            }
+            tx.run(() -> clearLate(id, no));
+        }
+        return done;
+    }
+
+    private void clearLate(Long id, String no) {
+        EcomOwhOutbound locked = outboundMapper.selectForUpdate(id);
+        if (locked.getLateOrderNo() != null) {
+            outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getLateOrderNo, withoutLate(locked.getLateOrderNo(), no))
+                    .eq(EcomOwhOutbound::getId, id));
+        }
     }
 
     /** 仍由本次操作占用的推送中出库单：推送、取消、中断确认各持有自己的标识，占用超时被接手后不能再改写 */
@@ -336,6 +387,10 @@ public class EcomOwhOutboundService {
             throw new BizException("ecom.error.owh.packageAlreadyPushed", p.getPackageNo());
         }
         EcomOwhOutbound failed = existing.stream().filter(x -> x.getStatus() == OwhOutboundStatus.FAILED).findFirst().orElse(null);
+        if (existing.stream().anyMatch(x -> x.getLateOrderNo() != null)) {
+            // 服务商已有受理的单没有核对，再推送会重复发货
+            throw new BizException("ecom.error.owh.packageLate", p.getPackageNo());
+        }
         LocalDateTime now = LocalDateTime.now();
         String token = newToken();
         if (failed == null) {
@@ -390,6 +445,7 @@ public class EcomOwhOutboundService {
         }
         outboundMapper.update(w.set(EcomOwhOutbound::getOwhOrderNo, owhOrderNo).set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED)
                 .set(EcomOwhOutbound::getErrorMsg, null));
+        tx.run(() -> clearLate(o.getId(), owhOrderNo));
     }
 
     private EcomOwhOutbound newOutbound(EcomPackage p, EcomOwhAccount a, EcomOwhWarehouse m, String product) {
@@ -709,6 +765,11 @@ public class EcomOwhOutboundService {
         if (done == 0) {
             throw new BizException("ecom.error.owh.outboundChanged", o.getOutboundNo());
         }
+        if (owhOrderNo != null) {
+            // 核实到的就是待核对的那一张
+            String found = owhOrderNo;
+            tx.run(() -> clearLate(o.getId(), found));
+        }
         return owhOrderNo;
     }
 
@@ -724,7 +785,7 @@ public class EcomOwhOutboundService {
         EcomOwhAccount a = accountService.get(o.getAccountId());
         OwhConnector connector = support.connector(a.getProvider());
         OwhContext ctx = support.context(a);
-        String no = connector.findOutbound(ctx, p.getPackageNo());
+        String no = connector.findOutbound(ctx, p.getPackageNo(), o.getCreateTime());
         if (no == null) {
             connector.test(ctx);
         }

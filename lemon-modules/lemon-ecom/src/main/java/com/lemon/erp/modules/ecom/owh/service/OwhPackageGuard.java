@@ -36,18 +36,24 @@ public class OwhPackageGuard {
     }
 
     /**
-     * 包裹是否被海外仓占用：推送中 / 处理中 / 截单中 / 已出库，或推送失败但结果未确认（请求已发出，服务商可能已经收到）。
+     * 包裹是否被海外仓占用：推送中 / 处理中 / 截单中 / 已出库，或推送失败但结果未确认（请求已发出，服务商可能已经收到），
+     * 或有待核对的服务商单（占用被接手后才返回受理的，不论出库单状态）。
      * 占用时不能释放、取消、改仓、拆合。一次查询判断，避免两次查询之间状态在推送失败与推送中之间变化
      */
     public boolean occupied(Long packageId) {
         return outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, packageId)
                 .and(w -> w.in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING,
-                        OwhOutboundStatus.OUTBOUND).or(x -> x.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED).eq(EcomOwhOutbound::getUnconfirmed, 1))));
+                        OwhOutboundStatus.OUTBOUND).or(x -> x.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED).eq(EcomOwhOutbound::getUnconfirmed, 1))
+                        .or().isNotNull(EcomOwhOutbound::getLateOrderNo)));
     }
 
     /** 取消、改仓、拆分、合并包裹前：被海外仓占用时提示先取消出库单（结果未确认的取消时向服务商核实） */
     public void checkCancel(EcomPackage p) {
         if (p != null && occupied(p.getId())) {
+            if (outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, p.getId())
+                    .isNotNull(EcomOwhOutbound::getLateOrderNo))) {
+                throw new BizException("ecom.error.owh.packageLate", p.getPackageNo());
+            }
             throw new BizException(failed(p.getId()) ? "ecom.error.owh.packagePushUnconfirmed" : "ecom.error.owh.packagePushed", p.getPackageNo());
         }
     }

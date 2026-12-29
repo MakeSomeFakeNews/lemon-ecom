@@ -25,6 +25,9 @@ public interface EcomOwhStockMapper extends BaseMapper<EcomOwhStock> {
     /** 指定行（带 ERP 账面库存），调整用 */
     List<EcomOwhStock> selectWithErp(@Param("ids") Collection<Long> ids);
 
+    /** 按 ID 顺序锁定库存行（行锁） */
+    List<Long> lockByIds(@Param("ids") Collection<Long> ids);
+
     /** 按编码查物料 ID：[{ code, id }] */
     List<Map<String, Object>> selectMaterialIds(@Param("codes") Collection<String> codes);
 

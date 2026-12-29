@@ -129,11 +129,15 @@ public final class OwhRequests {
     /**
      * 按海外仓数量调整 ERP 库存
      *
-     * @param ids     库存行
+     * @param lines   确认调整的库存行，仓库、物料、差异为确认时看到的，有变化时整单不调整
      * @param bizDate 业务日期，为空取当天
      */
-    public record AdjustRequest(@NotEmpty(message = "{ecom.valid.owh.selectRecords}") @Size(max = 500, message = "{ecom.valid.owh.tooMany}") List<Long> ids,
+    public record AdjustRequest(@NotEmpty(message = "{ecom.valid.owh.selectRecords}") @Size(max = 500, message = "{ecom.valid.owh.tooMany}") List<@Valid AdjustLine> lines,
                                 LocalDate bizDate) {
+    }
+
+    public record AdjustLine(@NotNull(message = "{ecom.valid.owh.selectRecords}") Long id, Long warehouseId, Long materialId,
+                             @NotNull(message = "{ecom.valid.owh.selectRecords}") BigDecimal diffQty) {
     }
 
     /** 从头程货件 / 在途调拨单生成入库单 */

@@ -24,6 +24,12 @@
         </foreach>
     </update>
 
+    <select id="selectListingsForUpdate" resultType="com.lemon.erp.modules.ecom.entity.EcomListing" flushCache="true">
+        SELECT id, store_id, currency, seller_sku, platform_item_id, parent_item_id, platform_extra FROM ecom_listing
+        WHERE id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id FOR UPDATE
+    </select>
+
     <!-- 批量改库存成功：同时更新平台可售数量，目标已更换的不更新 -->
     <update id="updateStockPushed">
         UPDATE ecom_listing

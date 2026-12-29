@@ -19,6 +19,9 @@ public interface EcomChannelMapper {
     /** 记录回传水位：items 为 EcomListingSyncService.pushMark（回传前的目标与数量），返回更新的条数 */
     int updatePushed(@Param("items") Collection<EcomListing> items, @Param("time") LocalDateTime time);
 
+    /** 按 ID 顺序锁定在线商品，返回推送目标（店铺、币种、平台 SKU、商品 ID、附加 ID） */
+    List<EcomListing> selectListingsForUpdate(@Param("ids") Collection<Long> ids);
+
     /** 批量改库存回传成功：更新平台可售数量与回传水位，目标已更换时返回 0 */
     int updateStockPushed(@Param("i") EcomListing mark, @Param("lock") boolean lock, @Param("time") LocalDateTime time);
 

@@ -77,6 +77,11 @@
         LIMIT 500
     </select>
 
+    <update id="recoverRetry">
+        UPDATE ecom_auto_log SET result = #{result}, error_msg = #{error}, update_time = #{now}
+        WHERE id = #{id} AND retry_count = #{retryCount} AND result = 'RUNNING' AND update_time &lt; #{before}
+    </update>
+
     <delete id="deleteBefore">
         DELETE FROM ecom_auto_log WHERE create_time &lt; #{before}
     </delete>

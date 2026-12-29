@@ -11,6 +11,7 @@
       <template v-if="detail">
         <OwhFlowSteps :flow="outboundFlow(detail)" />
         <a-alert v-if="detail.errorMsg" type="warning" show-icon class="block" :message="$t('ecomOwh.common.errorMsg')" :description="detail.errorMsg" />
+        <a-alert v-if="detail.lateOrderNo" type="warning" show-icon class="block" :message="$t('ecomOwh.cancel.lateTitle', { no: detail.lateOrderNo })" :description="$t('ecomOwh.cancel.lateTip')" />
         <div class="section-title">{{ $t('ecomOwh.section.basic') }}</div>
         <a-descriptions :column="{ xs: 1, sm: 2, lg: 3 }" size="small" class="block">
           <a-descriptions-item :label="$t('ecomOwh.outbound.packageNo')">
@@ -69,7 +70,7 @@ import { money, qty, symMoney } from '@/utils/number'
 import { canCancelOutbound, canRepush, canSyncOutbound, outboundFlow } from './owh'
 
 /** 海外仓出库单详情：服务商单号与状态、运单号、费用、出库明细（物料编码即海外仓 SKU）。open(id)、reload()；操作交给页面（事件带出库单） */
-const emit = defineEmits(['sync', 'repush', 'cancel'])
+const emit = defineEmits(['sync', 'repush', 'cancel', 'voidLate'])
 const { t } = useI18n()
 const router = useRouter()
 const userStore = useUserStore()
@@ -116,6 +117,7 @@ const actions = computed(() => {
   if (canSyncOutbound(d) && userStore.hasPerm('ecom:owhOutbound:sync')) out.push({ key: 'sync', label: t('ecomOwh.outbound.sync'), icon: SyncOutlined, primary: true, run: () => emit('sync', d) })
   if (canRepush(d) && userStore.hasPerm('ecom:owhOutbound:push')) out.push({ key: 'repush', label: t('ecomOwh.outbound.repush'), icon: RedoOutlined, primary: true, run: () => emit('repush', d) })
   if (canCancelOutbound(d) && userStore.hasPerm('ecom:owhOutbound:cancel')) out.push({ key: 'cancel', label: t('ecomOwh.outbound.cancel'), icon: CloseCircleOutlined, danger: true, run: () => emit('cancel', d) })
+  if (d?.lateOrderNo && userStore.hasPerm('ecom:owhOutbound:cancel')) out.push({ key: 'voidLate', label: t('ecomOwh.outbound.voidLate'), icon: CloseCircleOutlined, danger: true, run: () => emit('voidLate', d) })
   return out
 })
 

@@ -59,9 +59,13 @@ public final class PublishViews {
     public record ActionError(Long id, String name, String message) {
     }
 
-    /** 批量改价 / 改库存的一行（预览与执行结果） */
+    /**
+     * 批量改价 / 改库存的一行（预览与执行结果）
+     *
+     * @param target 修改目标（店铺、平台 SKU、商品 ID 等）的摘要，执行时原样带回核对
+     */
     public record ChangeRow(Long listingId, Long storeId, String storeName, String sellerSku, String title, String currency, BigDecimal oldValue,
-                            BigDecimal newValue, BigDecimal estMargin, PriceChangeStatus status, String message) {
+                            BigDecimal newValue, BigDecimal estMargin, PriceChangeStatus status, String message, String target) {
     }
 
     /** 批量改价 / 改库存的结果 */

@@ -65,6 +65,7 @@ public class WinitConnector implements OwhConnector {
     private static final int ADDRESS_MAX = 100;
     /** 查找出库单、退货订单时往前的天数 */
     private static final int LOOKBACK_DAYS = 180;
+    private static final int FIND_PAGE_SIZE = 20;
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final OwhInfo INFO = new OwhInfo(OwhProvider.WINIT, "ecom.label.owh.provider.winit", List.of(
             CarrierField.text("appKey", "ecom.label.owh.cred.winitAccount", true),
@@ -244,14 +245,24 @@ public class WinitConnector implements OwhConnector {
 
     /** 按卖家订单号查找（不传状态时不含已作废的） */
     @Override
-    public String findOutbound(OwhContext ctx, String refNo) {
+    public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
         LocalDate today = LocalDate.now();
-        for (JsonNode n : OwhHttp.array(call(ctx, "queryOutboundOrderList", V1, Map.of("sellerOrderNo", refNo, "dateOrderedStartDate",
-                today.minusDays(LOOKBACK_DAYS).toString(), "dateOrderedEndDate", today.plusDays(1).toString(), "pageSize", 20, "pageNum", 1)), "list")) {
-            String status = OwhHttp.first(n, "status");
-            if (refNo.equals(OwhHttp.first(n, "sellerOrderNo")) && !"VO".equals(status) && !"VOI".equals(status)) {
-                return OwhHttp.first(n, "documentNo");
+        if (since != null && since.toLocalDate().isBefore(today.minusDays(LOOKBACK_DAYS - 1))) {
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+        }
+        JsonNode list = OwhHttp.requireArray(call(ctx, "queryOutboundOrderList", V1, Map.of("sellerOrderNo", refNo, "dateOrderedStartDate",
+                today.minusDays(LOOKBACK_DAYS).toString(), "dateOrderedEndDate", today.plusDays(1).toString(), "pageSize", FIND_PAGE_SIZE, "pageNum", 1)), NAME, "list");
+        for (JsonNode n : list) {
+            if (refNo.equals(OwhHttp.first(n, "sellerOrderNo"))) {
+                String status = require(n, "status");
+                if (!"VO".equals(status) && !"VOI".equals(status)) {
+                    return require(n, "documentNo");
+                }
             }
+        }
+        if (list.size() >= FIND_PAGE_SIZE) {
+            // 没有按参考号筛选、结果不完整，不能认定没有
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
         }
         return null;
     }
