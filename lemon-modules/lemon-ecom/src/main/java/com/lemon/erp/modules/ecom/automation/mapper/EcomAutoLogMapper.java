@@ -33,8 +33,11 @@ public interface EcomAutoLogMapper extends BaseMapper<EcomAutoLog> {
     /** 某触发器最近的事件（试运行），按对象去重前的原始日志 */
     List<EcomAutoLog> selectRecentEvents(@Param("trigger") AutoTrigger trigger, @Param("limit") int limit);
 
-    /** 登记一次重试：重试次数仍为 retryCount 时 + 1，返回 0 表示已有其他重试 */
-    int claimRetry(@Param("id") Long id, @Param("retryCount") int retryCount);
+    /** 登记一次重试：仍为失败 / 部分成功且重试次数为 retryCount 时改为执行中、次数 + 1，返回 0 表示已有其他重试 */
+    int claimRetry(@Param("id") Long id, @Param("retryCount") int retryCount, @Param("now") LocalDateTime now);
+
+    /** 某时间之前开始、一直没有结束的重试（进程中断） */
+    List<EcomAutoLog> selectInterruptedRetries(@Param("before") LocalDateTime before);
 
     /** 清理某时间之前的日志 */
     int deleteBefore(@Param("before") LocalDateTime before);

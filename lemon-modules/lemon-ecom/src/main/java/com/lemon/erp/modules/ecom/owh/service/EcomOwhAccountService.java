@@ -375,7 +375,8 @@ public class EcomOwhAccountService {
 
     private boolean hasMappingDocuments(Long mappingId) {
         return outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getMappingId, mappingId)
-                .in(EcomOwhOutbound::getStatus, OwhOutboundStatus.ACTIVE))
+                .and(w -> w.in(EcomOwhOutbound::getStatus, OwhOutboundStatus.ACTIVE)
+                        .or(x -> x.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED).eq(EcomOwhOutbound::getUnconfirmed, 1))))
                 || inboundMapper.exists(Wrappers.<EcomOwhInbound>lambdaQuery().eq(EcomOwhInbound::getMappingId, mappingId)
                 .ne(EcomOwhInbound::getStatus, OwhInboundStatus.CANCELLED));
     }

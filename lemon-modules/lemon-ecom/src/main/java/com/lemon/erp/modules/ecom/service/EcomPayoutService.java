@@ -32,9 +32,9 @@ import com.lemon.erp.modules.fin.service.FinVoucherService;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -82,7 +82,7 @@ public class EcomPayoutService {
     private final FinVoucherService voucherService;
     private final DictLookup dictLookup;
     private final Validator validator;
-    private final TransactionTemplate transactionTemplate;
+    private final EcomTx tx;
 
     public PageResult<EcomPayout> page(long current, long size, PayoutStatus status, Long storeId, LocalDate begin, LocalDate end, String keyword) {
         Page<EcomPayout> page = Page.of(current, size);
@@ -185,10 +185,19 @@ public class EcomPayoutService {
         fill(p, req.payoutDate(), req.amount(), payCurrency, req.exchangeRate());
         p.setAccountId(req.accountId());
         p.setChannel(req.channel());
-        p.setBankRef(req.bankRef());
+        String ref = StringUtils.hasText(req.bankRef()) ? req.bankRef().trim() : null;
+        if (ref != null && refUsed(ref)) {
+            throw new BizException("ecom.error.payout.bankRefUsed", ref);
+        }
+        p.setBankRef(ref);
+        p.setRefKey(ref);
         p.setRemark(req.remark());
         p.setSource(PayoutSource.MANUAL);
-        payoutMapper.updateById(p);
+        try {
+            payoutMapper.updateById(p);
+        } catch (DuplicateKeyException e) {
+            throw new BizException("ecom.error.payout.bankRefUsed", ref);
+        }
         postVoucher(p);
     }
 
@@ -214,8 +223,9 @@ public class EcomPayoutService {
         }
         fill(p, flow.getPayoutDate(), flow.getAmount(), payCurrency, payCurrency.equals(p.getCurrency()) ? flow.getExchangeRate() : null);
         copyFlow(flow, p);
-        payoutMapper.updateById(p);
+        // 先删除流水再写入：流水号标识唯一
         payoutMapper.deleteById(flowId);
+        payoutMapper.updateById(p);
         postVoucher(p);
     }
 
@@ -231,6 +241,12 @@ public class EcomPayoutService {
         if (p.getVoucherId() != null) {
             voucherService.deleteOwned(p.getVoucherId());
         }
+        payoutMapper.update(Wrappers.<EcomPayout>lambdaUpdate().set(EcomPayout::getPayoutDate, null).set(EcomPayout::getAmount, null)
+                .set(EcomPayout::getPayCurrency, null).set(EcomPayout::getAccountId, null).set(EcomPayout::getChannel, null)
+                .set(EcomPayout::getBankRef, null).set(EcomPayout::getRefKey, null).set(EcomPayout::getExchangeRate, null).set(EcomPayout::getAmountBase, null)
+                .set(EcomPayout::getFxDiff, null).set(EcomPayout::getAmountDiff, null).set(EcomPayout::getVoucherId, null)
+                .set(EcomPayout::getRemark, null).set(EcomPayout::getSource, PayoutSource.SETTLEMENT).set(EcomPayout::getStatus, PayoutStatus.PENDING)
+                .eq(EcomPayout::getId, id));
         if (p.getSource() == PayoutSource.IMPORT) {
             EcomPayout flow = new EcomPayout();
             flow.setStoreId(p.getStoreId());
@@ -242,17 +258,12 @@ public class EcomPayoutService {
             flow.setAccountId(p.getAccountId());
             flow.setChannel(p.getChannel());
             flow.setBankRef(p.getBankRef());
+            flow.setRefKey(p.getRefKey());
             flow.setRemark(p.getRemark());
             flow.setExchangeRate(Objects.equals(flow.getCurrency(), p.getCurrency()) ? p.getExchangeRate() : null);
             flow.setStatus(PayoutStatus.DIFF);
             payoutMapper.insert(flow);
         }
-        payoutMapper.update(Wrappers.<EcomPayout>lambdaUpdate().set(EcomPayout::getPayoutDate, null).set(EcomPayout::getAmount, null)
-                .set(EcomPayout::getPayCurrency, null).set(EcomPayout::getAccountId, null).set(EcomPayout::getChannel, null)
-                .set(EcomPayout::getBankRef, null).set(EcomPayout::getExchangeRate, null).set(EcomPayout::getAmountBase, null)
-                .set(EcomPayout::getFxDiff, null).set(EcomPayout::getAmountDiff, null).set(EcomPayout::getVoucherId, null)
-                .set(EcomPayout::getRemark, null).set(EcomPayout::getSource, PayoutSource.SETTLEMENT).set(EcomPayout::getStatus, PayoutStatus.PENDING)
-                .eq(EcomPayout::getId, id));
     }
 
     /** 删除未匹配的流水 */
@@ -300,7 +311,8 @@ public class EcomPayoutService {
         }
         int[] counts = new int[4];
         try {
-            transactionTemplate.executeWithoutResult(status -> {
+            // 读已提交：等到锁之后要读到其他请求刚提交的流水
+            tx.run(() -> {
                 Set<Long> used = new HashSet<>();
                 Set<String> refs = new HashSet<>();
                 for (ImportRow<PayoutImportRow> row : rows) {
@@ -311,7 +323,8 @@ public class EcomPayoutService {
                     }
                 }
                 if (!errors.isEmpty()) {
-                    status.setRollbackOnly();
+                    // 有错误的行时整批回滚，错误由下面返回
+                    throw new IllegalStateException("payout import rejected");
                 }
             });
         } catch (RuntimeException ex) {
@@ -326,10 +339,15 @@ public class EcomPayoutService {
         return new PayoutImportResult(req.rows().size(), imported, counts[0], counts[1], counts[2], counts[3], List.of());
     }
 
+    /** 流水号是否已导入或登记过（含升级前的重复记录） */
+    private boolean refUsed(String ref) {
+        return payoutMapper.exists(Wrappers.<EcomPayout>lambdaQuery().and(w -> w.eq(EcomPayout::getBankRef, ref).or(x -> x.eq(EcomPayout::getRefKey, ref))));
+    }
+
     /** counts：0 匹配、1 其中有差异、2 未匹配、3 跳过 */
     private void importOne(PayoutImportRequest req, PayoutImportRow r, Map<String, EcomStore> stores, Set<Long> used, Set<String> refs, int[] counts) {
         String ref = StringUtils.hasText(r.getBankRef()) ? r.getBankRef().trim() : null;
-        if (ref != null && (!refs.add(ref) || payoutMapper.exists(Wrappers.<EcomPayout>lambdaQuery().eq(EcomPayout::getBankRef, ref)))) {
+        if (ref != null && (!refs.add(ref) || refUsed(ref))) {
             counts[3]++;
             return;
         }
@@ -346,31 +364,39 @@ public class EcomPayoutService {
             }
             best = bestCandidate(r, currency, storeId, req, used);
         }
-        if (best == null) {
-            EcomPayout flow = new EcomPayout();
-            flow.setStoreId(storeId);
-            flow.setSource(PayoutSource.IMPORT);
-            flow.setCurrency(currency);
-            flow.setPayCurrency(currency);
-            flow.setPayoutDate(r.getPayoutDate());
-            flow.setAmount(Decimals.money(r.getAmount()));
-            flow.setAccountId(req.accountId());
-            flow.setChannel(req.channel());
-            flow.setBankRef(ref);
-            flow.setRemark(r.getRemark());
-            flow.setExchangeRate(r.getExchangeRate());
-            flow.setStatus(PayoutStatus.DIFF);
-            payoutMapper.insert(flow);
-            counts[2]++;
+        // 等待应到账记录的锁期间，同一流水可能已由其他请求导入：再确认一次，不能另选一条
+        if (ref != null && refUsed(ref)) {
+            counts[3]++;
             return;
         }
-        fill(best, r.getPayoutDate(), r.getAmount(), currency, currency.equals(best.getCurrency()) ? r.getExchangeRate() : null);
-        best.setAccountId(req.accountId());
-        best.setChannel(req.channel());
-        best.setBankRef(ref);
-        best.setRemark(r.getRemark());
-        best.setSource(PayoutSource.IMPORT);
-        payoutMapper.updateById(best);
+        EcomPayout flow = new EcomPayout();
+        flow.setAccountId(req.accountId());
+        flow.setChannel(req.channel());
+        flow.setBankRef(ref);
+        flow.setRefKey(ref);
+        flow.setRemark(r.getRemark());
+        // 流水号标识唯一：同时导入的后到者等前一个提交后按重复跳过。直接写到最终的记录上，不先插入再转移（转移时会与等待者死锁）
+        try {
+            if (best == null) {
+                flow.setStoreId(storeId);
+                flow.setSource(PayoutSource.IMPORT);
+                flow.setCurrency(currency);
+                flow.setPayCurrency(currency);
+                flow.setPayoutDate(r.getPayoutDate());
+                flow.setAmount(Decimals.money(r.getAmount()));
+                flow.setExchangeRate(r.getExchangeRate());
+                flow.setStatus(PayoutStatus.DIFF);
+                payoutMapper.insert(flow);
+                counts[2]++;
+                return;
+            }
+            fill(best, r.getPayoutDate(), r.getAmount(), currency, currency.equals(best.getCurrency()) ? r.getExchangeRate() : null);
+            copyFlow(flow, best);
+            payoutMapper.updateById(best);
+        } catch (DuplicateKeyException e) {
+            counts[3]++;
+            return;
+        }
         postVoucher(best);
         counts[0]++;
         if (best.getStatus() == PayoutStatus.DIFF) {
@@ -442,6 +468,7 @@ public class EcomPayoutService {
         p.setAccountId(flow.getAccountId());
         p.setChannel(flow.getChannel());
         p.setBankRef(flow.getBankRef());
+        p.setRefKey(flow.getRefKey());
         p.setRemark(flow.getRemark());
         p.setSource(PayoutSource.IMPORT);
     }

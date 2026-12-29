@@ -19,9 +19,18 @@
             last_pushed_time = #{time}
         WHERE
         <foreach collection="items" item="i" open="(" separator=" OR " close=")">
-            (id = #{i.id} AND COALESCE(platform_item_id, '') = #{i.platformItemId} AND COALESCE(parent_item_id, '') = #{i.parentItemId}
+            (id = #{i.id} AND seller_sku = #{i.sellerSku} AND COALESCE(platform_item_id, '') = #{i.platformItemId} AND COALESCE(parent_item_id, '') = #{i.parentItemId}
              AND COALESCE(platform_extra, '') = #{i.platformExtra})
         </foreach>
+    </update>
+
+    <!-- 批量改库存成功：同时更新平台可售数量，目标已更换的不更新 -->
+    <update id="updateStockPushed">
+        UPDATE ecom_listing
+        SET platform_qty = #{i.lastPushedQty}, last_pushed_qty = #{i.lastPushedQty}, last_pushed_time = #{time}
+        <if test="lock">, stock_locked = 1</if>
+        WHERE id = #{i.id} AND seller_sku = #{i.sellerSku} AND COALESCE(platform_item_id, '') = #{i.platformItemId}
+          AND COALESCE(parent_item_id, '') = #{i.parentItemId} AND COALESCE(platform_extra, '') = #{i.platformExtra}
     </update>
 
     <select id="selectLatestLogs" resultType="com.lemon.erp.modules.ecom.dto.ChannelHubViews$LogStat">

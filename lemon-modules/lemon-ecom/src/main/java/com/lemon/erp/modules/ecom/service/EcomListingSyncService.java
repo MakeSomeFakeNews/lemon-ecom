@@ -141,7 +141,8 @@ public class EcomListingSyncService {
         for (int i = 0; i < skus.size(); i += QUERY_BATCH) {
             List<String> chunk = skus.subList(i, Math.min(skus.size(), i + QUERY_BATCH));
             listingMapper.selectList(Wrappers.<EcomListing>lambdaQuery()
-                            .select(EcomListing::getId, EcomListing::getSellerSku, EcomListing::getPlatformItemId, EcomListing::getPlatformExtra)
+                            .select(EcomListing::getId, EcomListing::getSellerSku, EcomListing::getPlatformItemId, EcomListing::getParentItemId,
+                                    EcomListing::getPlatformExtra)
                             .eq(EcomListing::getStoreId, store.getId()).in(EcomListing::getSellerSku, chunk))
                     .forEach(l -> existing.put(l.getSellerSku(), l));
         }
@@ -179,8 +180,7 @@ public class EcomListingSyncService {
                 // 平台商品 ID 变了（如平台把多规格商品拆成独立商品）：平台没有返回父商品时清掉原来的，否则会拼出错误的 ID
                 boolean itemChanged = l.getPlatformItemId() != null && !l.getPlatformItemId().equals(old.getPlatformItemId());
                 // 库存回传的目标（商品 ID、父商品、平台仓库等附加 ID）变了：清掉上次回传的数量，数量相同也要重新回传
-                boolean targetChanged = itemChanged || l.getParentItemId() != null && !l.getParentItemId().equals(old.getParentItemId())
-                        || l.getPlatformExtra() != null && !parseExtra(l.getPlatformExtra()).equals(parseExtra(old.getPlatformExtra()));
+                boolean targetChanged = targetChanged(old, l);
                 listingMapper.update(Wrappers.<EcomListing>lambdaUpdate()
                         .set(targetChanged, EcomListing::getLastPushedQty, null)
                         .set(l.getPlatformItemId() != null, EcomListing::getPlatformItemId, l.getPlatformItemId())
@@ -201,6 +201,32 @@ public class EcomListingSyncService {
             }
         }
         return new int[]{created, updated};
+    }
+
+    /**
+     * 库存回传的目标（平台 SKU、商品 ID、父商品 ID、平台仓库等附加 ID）是否变了，fresh 中为空的字段不修改、不比较。
+     * 所有修改这些字段的入口都要在变化时清掉上次回传的数量，否则数量相同会跳过对新目标的第一次回传
+     */
+    static boolean targetChanged(EcomListing old, EcomListing fresh) {
+        return differs(old.getSellerSku(), fresh.getSellerSku()) || differs(old.getPlatformItemId(), fresh.getPlatformItemId())
+                || differs(old.getParentItemId(), fresh.getParentItemId())
+                || fresh.getPlatformExtra() != null && !parseExtra(fresh.getPlatformExtra()).equals(parseExtra(old.getPlatformExtra()));
+    }
+
+    private static boolean differs(String old, String fresh) {
+        return fresh != null && !fresh.equals(Objects.toString(old, ""));
+    }
+
+    /** 回传前的目标，回传成功后按它核对（{@link EcomChannelMapper#updatePushed}），qty 为回传的数量 */
+    public static EcomListing pushMark(EcomListing l, BigDecimal qty) {
+        EcomListing m = new EcomListing();
+        m.setId(l.getId());
+        m.setLastPushedQty(qty);
+        m.setSellerSku(l.getSellerSku());
+        m.setPlatformItemId(Objects.toString(l.getPlatformItemId(), ""));
+        m.setParentItemId(Objects.toString(l.getParentItemId(), ""));
+        m.setPlatformExtra(Objects.toString(l.getPlatformExtra(), ""));
+        return m;
     }
 
     /** 平台返回的字段写入在线商品（超长的截断，取值不认识的配送方式 / 状态忽略） */
@@ -236,6 +262,12 @@ public class EcomListingSyncService {
     static String extraJson(Map<String, String> extra) {
         Map<String, String> m = ConnectorJson.compact(extra);
         return m.isEmpty() ? null : HttpJson.MAPPER.writeValueAsString(new TreeMap<>(m));
+    }
+
+    /** 附加 ID 中只保留平台仓库 */
+    static String warehouseExtra(String json) {
+        String warehouse = parseExtra(json).get(ListingDraft.EXTRA_WAREHOUSE_ID);
+        return warehouse == null ? null : extraJson(Map.of(ListingDraft.EXTRA_WAREHOUSE_ID, warehouse));
     }
 
     private static Map<String, String> mergeExtra(Map<String, String> saved, Map<String, String> fresh) {
@@ -380,18 +412,11 @@ public class EcomListingSyncService {
             return;
         }
         run.failures.putAll(failed);
-        List<EcomListing> marks = batch.stream().filter(l -> !failed.containsKey(l.getSellerSku())).map(l -> {
-            EcomListing m = new EcomListing();
-            m.setId(l.getId());
-            m.setLastPushedQty(l.getPlatformQty());
-            m.setPlatformItemId(Objects.toString(l.getPlatformItemId(), ""));
-            m.setParentItemId(Objects.toString(l.getParentItemId(), ""));
-            m.setPlatformExtra(Objects.toString(l.getPlatformExtra(), ""));
-            return m;
-        }).toList();
+        List<EcomListing> marks = batch.stream().filter(l -> !failed.containsKey(l.getSellerSku()))
+                .map(l -> pushMark(l, l.getPlatformQty())).toList();
         if (!marks.isEmpty()) {
-            channelMapper.updatePushed(marks, LocalDateTime.now());
-            run.pushed += marks.size();
+            // 回传期间更换了目标的不计入成功数，下次重新回传
+            run.pushed += channelMapper.updatePushed(marks, LocalDateTime.now());
         }
     }
 

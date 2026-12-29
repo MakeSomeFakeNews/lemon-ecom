@@ -162,7 +162,7 @@ public class EcomPackageService {
     /** 订单是否有已打单（或已推送海外仓、已提交多渠道配送）未发货的包裹（内部）：不能直接释放，需要先取消面单 / 海外仓出库单 / 配送单 */
     public boolean hasLabeled(Long orderId) {
         return activeOf(orderId).stream().anyMatch(p -> p.getStatus() == EcomPackageStatus.LABELED
-                || p.getStatus() == EcomPackageStatus.WAIT_LABEL && (owhGuard.pushed(p.getId()) || mcfGuard.active(p.getId())));
+                || p.getStatus() == EcomPackageStatus.WAIT_LABEL && (owhGuard.occupied(p.getId()) || mcfGuard.active(p.getId())));
     }
 
     /** 订单修改收件信息后更新它的待打单包裹上的收件人、国家（运费试算用；合并的包裹取第一个订单）（内部） */
@@ -418,7 +418,7 @@ public class EcomPackageService {
      */
     public void releaseOrder(Long orderId) {
         for (EcomPackage p : activeOf(orderId)) {
-            if (p.getStatus() != EcomPackageStatus.WAIT_LABEL || owhGuard.pushed(p.getId()) || mcfGuard.active(p.getId())) {
+            if (p.getStatus() != EcomPackageStatus.WAIT_LABEL || owhGuard.occupied(p.getId()) || mcfGuard.active(p.getId())) {
                 continue;
             }
             Set<Long> orders = packageItemMapper.selectByPackageIds(List.of(p.getId())).stream().map(EcomPackageItem::getOrderId).collect(Collectors.toSet());

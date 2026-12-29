@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 包裹打单的海外仓拦截（EcomPackageService 调用）：发货仓是海外仓的包裹不在本地向物流商申请运单号（推送海外仓出库单）；
- * 已推送海外仓（推送中 / 处理中 / 截单中 / 已出库）的包裹要先在「海外仓出库」中取消出库单才能取消包裹
+ * 已推送海外仓（推送中 / 处理中 / 截单中 / 已出库）或推送结果未确认的包裹要先在「海外仓出库」中取消出库单才能取消包裹
  */
 @Component
 @RequiredArgsConstructor
@@ -35,24 +35,32 @@ public class OwhPackageGuard {
         }
     }
 
-    /** 包裹是否已推送海外仓（推送中 / 处理中 / 截单中 / 已出库） */
-    public boolean pushed(Long packageId) {
+    /**
+     * 包裹是否被海外仓占用：推送中 / 处理中 / 截单中 / 已出库，或推送失败但结果未确认（请求已发出，服务商可能已经收到）。
+     * 占用时不能释放、取消、改仓、拆合。一次查询判断，避免两次查询之间状态在推送失败与推送中之间变化
+     */
+    public boolean occupied(Long packageId) {
         return outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, packageId)
-                .in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND));
+                .and(w -> w.in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING,
+                        OwhOutboundStatus.OUTBOUND).or(x -> x.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED).eq(EcomOwhOutbound::getUnconfirmed, 1))));
     }
 
-    /** 取消包裹前：有处理中的海外仓出库单时提示先取消出库单 */
+    /** 取消、改仓、拆分、合并包裹前：被海外仓占用时提示先取消出库单（结果未确认的取消时向服务商核实） */
     public void checkCancel(EcomPackage p) {
-        if (p != null && pushed(p.getId())) {
-            throw new BizException("ecom.error.owh.packagePushed", p.getPackageNo());
+        if (p != null && occupied(p.getId())) {
+            throw new BizException(failed(p.getId()) ? "ecom.error.owh.packagePushUnconfirmed" : "ecom.error.owh.packagePushed", p.getPackageNo());
         }
     }
 
-    /** 改由其他渠道（多渠道配送）发货前：推送失败的出库单服务商可能已经收到，也要先取消（取消时向服务商确认） */
+    private boolean failed(Long packageId) {
+        return outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, packageId)
+                .eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED));
+    }
+
+    /** 改由其他渠道（多渠道配送）发货前：推送失败的出库单都要先取消，避免之后又被重推 */
     public void checkReroute(EcomPackage p) {
         checkCancel(p);
-        if (p != null && outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery().eq(EcomOwhOutbound::getPackageId, p.getId())
-                .eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED))) {
+        if (p != null && failed(p.getId())) {
             throw new BizException("ecom.error.owh.packagePushUnconfirmed", p.getPackageNo());
         }
     }

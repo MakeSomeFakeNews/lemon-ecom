@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.owh.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lemon.erp.common.enums.EnableStatus;
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -240,24 +242,85 @@ public class EcomOwhOutboundService {
             }
             OwhData.OutboundDraft draft = draft(p, m, product, items, orders,
                     skuService.skus(a.getId(), items.stream().map(EcomPackageItem::getMaterialId).toList()));
-            OwhConnector connector = support.connector(a.getProvider());
-            OwhContext ctx = support.context(a);
-            result = EcomOwhSupport.createOnce(claim.retry(), () -> connector.findOutbound(ctx, draft.refNo()), () -> connector.createOutbound(ctx, draft),
-                    no -> new OwhData.OutboundResult(no, null, null, null));
+            result = submit(claim, support.connector(a.getProvider()), support.context(a), draft);
         } catch (RuntimeException e) {
-            pushFailed(id, e.getMessage());
+            pushFailed(id, claim.token(), e.getMessage());
             throw e;
         }
-        // 下单时返回的运单号只说明已取号、还没有出库：等同步到已出库再发货
-        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getOwhOrderNo, result.owhOrderNo())
-                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED).set(EcomOwhOutbound::getEstimateFee, result.estimateFee())
-                .set(EcomOwhOutbound::getFeeCurrency, result.feeCurrency()).set(EcomOwhOutbound::getErrorMsg, null)
-                .eq(EcomOwhOutbound::getId, id).in(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING, OwhOutboundStatus.FAILED));
+        tx.run(() -> pushSucceeded(id, result));
         return id;
     }
 
-    /** 登记的出库单；retry 为以前推送失败过，服务商可能已经创建 */
-    private record Claim(EcomOwhOutbound outbound, boolean retry) {
+    /**
+     * 向服务商创建出库单，防止重复：以前推送失败过的先按参考号查找，已存在时直接使用。发出请求之前记为结果未确认；
+     * 创建失败后再查一次，服务商明确拒绝且确实查不到的才算没有提交，其余（超时、查询也失败）保持结果未确认，由取消或重推时向服务商核实
+     */
+    private OwhData.OutboundResult submit(Claim claim, OwhConnector connector, OwhContext ctx, OwhData.OutboundDraft draft) {
+        String existing = claim.retry() ? connector.findOutbound(ctx, draft.refNo()) : null;
+        if (existing != null) {
+            return new OwhData.OutboundResult(existing, null, null, null);
+        }
+        Long id = claim.outbound().getId();
+        if (setUnconfirmed(id, claim.token(), true) == 0) {
+            throw new BizException("ecom.error.owh.outboundChanged", claim.outbound().getOutboundNo());
+        }
+        try {
+            return connector.createOutbound(ctx, draft);
+        } catch (RuntimeException e) {
+            String no;
+            try {
+                no = connector.findOutbound(ctx, draft.refNo());
+            } catch (RuntimeException ignored) {
+                // 查不了：结果未确认
+                throw e;
+            }
+            if (no != null) {
+                return new OwhData.OutboundResult(no, null, null, null);
+            }
+            // 以前的推送结果未确认时不能只凭这一次的拒绝认定没有提交
+            if (!claim.unconfirmed() && e instanceof BizException b && !UNREACHABLE.contains(b.getMessageKey())) {
+                setUnconfirmed(id, claim.token(), false);
+            }
+            throw e;
+        }
+    }
+
+    private int setUnconfirmed(Long id, String token, boolean unconfirmed) {
+        return outboundMapper.update(owned(id, token).set(EcomOwhOutbound::getUnconfirmed, unconfirmed ? 1 : 0));
+    }
+
+    /**
+     * 服务商已受理：记为已推送。下单时返回的运单号只说明已取号、还没有出库，等同步到已出库再发货。
+     * 等待期间占用已超时、被取消的，服务商实际会发货，恢复为已推送并提示重新取消（包裹已重新推送的除外）
+     */
+    private void pushSucceeded(Long id, OwhData.OutboundResult result) {
+        EcomOwhOutbound locked = outboundMapper.selectForUpdate(id);
+        boolean cancelled = locked.getStatus() == OwhOutboundStatus.CANCELLED;
+        if (locked.getStatus() != OwhOutboundStatus.PUSHING && locked.getStatus() != OwhOutboundStatus.FAILED
+                && !(cancelled && !outboundMapper.exists(Wrappers.<EcomOwhOutbound>lambdaQuery()
+                .eq(EcomOwhOutbound::getPackageId, locked.getPackageId()).in(EcomOwhOutbound::getStatus, OwhOutboundStatus.ACTIVE)))) {
+            return;
+        }
+        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getOwhOrderNo, result.owhOrderNo())
+                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED).set(EcomOwhOutbound::getEstimateFee, result.estimateFee())
+                .set(EcomOwhOutbound::getFeeCurrency, result.feeCurrency()).set(EcomOwhOutbound::getUnconfirmed, 0)
+                .set(EcomOwhOutbound::getErrorMsg, cancelled ? Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.owh.acceptedAfterCancel") : null)
+                .eq(EcomOwhOutbound::getId, id));
+    }
+
+    /** 仍由本次操作占用的推送中出库单：推送、取消、中断确认各持有自己的标识，占用超时被接手后不能再改写 */
+    private static LambdaUpdateWrapper<EcomOwhOutbound> owned(Long id, String token) {
+        LambdaUpdateWrapper<EcomOwhOutbound> w = Wrappers.<EcomOwhOutbound>lambdaUpdate().eq(EcomOwhOutbound::getId, id)
+                .eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING);
+        return token == null ? w.isNull(EcomOwhOutbound::getPushToken) : w.eq(EcomOwhOutbound::getPushToken, token);
+    }
+
+    private static String newToken() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /** 登记的出库单；retry 为以前推送失败过，服务商可能已经创建；unconfirmed 为以前的推送结果还没有确认 */
+    private record Claim(EcomOwhOutbound outbound, String token, boolean retry, boolean unconfirmed) {
     }
 
     /** 调用服务商之前登记为推送中并提交：锁定包裹后检查，与多渠道配送、其他推送请求互斥；推送失败的记录复用 */
@@ -274,40 +337,59 @@ public class EcomOwhOutboundService {
         }
         EcomOwhOutbound failed = existing.stream().filter(x -> x.getStatus() == OwhOutboundStatus.FAILED).findFirst().orElse(null);
         LocalDateTime now = LocalDateTime.now();
+        String token = newToken();
         if (failed == null) {
             EcomOwhOutbound o = newOutbound(p, a, m, product);
             o.setStatus(OwhOutboundStatus.PUSHING);
             o.setPushTime(now);
             o.setPushCount(1);
+            o.setPushToken(token);
             outboundMapper.insert(o);
-            return new Claim(o, false);
+            return new Claim(o, token, false, false);
         }
-        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getProductCode, product)
-                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING).set(EcomOwhOutbound::getPushTime, now)
+        boolean unconfirmed = isUnconfirmed(failed);
+        if (unconfirmed && !failed.getAccountId().equals(a.getId())) {
+            // 仓库改为对接另一个账号：原账号可能已经收到，要先取消核实
+            throw new BizException("ecom.error.owh.packagePushUnconfirmed", p.getPackageNo());
+        }
+        // 取消与重推互斥：只有状态仍是推送失败的才能占用
+        int claimed = outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getProductCode, product)
+                .set(EcomOwhOutbound::getAccountId, a.getId()).set(EcomOwhOutbound::getMappingId, m.getId())
+                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING).set(EcomOwhOutbound::getPushToken, token).set(EcomOwhOutbound::getPushTime, now)
                 .set(EcomOwhOutbound::getPushCount, count(failed.getPushCount()) + 1).set(EcomOwhOutbound::getErrorMsg, null)
-                .eq(EcomOwhOutbound::getId, failed.getId()));
-        return new Claim(failed, true);
+                .eq(EcomOwhOutbound::getId, failed.getId()).eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED));
+        if (claimed == 0) {
+            throw new BizException("ecom.error.owh.outboundChanged", failed.getOutboundNo());
+        }
+        return new Claim(failed, token, true, unconfirmed);
     }
 
-    private void pushFailed(Long id, String message) {
-        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED)
-                .set(EcomOwhOutbound::getErrorMsg, EcomOwhSupport.abbreviate(message)).eq(EcomOwhOutbound::getId, id)
-                .eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING));
+    private void pushFailed(Long id, String token, String message) {
+        outboundMapper.update(owned(id, token).set(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED)
+                .set(EcomOwhOutbound::getErrorMsg, EcomOwhSupport.abbreviate(message)));
     }
 
-    /** 推送中断（进程退出等）的出库单：超时后按参考号向服务商确认，已创建的记为已推送，没有的记为推送失败；还在推送的不处理 */
+    private static boolean isUnconfirmed(EcomOwhOutbound o) {
+        return Integer.valueOf(1).equals(o.getUnconfirmed());
+    }
+
+    /**
+     * 推送中断（进程退出等）的出库单：超时后按参考号向服务商确认，已创建的记为已推送，没有的记为推送失败（没有提交）；还在推送的不处理。
+     * 确认不了的保持推送中，下次同步再确认，也可以取消
+     */
     private void confirmPushing(EcomOwhOutbound o) {
         if (o.getPushTime() != null && o.getPushTime().plusMinutes(PUSHING_TIMEOUT_MINUTES).isAfter(LocalDateTime.now())) {
             return;
         }
         String owhOrderNo = createdRemotely(o);
+        LambdaUpdateWrapper<EcomOwhOutbound> w = owned(o.getId(), o.getPushToken()).set(EcomOwhOutbound::getUnconfirmed, 0);
         if (owhOrderNo == null) {
-            pushFailed(o.getId(), Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.owh.pushInterrupted"));
+            outboundMapper.update(w.set(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED)
+                    .set(EcomOwhOutbound::getErrorMsg, Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.owh.pushInterrupted")));
             return;
         }
-        outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getOwhOrderNo, owhOrderNo)
-                .set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED).set(EcomOwhOutbound::getErrorMsg, null)
-                .eq(EcomOwhOutbound::getId, o.getId()).eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING));
+        outboundMapper.update(w.set(EcomOwhOutbound::getOwhOrderNo, owhOrderNo).set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHED)
+                .set(EcomOwhOutbound::getErrorMsg, null));
     }
 
     private EcomOwhOutbound newOutbound(EcomPackage p, EcomOwhAccount a, EcomOwhWarehouse m, String product) {
@@ -549,54 +631,104 @@ public class EcomOwhOutboundService {
     // ---------------------------------------------------------------- 取消
 
     /**
-     * 取消 / 截单：推送失败的先确认服务商没有创建（推送超时时可能实际已创建），没有的直接取消；已推送 / 截单中的调用服务商取消（事务之外），服务商已开始作业时为截单中，之后同步结果；
-     * 取消后包裹回到待推送，选择「同时取消包裹」时包裹一并取消（订单回到待审核）
+     * 取消 / 截单：推送失败、推送中断的先核实服务商没有创建（推送超时时可能实际已创建），没有的直接取消；已推送 / 截单中的调用服务商取消（事务之外），
+     * 服务商已开始作业时为截单中，之后同步结果；取消后包裹回到待推送，选择「同时取消包裹」时包裹一并取消（订单回到待审核）
      *
      * @return 取消后的状态
      */
     public OwhOutboundStatus cancel(Long id, CancelRequest req) {
         EcomOwhOutbound o = detail(id);
         OwhOutboundStatus st;
-        String owhOrderNo = o.getStatus() == OwhOutboundStatus.FAILED ? createdRemotely(o) : o.getOwhOrderNo();
-        if (o.getStatus() == OwhOutboundStatus.FAILED && owhOrderNo == null) {
-            st = OwhOutboundStatus.CANCELLED;
-        } else if (o.getStatus() == OwhOutboundStatus.FAILED || o.getStatus() == OwhOutboundStatus.PUSHED || o.getStatus() == OwhOutboundStatus.INTERCEPTING) {
-            EcomOwhAccount a = accountService.get(o.getAccountId());
-            String reason = req == null || !StringUtils.hasText(req.reason()) ? null : req.reason().trim();
-            boolean done = support.connector(a.getProvider()).cancelOutbound(support.context(a), owhOrderNo, reason);
-            st = done ? OwhOutboundStatus.CANCELLED : OwhOutboundStatus.INTERCEPTING;
-        } else {
+        String owhOrderNo = o.getOwhOrderNo();
+        boolean unfinished = o.getStatus() == OwhOutboundStatus.FAILED || o.getStatus() == OwhOutboundStatus.PUSHING;
+        if (unfinished) {
+            owhOrderNo = settleUnfinished(o, req != null && Boolean.TRUE.equals(req.confirmedAbsent()));
+        } else if (o.getStatus() != OwhOutboundStatus.PUSHED && o.getStatus() != OwhOutboundStatus.INTERCEPTING) {
             throw new BizException("ecom.error.owh.outboundNotCancellable", o.getOutboundNo());
         }
-        String remark = req == null || !StringUtils.hasText(req.reason()) ? null : EcomOwhSupport.abbreviate(req.reason().trim());
-        transactionTemplate.executeWithoutResult(s -> {
-            EcomOwhOutbound locked = outboundMapper.selectForUpdate(id);
-            if (locked.getStatus() == OwhOutboundStatus.OUTBOUND || locked.getStatus() == OwhOutboundStatus.SHIPPED) {
-                throw new BizException("ecom.error.owh.outboundNotCancellable", locked.getOutboundNo());
+        String reason = req == null || !StringUtils.hasText(req.reason()) ? null : req.reason().trim();
+        if (unfinished && owhOrderNo == null) {
+            st = OwhOutboundStatus.CANCELLED;
+            if (reason != null) {
+                outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getRemark, reason).eq(EcomOwhOutbound::getId, id));
             }
-            outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getStatus, st)
-                    .set(owhOrderNo != null, EcomOwhOutbound::getOwhOrderNo, owhOrderNo)
-                    .set(remark != null, EcomOwhOutbound::getRemark, remark).set(EcomOwhOutbound::getErrorMsg, null)
-                    .eq(EcomOwhOutbound::getId, id));
-        });
+        } else {
+            EcomOwhAccount a = accountService.get(o.getAccountId());
+            boolean done = support.connector(a.getProvider()).cancelOutbound(support.context(a), owhOrderNo, reason);
+            OwhOutboundStatus target = done ? OwhOutboundStatus.CANCELLED : OwhOutboundStatus.INTERCEPTING;
+            st = transactionTemplate.execute(s -> {
+                EcomOwhOutbound locked = outboundMapper.selectForUpdate(id);
+                if (locked.getStatus() == OwhOutboundStatus.CANCELLED) {
+                    return OwhOutboundStatus.CANCELLED;
+                }
+                if (locked.getStatus() != OwhOutboundStatus.PUSHED && locked.getStatus() != OwhOutboundStatus.INTERCEPTING) {
+                    throw new BizException("ecom.error.owh.outboundNotCancellable", locked.getOutboundNo());
+                }
+                outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getStatus, target)
+                        .set(reason != null, EcomOwhOutbound::getRemark, reason).set(EcomOwhOutbound::getErrorMsg, null)
+                        .eq(EcomOwhOutbound::getId, id));
+                return target;
+            });
+        }
         if (st == OwhOutboundStatus.CANCELLED && req != null && Boolean.TRUE.equals(req.cancelPackage())) {
             packageService.cancel(o.getPackageId());
         }
         return st;
     }
 
-    /** 推送失败的出库单在服务商处是否其实已经创建，返回服务商单号；因授权、地址等原因根本没有推出去的为 null */
-    private String createdRemotely(EcomOwhOutbound o) {
+    /**
+     * 取消推送失败、推送中断的出库单：先占用（与重推互斥，正在推送的不能取消），再向服务商核实；没有创建的记为已取消，
+     * 其实已创建的记为已推送、由调用方继续向服务商取消。核实不了的恢复为推送失败并抛出原因
+     *
+     * @param confirmedAbsent 接口核实不了时，以人工在服务商后台的确认为准（没有该出库单或已作废）
+     * @return 服务商单号，没有创建的为 null
+     */
+    private String settleUnfinished(EcomOwhOutbound o, boolean confirmedAbsent) {
+        String token = newToken();
+        LocalDateTime now = LocalDateTime.now();
+        int claimed = outboundMapper.update(Wrappers.<EcomOwhOutbound>lambdaUpdate().set(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING)
+                .set(EcomOwhOutbound::getPushToken, token).set(EcomOwhOutbound::getPushTime, now).eq(EcomOwhOutbound::getId, o.getId())
+                .and(w -> w.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.FAILED).or(x -> x.eq(EcomOwhOutbound::getStatus, OwhOutboundStatus.PUSHING)
+                        .le(EcomOwhOutbound::getPushTime, now.minusMinutes(PUSHING_TIMEOUT_MINUTES)))));
+        if (claimed == 0) {
+            throw new BizException("ecom.error.owh.outboundChanged", o.getOutboundNo());
+        }
+        String owhOrderNo = null;
         try {
-            EcomOwhAccount a = accountService.get(o.getAccountId());
-            EcomPackage p = packageMapper.selectById(o.getPackageId());
-            return p == null ? null : support.connector(a.getProvider()).findOutbound(support.context(a), p.getPackageNo());
-        } catch (BizException e) {
-            if (UNREACHABLE.contains(e.getMessageKey())) {
+            // 占用后重新读取：等待期间其他请求可能重推过，结果未确认
+            owhOrderNo = createdRemotely(outboundMapper.selectById(o.getId()));
+        } catch (RuntimeException e) {
+            if (!confirmedAbsent) {
+                pushFailed(o.getId(), token, e.getMessage());
                 throw e;
             }
+        }
+        int done = outboundMapper.update(owned(o.getId(), token).set(EcomOwhOutbound::getUnconfirmed, 0).set(EcomOwhOutbound::getErrorMsg, null)
+                .set(EcomOwhOutbound::getPushTime, o.getPushTime()).set(owhOrderNo != null, EcomOwhOutbound::getOwhOrderNo, owhOrderNo)
+                .set(EcomOwhOutbound::getStatus, owhOrderNo == null ? OwhOutboundStatus.CANCELLED : OwhOutboundStatus.PUSHED));
+        if (done == 0) {
+            throw new BizException("ecom.error.owh.outboundChanged", o.getOutboundNo());
+        }
+        return owhOrderNo;
+    }
+
+    /**
+     * 推送失败、中断的出库单在服务商处是否其实已经创建，返回服务商单号；请求没有发出去、服务商明确没有的为 null，核实不了时抛出原因。
+     * 有的服务商授权失效时按参考号查询也只返回「查不到」，没有查到的再测试一次授权，避免误认为没有创建
+     */
+    private String createdRemotely(EcomOwhOutbound o) {
+        if (!isUnconfirmed(o)) {
             return null;
         }
+        EcomPackage p = packageMapper.selectById(o.getPackageId());
+        EcomOwhAccount a = accountService.get(o.getAccountId());
+        OwhConnector connector = support.connector(a.getProvider());
+        OwhContext ctx = support.context(a);
+        String no = connector.findOutbound(ctx, p.getPackageNo());
+        if (no == null) {
+            connector.test(ctx);
+        }
+        return no;
     }
 
     private void recordError(Long id, String message) {

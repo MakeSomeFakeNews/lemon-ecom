@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lemon.erp.common.enums.EnableStatus;
 import com.lemon.erp.common.exception.BizException;
+import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.modules.ecom.automation.dto.AutoLogQuery;
 import com.lemon.erp.modules.ecom.automation.dto.AutoRuleParts;
@@ -37,6 +38,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AutoLogService {
 
+    /** 重试超过这么久没有结束视为已中断 */
+    private static final int RETRY_TIMEOUT_MINUTES = 30;
+
     private final EcomAutoLogMapper logMapper;
     private final EcomAutoRuleMapper ruleMapper;
     private final AutoRuleService ruleService;
@@ -65,8 +69,8 @@ public class AutoLogService {
 
     /**
      * 重试失败的动作（以规则创建人的身份执行，不在事务中）：按动作标识找到规则中的原动作、用它当前的配置，只重新执行失败的那几个；
-     * 原动作已删除、更换类型或无法确认是同一个动作时不执行。先原子增加重试次数，重复点击只执行一次。
-     * 合并结果后重新计算日志的结果，重试次数 + 1
+     * 原动作已删除、更换类型或无法确认是同一个动作时不执行。执行前原子地改为执行中、重试次数 + 1，执行期间不能再次重试；
+     * 完成时按次数核对仍是本次重试，合并结果后重新计算日志的结果。日志始终只计一次每日上限（按首次执行时间）
      */
     public EcomAutoLog retry(Long id) {
         EcomAutoLog l = require(id);
@@ -90,21 +94,45 @@ public class AutoLogService {
         if (failed.isEmpty()) {
             throw new BizException("ecom.error.auto.retryNothing");
         }
-        if (logMapper.claimRetry(id, l.getRetryCount() == null ? 0 : l.getRetryCount()) == 0) {
+        AutoEvent e = AutoStoredEvent.parse(l.getTriggerCode(), l.getObjectKey(), l.getEventJson());
+        int version = l.getRetryCount() == null ? 0 : l.getRetryCount();
+        if (logMapper.claimRetry(id, version, LocalDateTime.now()) == 0) {
             throw new BizException("ecom.error.auto.retryRunning");
         }
-        AutoEvent e = AutoStoredEvent.parse(l.getTriggerCode(), l.getObjectKey(), l.getEventJson());
+        version++;
         Map<Integer, AutoViews.ActionResult> retried = new HashMap<>();
-        engine.runActions(rule, e, List.copyOf(failed.keySet())).forEach(r -> {
-            int origin = failed.get(r.index()).index();
-            retried.put(origin, new AutoViews.ActionResult(origin, r.type(), r.status(), r.message(), r.costMs(), r.actionId()));
-        });
+        try {
+            engine.runActions(rule, e, List.copyOf(failed.keySet())).forEach(r -> {
+                int origin = failed.get(r.index()).index();
+                retried.put(origin, new AutoViews.ActionResult(origin, r.type(), r.status(), r.message(), r.costMs(), r.actionId()));
+            });
+        } catch (RuntimeException ex) {
+            // 动作没有开始执行（如规则创建人已停用）：恢复原来的结果
+            finishRetry(id, version, results, String.valueOf(ex.getMessage()));
+            throw ex;
+        }
         results.replaceAll(r -> retried.getOrDefault(r.index(), r));
-        AutoResult result = AutoEngine.summarize(results);
-        logMapper.update(Wrappers.<EcomAutoLog>lambdaUpdate().set(EcomAutoLog::getActionsJson, AutoRuleCodec.json(results))
-                .set(EcomAutoLog::getResult, result).set(EcomAutoLog::getErrorMsg, AutoText.cut(AutoEngine.firstError(results), 500))
-                .eq(EcomAutoLog::getId, id));
+        finishRetry(id, version, results, AutoEngine.firstError(results));
         return detail(id);
+    }
+
+    private void finishRetry(Long id, int version, List<AutoViews.ActionResult> results, String error) {
+        logMapper.update(Wrappers.<EcomAutoLog>lambdaUpdate().set(EcomAutoLog::getActionsJson, AutoRuleCodec.json(results))
+                .set(EcomAutoLog::getResult, AutoEngine.summarize(results)).set(EcomAutoLog::getErrorMsg, AutoText.cut(error, 500))
+                .set(EcomAutoLog::getUpdateTime, LocalDateTime.now()).eq(EcomAutoLog::getId, id).eq(EcomAutoLog::getRetryCount, version));
+    }
+
+    /**
+     * 重试中途中断（进程退出）的日志恢复为失败，注明动作可能已经执行，由人工核对后决定是否再重试；定时扫描前调用。
+     * 首次执行中断的没有动作结果，仍停在执行中
+     *
+     * @return 恢复的条数
+     */
+    public int recoverInterruptedRetries() {
+        List<EcomAutoLog> list = logMapper.selectInterruptedRetries(LocalDateTime.now().minusMinutes(RETRY_TIMEOUT_MINUTES));
+        list.forEach(l -> finishRetry(l.getId(), l.getRetryCount(), actions(l.getActionsJson()),
+                Messages.get(Messages.DEFAULT_LOCALE, "ecom.text.auto.retryInterrupted")));
+        return list.size();
     }
 
     /** 失败的动作在规则中现在的位置，原动作不在了为 -1；没有标识的旧日志只有在规则之后没有保存过（动作也没有标识）时按位置对应 */

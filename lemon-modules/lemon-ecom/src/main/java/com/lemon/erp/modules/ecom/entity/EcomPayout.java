@@ -2,6 +2,7 @@ package com.lemon.erp.modules.ecom.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lemon.erp.common.base.BaseEntity;
 import com.lemon.erp.modules.ecom.model.EcomPlatform;
@@ -40,6 +41,9 @@ public class EcomPayout extends BaseEntity {
     /** 收款平台（业务字典 ecom_payout_channel） */
     private String channel;
     private String bankRef;
+    /** 流水号占用标识（租户内唯一）：同一流水号只能归属一笔到账；没有流水号、升级前已重复的为空 */
+    @JsonIgnore
+    private String refKey;
     /** 到账汇率：1 结算币种 = exchangeRate 本位币 */
     private BigDecimal exchangeRate;
     private BigDecimal amountBase;

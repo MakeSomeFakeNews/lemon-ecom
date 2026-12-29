@@ -65,8 +65,17 @@
     </select>
 
     <update id="claimRetry">
-        UPDATE ecom_auto_log SET retry_count = retry_count + 1 WHERE id = #{id} AND retry_count = #{retryCount}
+        UPDATE ecom_auto_log SET retry_count = retry_count + 1, result = 'RUNNING', update_time = #{now}
+        WHERE id = #{id} AND retry_count = #{retryCount} AND result IN ('FAILED', 'PARTIAL')
     </update>
+
+    <select id="selectInterruptedRetries" resultType="com.lemon.erp.modules.ecom.automation.entity.EcomAutoLog">
+        SELECT id, retry_count, actions_json
+        FROM ecom_auto_log
+        WHERE result = 'RUNNING' AND retry_count &gt; 0 AND update_time &lt; #{before}
+        ORDER BY id
+        LIMIT 500
+    </select>
 
     <delete id="deleteBefore">
         DELETE FROM ecom_auto_log WHERE create_time &lt; #{before}

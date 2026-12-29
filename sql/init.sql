@@ -5267,6 +5267,7 @@ CREATE TABLE ecom_payout (
     account_id      BIGINT                  DEFAULT NULL COMMENT '到账账户(fin_account 现金 / 银行末级科目)',
     channel         VARCHAR(16)             DEFAULT NULL COMMENT '收款平台(业务字典 ecom_payout_channel)',
     bank_ref        VARCHAR(64)             DEFAULT NULL COMMENT '银行 / 收款平台流水号',
+    ref_key         VARCHAR(64)             DEFAULT NULL COMMENT '流水号占用标识（同一流水号只能归属一笔到账，升级前已重复的为空）',
     exchange_rate   DECIMAL(18, 6)          DEFAULT NULL COMMENT '到账汇率（1 结算币种 = 本位币）',
     amount_base     DECIMAL(18, 2)          DEFAULT NULL COMMENT '到账本位币金额',
     fx_diff         DECIMAL(18, 2)          DEFAULT NULL COMMENT '汇兑差额（本位币）= 应到账原币 × (到账汇率 − 结算汇率)，正数为收益',
@@ -5278,6 +5279,7 @@ CREATE TABLE ecom_payout (
     create_time     DATETIME                DEFAULT NULL COMMENT '创建时间',
     update_time     DATETIME                DEFAULT NULL COMMENT '更新时间',
     PRIMARY KEY (id),
+    UNIQUE KEY uk_ecom_payout_ref_key (ref_key, tenant_id),
     KEY idx_ecom_payout_settlement (settlement_id),
     KEY idx_ecom_payout_status (status, expected_date),
     KEY idx_ecom_payout_ref (bank_ref)
@@ -7916,6 +7918,8 @@ CREATE TABLE ecom_owh_outbound (
     ship_time       DATETIME                DEFAULT NULL COMMENT 'ERP 发货（出库、回传平台）时间',
     sync_time       DATETIME                DEFAULT NULL COMMENT '最近一次同步时间',
     push_count      INT            NOT NULL DEFAULT 0 COMMENT '推送次数',
+    unconfirmed     TINYINT        NOT NULL DEFAULT 0 COMMENT '推送请求已发出、结果未确认 1是（服务商可能已收到，核实前包裹不能取消、改仓、拆合）',
+    push_token      VARCHAR(32)             DEFAULT NULL COMMENT '推送中占用者的标识',
     error_msg       VARCHAR(500)            DEFAULT NULL COMMENT '最近一次推送 / 同步 / 发货失败的原因',
     remark          VARCHAR(255)            DEFAULT NULL COMMENT '备注',
     create_by       BIGINT                  DEFAULT NULL COMMENT '创建人',
@@ -10344,4 +10348,5 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_01_fin_r
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_04_fulfillment_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_02_ecom_review_fixes.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_06_ecom_recheck_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_05_fin_fx_revaluation.sql', NOW());

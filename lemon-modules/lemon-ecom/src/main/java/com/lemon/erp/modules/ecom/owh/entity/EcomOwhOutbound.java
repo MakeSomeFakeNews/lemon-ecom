@@ -3,6 +3,7 @@ package com.lemon.erp.modules.ecom.owh.entity;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lemon.erp.common.base.BaseEntity;
 import com.lemon.erp.modules.ecom.model.EcomPackageStatus;
@@ -45,6 +46,12 @@ public class EcomOwhOutbound extends BaseEntity {
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime syncTime;
     private Integer pushCount;
+    /** 推送请求已发出、结果还没有确认 1 是：服务商可能已经收到，核实之前包裹不能取消、改仓、拆合或改用其他渠道 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private Integer unconfirmed;
+    /** 推送中占用者的标识：每次推送、取消生成新的，占用超时被接手后原操作不能再改写 */
+    @JsonIgnore
+    private String pushToken;
     private String errorMsg;
     private String remark;
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)

@@ -728,6 +728,26 @@ public class EcomOrderService {
         return StringUtils.hasText(l.getSellerSku()) && (i.getSellerSku() == null || !l.getSellerSku().trim().equalsIgnoreCase(i.getSellerSku().trim()));
     }
 
+    /** 平台没有给出金额时仍能确定的商品更换：行 ID 在两边都唯一对应、SKU 不同。本地订单行 ID → 平台行 */
+    private static Map<Long, OrderDraft.Line> replacedLines(List<EcomOrderItem> items, OrderDraft d) {
+        Map<Long, OrderDraft.Line> out = new LinkedHashMap<>();
+        for (EcomOrderItem i : items) {
+            String lineId = i.getPlatformLineId();
+            if (!StringUtils.hasText(lineId) || items.stream().filter(x -> lineId.equals(x.getPlatformLineId())).count() > 1) {
+                continue;
+            }
+            List<OrderDraft.Line> lines = d.getLines().stream().filter(l -> lineId.equals(l.getPlatformLineId())).toList();
+            if (lines.size() == 1 && (lines.get(0).getQty() == null || lines.get(0).getQty().signum() > 0) && skuChanged(i, lines.get(0))) {
+                out.put(i.getId(), lines.get(0));
+            }
+        }
+        return out;
+    }
+
+    private static String describeReplaced(Map<Long, OrderDraft.Line> replaced, List<EcomOrderItem> items) {
+        return describe(new LineDiff(replaced, List.of(), List.of(), true), items.stream().filter(i -> replaced.containsKey(i.getId())).toList());
+    }
+
     /** 行、SKU、件数变化的说明：SKU 原件数 → 新件数，更换 SKU 的为 原 SKU × 件数 → 新 SKU × 件数；没有变化时为空 */
     private static String describe(LineDiff diff, List<EcomOrderItem> items) {
         List<String> out = new ArrayList<>();
@@ -758,10 +778,10 @@ public class EcomOrderService {
         }
         List<EcomOrderItem> items = itemMapper.selectByOrderId(o.getId());
         LineDiff diff = diff(items, d);
-        if (diff == null || diff.structural() && !diff.reliable()) {
+        if (diff != null && diff.structural() && !diff.reliable()) {
             return;
         }
-        String text = describe(diff, items);
+        String text = diff == null ? describeReplaced(replacedLines(items, d), items) : describe(diff, items);
         if (text.isEmpty()) {
             return;
         }
@@ -923,13 +943,81 @@ public class EcomOrderService {
         return t.substring(0, Character.isHighSurrogate(t.charAt(max - 1)) ? max - 1 : max);
     }
 
-    /** 按平台更新订单行（增加、删除、件数、金额）并重算订单金额；平台这次没有给金额、无法判断增删时不改。返回是否有变化 */
+    /**
+     * 平台更换了商品但没有返回金额：按新商品匹配，金额保留原值；原来有金额的挂起，由人工核对金额后再发货
+     *
+     * @return 是否要重新执行审单规则（挂起的不用）
+     */
+    private boolean refreshReplaced(EcomOrder o, List<EcomOrderItem> saved, OrderDraft d) {
+        Map<Long, OrderDraft.Line> replaced = replacedLines(saved, d);
+        if (replaced.isEmpty()) {
+            return false;
+        }
+        String text = describeReplaced(replaced, saved);
+        boolean priced = false;
+        for (EcomOrderItem it : saved) {
+            OrderDraft.Line l = replaced.get(it.getId());
+            if (l != null) {
+                priced |= Decimals.nz(it.getAmount()).signum() != 0;
+                replaceSku(it, l);
+                it.setQty(l.getQty() == null ? it.getQty() : Decimals.qty(l.getQty()));
+                itemMapper.updateById(it);
+            }
+        }
+        rematch(o, saved);
+        if (priced) {
+            holdUnpriced(o, text);
+            return false;
+        }
+        logService.log(o.getId(), EcomOrderLogAction.PLATFORM_STATUS, EcomOrderLogService.text("ecom.log.platformLinesUpdated", text));
+        return true;
+    }
+
+    private static void replaceSku(EcomOrderItem it, OrderDraft.Line l) {
+        it.setSellerSku(l.getSellerSku().trim());
+        it.setPlatformItemId(l.getPlatformItemId());
+        it.setTitle(l.getTitle());
+    }
+
+    /** 商品已更换、新金额未知：挂起待核对，同时更新内存中的订单（调用方随后整单保存） */
+    private void holdUnpriced(EcomOrder o, String text) {
+        String reason = cut(EcomOrderLogService.text("ecom.log.platformSkuNoAmount", text), EXCEPTION_MAX);
+        boolean held = o.getLocalStatus() == EcomLocalStatus.ON_HOLD;
+        stopShipping(o, reason);
+        if (!held) {
+            o.setHoldPrevStatus(o.getLocalStatus());
+            o.setLocalStatus(EcomLocalStatus.ON_HOLD);
+            o.setHoldReason(reason);
+        }
+    }
+
+    /** 行、SKU、件数变了：重新匹配物料，原来的缺货、未匹配判断不再适用 */
+    private void rematch(EcomOrder o, List<EcomOrderItem> items) {
+        String exception = outboundSupport.matchAndSave(o.getStoreId(), items);
+        EcomLocalStatus st = exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION;
+        if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD) {
+            o.setHoldPrevStatus(st);
+        } else {
+            o.setLocalStatus(st);
+        }
+        o.setException(exception);
+        orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, exception).eq(EcomOrder::getId, o.getId()));
+    }
+
+    /**
+     * 按平台更新订单行（增加、删除、件数、金额）并重算订单金额；平台这次没有给金额时只处理能确定的商品更换（{@link #refreshReplaced}），
+     * 无法判断增删时不改。返回是否有变化
+     */
     private boolean refreshAmounts(EcomOrder o, OrderDraft d) {
         List<EcomOrderItem> saved = itemMapper.selectByOrderId(o.getId());
         LineDiff diff = diff(saved, d);
-        if (diff == null || diff.structural() && !diff.reliable()) {
+        if (diff == null) {
+            return refreshReplaced(o, saved, d);
+        }
+        if (diff.structural() && !diff.reliable()) {
             return false;
         }
+        String unpriced = null;
         allotOrderAmounts(d);
         Map<Long, OrderDraft.Line> pairs = diff.pairs();
         List<EcomOrderItem> items = new ArrayList<>(saved);
@@ -956,21 +1044,24 @@ public class EcomOrderService {
         for (EcomOrderItem it : items) {
             OrderDraft.Line l = pairs.get(it.getId());
             BigDecimal qty = Decimals.qty(l.getQty());
-            BigDecimal amount = lineAmount(l);
+            boolean sku = skuChanged(it, l);
+            // 更换了商品而这一行没有返回金额：保留原金额，不以空值覆盖
+            boolean keep = sku && l.getPrice() == null && l.getAmount() == null && Decimals.nz(it.getAmount()).signum() != 0;
+            if (keep) {
+                unpriced = (unpriced == null ? "" : unpriced + ", ") + it.getSellerSku() + " → " + l.getSellerSku().trim(); // i18n-ignore 符号
+            }
+            BigDecimal amount = keep ? it.getAmount() : lineAmount(l);
             BigDecimal ship = Decimals.money(Decimals.nz(l.getShipping()));
             BigDecimal lineTax = Decimals.money(Decimals.nz(l.getTax()));
             BigDecimal off = Decimals.money(Decimals.nz(l.getDiscount()));
             boolean qtyDiff = qty.compareTo(Decimals.nz(it.getQty())) != 0;
-            boolean sku = skuChanged(it, l);
             if (sku) {
-                it.setSellerSku(l.getSellerSku().trim());
-                it.setPlatformItemId(l.getPlatformItemId());
-                it.setTitle(l.getTitle());
+                replaceSku(it, l);
             }
             if (sku || qtyDiff || amount.compareTo(Decimals.nz(it.getAmount())) != 0 || ship.compareTo(Decimals.nz(it.getShipping())) != 0
                     || lineTax.compareTo(Decimals.nz(it.getTax())) != 0 || off.compareTo(Decimals.nz(it.getDiscount())) != 0) {
                 it.setQty(qty);
-                it.setPrice(Decimals.nz(l.getPrice()));
+                it.setPrice(keep ? it.getPrice() : Decimals.nz(l.getPrice()));
                 it.setAmount(amount);
                 it.setShipping(ship);
                 it.setTax(lineTax);
@@ -990,16 +1081,10 @@ public class EcomOrderService {
             return false;
         }
         if (rematch) {
-            // 行、SKU、件数变了：原来的缺货、未匹配判断不再适用
-            String exception = outboundSupport.matchAndSave(o.getStoreId(), items);
-            EcomLocalStatus st = exception == null ? EcomLocalStatus.PENDING : EcomLocalStatus.EXCEPTION;
-            if (o.getLocalStatus() == EcomLocalStatus.ON_HOLD) {
-                o.setHoldPrevStatus(st);
-            } else {
-                o.setLocalStatus(st);
-            }
-            o.setException(exception);
-            orderMapper.update(Wrappers.<EcomOrder>lambdaUpdate().set(EcomOrder::getException, exception).eq(EcomOrder::getId, o.getId()));
+            rematch(o, items);
+        }
+        if (unpriced != null) {
+            holdUnpriced(o, unpriced);
         }
         if (!currency.equals(o.getCurrency())) {
             o.setCurrency(currency);

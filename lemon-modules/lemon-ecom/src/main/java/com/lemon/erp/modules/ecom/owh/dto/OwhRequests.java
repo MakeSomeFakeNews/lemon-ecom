@@ -178,9 +178,10 @@ public final class OwhRequests {
     /**
      * 取消 / 截单
      *
-     * @param cancelPackage 取消成功后同时取消包裹（订单回到待审核）
+     * @param cancelPackage   取消成功后同时取消包裹（订单回到待审核）
+     * @param confirmedAbsent 推送结果未确认、接口又核实不了时：已在服务商后台确认没有该出库单或已作废
      */
-    public record CancelRequest(@Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String reason, Boolean cancelPackage) {
+    public record CancelRequest(@Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String reason, Boolean cancelPackage, Boolean confirmedAbsent) {
     }
 
     /** 同步费用：账号为空时同步全部启用账号；日期为空取最近 7 天 */

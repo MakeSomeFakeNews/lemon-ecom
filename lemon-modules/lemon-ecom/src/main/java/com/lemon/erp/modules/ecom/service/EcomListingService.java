@@ -137,6 +137,11 @@ public class EcomListingService {
         }
         l.setId(id);
         listingMapper.updateById(l);
+        if (EcomListingSyncService.targetChanged(old, l)) {
+            // 更换了平台商品：数量相同也要重新回传；附加 ID（库存项、变体等）属于原商品，只留平台仓库，其余由下次拉取在线商品补上
+            listingMapper.update(Wrappers.<EcomListing>lambdaUpdate().set(EcomListing::getLastPushedQty, null)
+                    .set(EcomListing::getPlatformExtra, EcomListingSyncService.warehouseExtra(old.getPlatformExtra())).eq(EcomListing::getId, id));
+        }
         if (l.getMaterialId() == null && old.getMaterialId() != null) {
             listingMapper.update(Wrappers.<EcomListing>lambdaUpdate().set(EcomListing::getMaterialId, null).eq(EcomListing::getId, id));
         }

@@ -43,6 +43,7 @@ public class EcomAutomationJobs {
 
             @Override
             public String run(JobParams params) {
+                logService.recoverInterruptedRetries();
                 return text(scanService.scan(AutoScanMode.FREQUENT));
             }
         };

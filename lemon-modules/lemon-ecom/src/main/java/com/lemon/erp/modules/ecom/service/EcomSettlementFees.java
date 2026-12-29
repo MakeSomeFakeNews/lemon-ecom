@@ -43,19 +43,17 @@ public class EcomSettlementFees {
 
     /**
      * 按科目生成平台费用应收：费用为红字（负数）；预留释放、赔偿等平台付给卖家的合计为正时为蓝字。
-     * 该结算单已有费用应收时（收款单删除后凭证已审核的保留、其他的已删除）只按科目补差额
+     * 该结算单已有费用应收时（收款单删除后凭证已审核的保留、其他的已删除）只按科目补差额；合计相等也要逐个科目比较，缺少的科目可能正负相抵
      *
      * @param feeBase 平台费用合计（本位币）= （订单收入 + 退款）− 结算净额，平台付给卖家的多于费用时为负数
      * @return 该结算单的全部费用应收（已有的和新生成的），合计等于 −feeBase
      */
     public List<FinBill> createFeeBills(EcomSettlement s, EcomStore store, BigDecimal feeBase) {
         List<FinBill> bills = new ArrayList<>(billService.listBySource(BillSource.PLATFORM_FEE, s.getId()));
-        if (!bills.isEmpty() && Decimals.sum(bills, FinBill::getAmount).negate().compareTo(feeBase) == 0) {
-            return bills;
-        }
         BigDecimal rate = Decimals.nz(s.getExchangeRate());
         Map<Long, BigDecimal> byAccount = new LinkedHashMap<>();
-        for (EcomSettlementItem it : itemMapper.selectList(Wrappers.<EcomSettlementItem>lambdaQuery().eq(EcomSettlementItem::getSettlementId, s.getId()))) {
+        for (EcomSettlementItem it : itemMapper.selectList(Wrappers.<EcomSettlementItem>lambdaQuery().eq(EcomSettlementItem::getSettlementId, s.getId())
+                .orderByAsc(EcomSettlementItem::getId))) {
             SettlementItemType type = it.getItemType();
             if (type == null || type == SettlementItemType.ORDER || type == SettlementItemType.REFUND) {
                 continue;
