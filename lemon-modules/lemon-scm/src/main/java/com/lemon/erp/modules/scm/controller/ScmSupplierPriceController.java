@@ -76,8 +76,9 @@ public class ScmSupplierPriceController {
     @PutMapping("/{id}")
     @PreAuthorize("@ss.hasPerm('scm:supplier:edit')")
     @OperLog(title = "供货价格", type = OperType.UPDATE) // i18n-ignore
-    public R<Void> update(@PathVariable Long id, @Valid @RequestBody SupplierPriceRequest req) {
-        priceService.update(id, req);
+    public R<Void> update(@PathVariable Long id, @Valid @RequestBody SupplierPriceRequest req,
+                          @RequestParam(required = false) Long expectedRevision) {
+        priceService.update(id, req, expectedRevision);
         return R.ok();
     }
 

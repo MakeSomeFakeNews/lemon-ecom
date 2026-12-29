@@ -1,7 +1,10 @@
 package com.lemon.erp.modules.ecom.owh.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lemon.erp.common.enums.EnableStatus;
 import com.lemon.erp.modules.ecom.owh.model.OwhInboundSource;
+import com.lemon.erp.modules.ecom.owh.model.OwhProvider;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
@@ -12,7 +15,9 @@ import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 海外仓接口的请求体
@@ -20,6 +25,18 @@ import java.util.List;
 public final class OwhRequests {
 
     private OwhRequests() {
+    }
+
+    /** 原账号授权只补缺失项。日志记录历史业务单据及核实依据，不记录授权。 */
+    public record AccountRecoveryRequest(
+            @NotNull(message = "{ecom.valid.owh.providerRequired}") OwhProvider provider,
+            @NotNull(message = "{ecom.valid.owh.accountRequired}") Integer sandbox,
+            @Size(max = 255, message = "{ecom.valid.owh.apiUrlTooLong}") String apiBaseUrl,
+            @NotBlank(message = "{ecom.valid.owh.sourceRequired}") @Size(max = 64, message = "{ecom.valid.owh.recoveryNoTooLong}") String refNo,
+            @NotBlank(message = "{ecom.valid.owh.sourceRequired}") @Size(max = 64, message = "{ecom.valid.owh.recoveryNoTooLong}") String orderNo,
+            @NotBlank(message = "{ecom.valid.owh.owhCodeRequired}") @Size(max = 64, message = "{ecom.valid.owh.owhCodeTooLong}") String owhCode,
+            @NotBlank(message = "{ecom.valid.owh.evidenceRequired}") @Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String evidence,
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) @NotEmpty(message = "{ecom.valid.owh.recoveryAuthRequired}") Map<String, String> auth) {
     }
 
     /**
@@ -79,6 +96,23 @@ public final class OwhRequests {
                                   @Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String remark,
                                   @NotEmpty(message = "{ecom.valid.owh.linesRequired}") @Size(max = 500, message = "{ecom.valid.owh.tooMany}")
                                   List<@Valid @NotNull TransferLine> items) {
+    }
+
+    public enum TransferOriginTarget { MAIN, LATE }
+
+    /** 仅用于还原旧调拨的原推送信息。核实依据随请求写入操作日志。 */
+    public record TransferOriginRequest(
+            @NotNull(message = "{ecom.valid.owh.accountRequired}") Long accountId,
+            @NotBlank(message = "{ecom.valid.owh.owhCodeRequired}") @Size(max = 64, message = "{ecom.valid.owh.owhCodeTooLong}") String owhCode,
+            @NotNull(message = "{ecom.valid.owh.firstPushRequired}") @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime firstPushTime,
+            @NotBlank(message = "{ecom.valid.owh.evidenceRequired}") @Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String evidence,
+            String expectedPendingPushId, String expectedLateOrderNo, String expectedOwhOutNo,
+            TransferOriginTarget target, String expectedLateOriginIds) {
+        public TransferOriginRequest(Long accountId, String owhCode, LocalDateTime firstPushTime, String evidence,
+                                     String expectedPendingPushId, String expectedLateOrderNo, String expectedOwhOutNo) {
+            this(accountId, owhCode, firstPushTime, evidence, expectedPendingPushId, expectedLateOrderNo, expectedOwhOutNo,
+                    expectedLateOrderNo == null ? TransferOriginTarget.MAIN : TransferOriginTarget.LATE, "");
+        }
     }
 
     public record TransferLine(@NotNull(message = "{ecom.valid.owh.materialRequired}") Long materialId,
@@ -184,8 +218,10 @@ public final class OwhRequests {
      *
      * @param cancelPackage   取消成功后同时取消包裹（订单回到待审核）
      * @param confirmedAbsent 推送结果未确认、接口又核实不了时：已在服务商后台确认没有该出库单或已作废
+     * @param expectedPushCount 打开取消弹窗时的推送次数，人工确认时必传，防止用上一次核对的结果取消后来的重推
      */
-    public record CancelRequest(@Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String reason, Boolean cancelPackage, Boolean confirmedAbsent) {
+    public record CancelRequest(@Size(max = 255, message = "{ecom.valid.owh.remarkTooLong}") String reason, Boolean cancelPackage,
+                                Boolean confirmedAbsent, Integer expectedPushCount) {
     }
 
     /** 同步费用：账号为空时同步全部启用账号；日期为空取最近 7 天 */

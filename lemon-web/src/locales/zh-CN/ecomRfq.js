@@ -9,6 +9,7 @@ export default {
     rfqNo: '询价单号',
     keywordPh: '询价单号 / 目的仓 / 物流商',
     source: '货物来源',
+    fillFailed: '未能读取货物信息，请重试或清空来源后手工填写',
     sourceExtra: '选择后带出目的仓、箱数、重量和体积，不选则手工填写',
     sourceDoc: '来源单据',
     inbound: '头程货件',

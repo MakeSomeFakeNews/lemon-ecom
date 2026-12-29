@@ -35,7 +35,7 @@
     </update>
 
     <update id="mergeOfferSupplier">
-        UPDATE ecom_1688_offer SET supplier_id = #{targetId}, update_time = CURRENT_TIMESTAMP WHERE supplier_id IN
+        UPDATE ecom_1688_offer SET supplier_id = #{targetId}, revision = revision + 1, update_time = CURRENT_TIMESTAMP WHERE supplier_id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     </update>
 

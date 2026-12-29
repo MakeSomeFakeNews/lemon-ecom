@@ -35,6 +35,7 @@
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'advanceNo'">
                 <a @click="openDetail(record)">{{ record.advanceNo }}</a>
+                <div v-if="record.sourceSettleNo" class="sub-text">{{ $t('fin.advance.sourceSettlement', { no: record.sourceSettleNo }) }}</div>
               </template>
               <template v-else-if="column.key === 'account'">
                 {{ record.accountName }}
@@ -248,12 +249,12 @@ const columns = computed(() => [
   { title: t('common.field.remark'), dataIndex: 'remark', ellipsis: true },
   actionColumn(2, [t('fin.advance.apply'), t('common.action.delete')])
 ])
-// 行操作：有余额的可冲抵；未使用的可删除
+// 有余额的可冲抵；多收、多付转入的只能随来源收付款单撤销
 const rowActions = (record) => [
   { key: 'apply', label: t('fin.advance.apply'), icon: InteractionOutlined, show: remaining(record) > 0, perm: 'fin:advance:add', onClick: () => openApply(record) },
   {
     type: 'delete',
-    show: !Number(record.usedAmount) && !Number(record.usedFc),
+    show: !record.sourceSettleNo && !Number(record.usedAmount) && !Number(record.usedFc),
     perm: 'fin:advance:add',
     confirm: t('fin.advance.confirmDelete', { no: record.advanceNo }),
     onClick: () => remove(record.id)

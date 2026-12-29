@@ -20,6 +20,8 @@ import java.time.LocalDateTime;
 public class Ecom1688Offer extends BaseEntity {
 
     private Long materialId;
+    /** 货源关联版本，换回同一商品和规格也递增 */
+    private Long revision;
     private String offerId;
     private String specId;
     private String skuId;

@@ -79,16 +79,17 @@ public class Ali1688OfferController {
     @PutMapping("/{id}")
     @PreAuthorize("@ss.hasPerm('ecom:ali1688Offer:edit')")
     @OperLog(title = TITLE, type = OperType.UPDATE)
-    public R<Void> update(@PathVariable Long id, @Validated @RequestBody Ali1688OfferRequest req) {
-        offerService.update(id, req);
+    public R<Void> update(@PathVariable Long id, @Validated @RequestBody Ali1688OfferRequest req,
+                          @RequestParam(required = false) Long expectedRevision) {
+        offerService.update(id, req, expectedRevision);
         return R.ok();
     }
 
     @DeleteMapping("/{ids}")
     @PreAuthorize("@ss.hasPerm('ecom:ali1688Offer:edit')")
     @OperLog(title = TITLE, type = OperType.DELETE)
-    public R<Void> delete(@PathVariable List<Long> ids) {
-        offerService.delete(ids);
+    public R<Void> delete(@PathVariable List<Long> ids, @RequestParam(required = false) List<Long> expectedRevisions) {
+        offerService.delete(ids, expectedRevisions);
         return R.ok();
     }
 
@@ -103,8 +104,8 @@ public class Ali1688OfferController {
     /** 确认价格变动 */
     @PostMapping("/ack")
     @PreAuthorize("@ss.hasPerm('ecom:ali1688Offer:edit')")
-    public R<Void> acknowledge(@Validated @RequestBody IdList req) {
-        offerService.acknowledge(req.ids());
+    public R<Void> acknowledge(@Validated @RequestBody IdList req, @RequestParam(required = false) List<Long> expectedRevisions) {
+        offerService.acknowledge(req.ids(), expectedRevisions);
         return R.ok();
     }
 

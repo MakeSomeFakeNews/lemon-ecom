@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.lemon.erp.modules.scm.dto.ExecutionEstimate;
 import com.lemon.erp.modules.scm.dto.ReturnEstimate;
 import com.lemon.erp.modules.scm.dto.ReturnEstimateRequest;
 import com.lemon.erp.modules.scm.dto.TradeDocQuery;
@@ -61,6 +62,13 @@ public class ScmTradeDocController {
     @PreAuthorize("@ss.hasPerm('scm:' + #kind + ':add') or @ss.hasPerm('scm:' + #kind + ':post')")
     public R<ReturnEstimate> estimate(@PathVariable String kind, @Valid @RequestBody ReturnEstimateRequest req) {
         return R.ok(docService.estimateReturn(TradeKind.ofPath(kind), req));
+    }
+
+    /** 引用订单入库、出库的订单原币试算。 */
+    @PostMapping("/estimate-execution")
+    @PreAuthorize("(#kind == 'purchaseIn' or #kind == 'salesOut') and (@ss.hasPerm('scm:' + #kind + ':add') or @ss.hasPerm('scm:' + #kind + ':post'))")
+    public R<ExecutionEstimate> estimateExecution(@PathVariable String kind, @Valid @RequestBody ReturnEstimateRequest req) {
+        return R.ok(docService.estimateExecution(TradeKind.ofPath(kind), req));
     }
 
     /** @return 新单据 ID */

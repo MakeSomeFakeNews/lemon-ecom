@@ -66,7 +66,7 @@
             <div class="sub-text">{{ $t('scm.orderChange.orig', { value: record.deliveryDate || $t('scm.orderForm.sameAsOrder') }) }}</div>
           </template>
           <template v-else-if="column.key === 'amount'">
-            <div class="amount" :class="{ removed: record.remove }">{{ symbol }}{{ formatMoney(lineAmount(record.newQty, record.newPrice)) }}</div>
+            <div class="amount" :class="{ removed: record.remove }">{{ symbol }}{{ formatMoney(changedGross(record)) }}</div>
           </template>
           <template v-else-if="column.key === 'action'">
             <a-tooltip :title="removable(record) ? '' : $t('scm.orderChange.cannotRemove')">
@@ -110,7 +110,7 @@
             <a-date-picker v-model:value="record.deliveryDate" value-format="YYYY-MM-DD" :placeholder="$t('scm.orderForm.sameAsOrder')" class="full" />
           </template>
           <template v-else-if="column.key === 'amount'">
-            <div class="amount">{{ symbol }}{{ formatMoney(lineAmount(record.qty, record.price)) }}</div>
+            <div class="amount">{{ symbol }}{{ formatMoney(addedAmount(record)) }}</div>
           </template>
           <template v-else-if="column.key === 'action'">
             <a-button type="link" danger size="small" @click="adds.splice(index, 1)">
@@ -137,12 +137,14 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRightOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import MaterialSelect from '@/components/wms/MaterialSelect.vue'
-import { changeOrder, orderChanges } from '@/api/scm/order'
+import { changeOrder, getOrder, orderChanges } from '@/api/scm/order'
+import { useRecordWrites } from '@/composables/useRecordWrites'
 import { formatQty, rowKey } from '@/components/wms/wms'
 import { currencySymbol } from '@/components/fin/currency'
-import { ORDER_KINDS, formatMoney, lineAmount, qty4 } from './scm'
+import { round2, round4 } from '@/utils/number'
+import { ORDER_KINDS, formatMoney, qty4 } from './scm'
 
-import { OrderChangeAction, OrderChangeStatus } from '@/constants/enums'
+import { OrderChangeAction, OrderChangeStatus, OrderStatus } from '@/constants/enums'
 import { useTaxRates } from './taxRate'
 /**
  * 订单变更：已审核 / 部分完成的订单修改明细数量、单价、交货日期，删除未执行的明细，新增明细。
@@ -151,10 +153,11 @@ import { useTaxRates } from './taxRate'
 const props = defineProps({
   open: Boolean,
   kind: { type: String, required: true },
+  stale: Boolean,
   /** 订单详情（含 items） */
   order: Object
 })
-const emit = defineEmits(['update:open', 'success'])
+const emit = defineEmits(['update:open', 'success', 'stale'])
 
 const { t } = useI18n()
 /** 新增明细的税率：订单发票类型的税率，没有时为业务参数「默认税率」（issue #82） */
@@ -187,11 +190,14 @@ const reason = ref('')
 const wholeDiscount = ref(0)
 const lines = ref([])
 const adds = ref([])
-const saving = ref(false)
+const writes = useRecordWrites()
+const saving = computed(() => writes.saving(props.order?.id))
+let openSeq = 0
 
 watch(
   () => props.open && props.order,
   (o) => {
+    openSeq++
     if (!o) return
     reason.value = ''
     wholeDiscount.value = Number(o.wholeDiscount) || 0
@@ -209,16 +215,24 @@ watch(
   { immediate: true }
 )
 
-/** 优惠前单价：行金额加回分摊的整单优惠后除以数量（与后端 OrderLineAmounts.grossPrice 一致），没有分摊时即单价 */
+/** 普通未执行数量按约定单价计价，最后一批的尾差不能当作新单价。 */
 function grossPrice(i) {
+  if (i.grossUnitPrice != null) return Number(i.grossUnitPrice)
   const share = Number(i.discountShare) || 0
   if (!share || !Number(i.qty)) return Number(i.price)
-  return Math.round(((Number(i.amount) + share) / Number(i.qty)) * 10000) / 10000
+  return round4((Number(i.amount) + share) / Number(i.qty))
 }
 
 /** 数量下限：已完成 − 退货补发 */
 const minQty = (i) => Math.max(qty4(Number(i.doneQty || 0) - Number(i.replenishQty || 0)), 0)
 const removable = (i) => !Number(i.doneQty) && !Number(i.returnQty)
+
+// 清空表示恢复订单交期。undefined 表示不变，null 表示订单也没有交期，需要明确清除。
+function deliveryChange(i) {
+  const fallback = props.order?.deliveryDate || null
+  const next = i.newDeliveryDate || fallback
+  return next === (i.deliveryDate || fallback) ? undefined : next
+}
 
 /** 明细的变更动作：REMOVE / MODIFY / 无变化 */
 function lineAction(i) {
@@ -226,7 +240,7 @@ function lineAction(i) {
   if (
     Number(i.newQty) !== Number(i.qty) ||
     Number(i.newPrice) !== Number(i.grossPrice) ||
-    (i.newDeliveryDate || null) !== (i.deliveryDate || null)
+    deliveryChange(i) !== undefined
   ) return OrderChangeAction.MODIFY
   return null
 }
@@ -235,26 +249,41 @@ const changedCount = computed(() => lines.value.filter(lineAction).length)
 const discountChanged = computed(() => Math.round((Number(wholeDiscount.value) || 0) * 100) !== Math.round((Number(props.order?.wholeDiscount) || 0) * 100))
 const discounted = computed(() => !!(Number(wholeDiscount.value) || Number(props.order?.wholeDiscount) || lines.value.some((i) => Number(i.discountShare))))
 
-/**
- * 变更后的合计（试算，以保存结果为准）：已出入库部分（金额 + 已分摊的优惠）不变，未出入库部分 = 未出数量 × 新单价，
- * 有整单优惠时减去优惠；没有影响金额的变更时各行不变
- */
+const pricingChanged = (i) => Number(i.newQty) !== Number(i.qty) || Number(i.newPrice) !== Number(i.grossPrice)
+const affecting = computed(() => discountChanged.value || adds.value.length || lines.value.some((i) => i.remove || pricingChanged(i)))
+
+// 金额按分、数量与单价按万分位计算。乘除在整数上完成，避免 2.01 / 2 被舍入为 1.00。
+const scaled = (value, scale) => BigInt(Math.round(Number(value || 0) * scale))
+const halfUp = (n, d) => (n + d / 2n) / d
+const grossCents = (qty, price) => halfUp(scaled(qty, 10000) * scaled(price, 10000), 1000000n)
+const addedAmount = (row) => Number(grossCents(row.qty, row.price)) / 100
+
+/** 已执行和待补部分不改价，缩量时先取消普通未执行部分。与 OrderLineAmounts.openGross 一致。 */
+function changedGross(i) {
+  const open = Math.max(qty4(Number(i.newQty) - minQty(i)), 0)
+  const pending = Number(i.pendingReplenishQty || 0)
+  const regular = Math.max(qty4(open - pending), 0)
+  if (!affecting.value || (!pricingChanged(i) && (!discounted.value || !regular))) {
+    return Number(i.amount) + Number(i.discountShare || 0)
+  }
+  const kept = (v) => pending
+    ? halfUp(scaled(v, 100) * scaled(Math.min(open, pending), 10000), scaled(pending, 10000))
+    : 0n
+  const done = scaled(i.doneAmount, 100) + scaled(i.doneShare, 100)
+  const fixed = done + kept(i.pendingReplenishAmount) + kept(i.pendingReplenishShare)
+  const discountedExcess = minQty(i) > Number(i.qty) && Number(i.price) !== Number(i.grossPrice)
+  if (!regular || Number(i.newPrice) !== Number(i.grossPrice) || discountedExcess) {
+    return Number(fixed + grossCents(regular, i.newPrice)) / 100
+  }
+  const segmentQty = qty4(Number(i.newQty) - Number(i.priceStartQty || 0))
+  const total = scaled(i.priceStartAmount, 100) + grossCents(segmentQty, i.newPrice)
+  return Number(total > fixed ? total : fixed) / 100
+}
+
 const newTotal = computed(() => {
-  const affecting = discountChanged.value || adds.value.length || lines.value.some((i) => i.remove ||
-    Number(i.newQty) !== Number(i.qty) || Number(i.newPrice) !== Number(i.grossPrice))
-  const kept = lines.value.filter((i) => !i.remove)
-  if (!affecting) return Math.round(kept.reduce((s, i) => s + Number(i.amount), 0) * 100) / 100
-  const changed = (i) => Number(i.newQty) !== Number(i.qty) || Number(i.newPrice) !== Number(i.grossPrice)
-  const value = kept.reduce((s, i) => {
-    if (!discounted.value && !changed(i)) return s + Number(i.amount)
-    const shipped = Math.max(Number(i.doneQty || 0) - Number(i.replenishQty || 0), 0)
-    const open = Math.max(qty4(Number(i.newQty) - shipped), 0)
-    const consumed = open === 0 && !changed(i) ? Number(i.discountShare || 0) : Number(i.doneShare || 0)
-    return s + (open === 0 && !changed(i) ? Number(i.amount) + consumed : Number(i.doneAmount || 0) + consumed + lineAmount(open, i.newPrice))
-  }, 0)
-  const added = adds.value.reduce((s, i) => s + lineAmount(i.qty, i.price), 0)
-  const off = discounted.value ? Number(wholeDiscount.value) || 0 : 0
-  return Math.round((value + added - off) * 100) / 100
+  const value = lines.value.filter((i) => !i.remove).reduce((s, i) => s + changedGross(i), 0)
+  const added = adds.value.reduce((s, i) => s + addedAmount(i), 0)
+  return round2(value + added - Number(wholeDiscount.value || 0))
 })
 
 function addRow() {
@@ -266,10 +295,27 @@ function applyMaterial(row, m) {
 }
 
 function close() {
+  openSeq++
   emit('update:open', false)
 }
 
 async function submit() {
+  if (!props.open || !props.order || saving.value) return
+  // 只在提交期间观察输入。核对版本时的新编辑不能随前一次点击发出，提交后的新编辑也不能被关闭。
+  let edited = false
+  const stop = watch([reason, wholeDiscount, lines, adds], () => { edited = true }, { deep: true, flush: 'sync', once: true })
+  try {
+    await submitCurrent(() => edited)
+  } finally {
+    stop()
+  }
+}
+
+async function submitCurrent(wasEdited) {
+  const { kind, order } = props
+  const seq = openSeq
+  const current = () => seq === openSeq && props.open && props.kind === kind && props.order === order
+  const expectedVersion = order.version ?? 1
   if (!reason.value.trim()) {
     message.warning(t('scm.orderChange.inputReason'))
     return
@@ -283,6 +329,7 @@ async function submit() {
       if (Number(i.newQty) < minQty(i)) return message.warning(t('scm.orderChange.qtyBelowDone', { code: i.materialCode, qty: formatQty(minQty(i)) }))
       if (i.newPrice == null) return message.warning(t('scm.orderChange.inputPrice', { code: i.materialCode }))
     }
+    const deliveryDate = deliveryChange(i)
     changed.push(
       action === OrderChangeAction.REMOVE
         ? { action, orderItemId: i.id }
@@ -290,17 +337,18 @@ async function submit() {
             action,
             orderItemId: i.id,
             materialId: i.materialId,
-            qty: i.newQty,
-            price: i.newPrice,
+            qty: Number(i.newQty) === Number(i.qty) ? null : i.newQty,
+            price: Number(i.newPrice) === Number(i.grossPrice) ? null : i.newPrice,
             taxRate: i.taxRate,
-            deliveryDate: i.newDeliveryDate || null
+            deliveryDate: deliveryDate ?? null,
+            ...(deliveryDate === null ? { clearDeliveryDate: true } : {})
           }
     )
   }
   for (const [n, a] of adds.value.entries()) {
     if (!a.materialId || !(Number(a.qty) > 0) || a.price == null) return message.warning(t('scm.orderChange.incompleteAdd', { n: n + 1 }))
     changed.push({
-      action: 'ADD',
+      action: OrderChangeAction.ADD,
       materialId: a.materialId,
       qty: a.qty,
       price: a.price,
@@ -316,21 +364,55 @@ async function submit() {
     message.warning(t('scm.orderChange.cannotRemoveAll'))
     return
   }
-  saving.value = true
-  try {
-    const id = await changeOrder(props.kind, props.order.id, {
-      reason: reason.value.trim(),
-      lines: changed,
-      wholeDiscount: discountChanged.value ? Number(wholeDiscount.value) || 0 : null
-    })
-    const list = await orderChanges(props.kind, props.order.id).catch(() => [])
-    const saved = list.find((c) => c.id === id)
-    message.success(saved?.status === OrderChangeStatus.APPROVING ? t('scm.orderChange.submittedApproval') : t('scm.orderChange.effective'))
-    close()
-    emit('success')
-  } finally {
-    saving.value = false
+  // 只增行或调优惠时请求中没有原明细 ID。提交前复核原单，写入时仍按打开表单的版本校验。
+  if (props.stale || changed.every((line) => line.action === OrderChangeAction.ADD)) {
+    const latest = await writes.track(order.id, getOrder(kind, order.id))
+    if (!current()) return
+    const ids = new Set(Array.isArray(latest?.items) ? latest.items.map((i) => i?.id) : [])
+    if (latest?.id !== order.id || (latest.version ?? 1) !== expectedVersion || latest.partnerId !== order.partnerId ||
+        ![OrderStatus.APPROVED, OrderStatus.PARTIAL].includes(latest.status) ||
+        ids.size !== lines.value.length || lines.value.some((i) => !ids.has(i.id))) {
+      emit('stale', { kind, orderId: order.id })
+      message.warning(t('scm.orderChange.versionChanged'))
+      return
+    }
+    if (wasEdited()) {
+      message.warning(t('scm.orderChange.checkEdits'))
+      return
+    }
   }
+  const request = changeOrder(kind, order.id, {
+    expectedVersion,
+    reason: reason.value.trim(),
+    lines: changed,
+    wholeDiscount: discountChanged.value ? Number(wholeDiscount.value) || 0 : null
+  }).then(async (id) => {
+    if (!current()) return
+    let list
+    try {
+      list = await orderChanges(kind, order.id)
+    } catch {
+      // 读取失败已经由请求拦截器提示，提交本身已保存，不能让用户重复提交。
+      if (current()) message.success(t('common.msg.saveSuccess'))
+      return
+    }
+    if (!current()) return
+    const saved = Array.isArray(list) && id != null ? list.find((c) => c?.id === id) : undefined
+    if (saved?.status === OrderChangeStatus.APPROVED) message.success(t('scm.orderChange.effective'))
+    else if (saved?.status === OrderChangeStatus.APPROVING) message.success(t('scm.orderChange.submittedApproval'))
+    else if (saved?.status === OrderChangeStatus.REJECTED) message.warning(t('scm.orderChange.rejected'))
+    else message.warning(t('scm.orderChange.statusUnknown'))
+  })
+  try {
+    await writes.track(order.id, request)
+  } catch (error) {
+    // 提交可能因版本冲突被拒。保留输入，让重试和下次打开都能重新核对。
+    emit('stale', { kind, orderId: order.id })
+    throw error
+  }
+  const refreshDetail = current() && !wasEdited()
+  if (refreshDetail) close()
+  emit('success', { kind, orderId: order.id, refreshDetail })
 }
 </script>
 

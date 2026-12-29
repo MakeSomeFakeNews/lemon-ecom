@@ -754,6 +754,7 @@ export default {
   },
   advance: {
     keywordPh: '单号或备注',
+    sourceSettlement: '来自收付款单 {no}',
     onlyOpen: '只看有余额的',
     tipReceipt: '收到客户预付的款项登记为预收（借 银行存款 / 贷 预收账款）；开出应收单后在这里冲抵（借 预收账款 / 贷 应收账款）。',
     tipPayment: '预先支付给供应商的款项登记为预付（借 预付账款 / 贷 银行存款）；收到应付单后在这里冲抵（借 应付账款 / 贷 预付账款）。',

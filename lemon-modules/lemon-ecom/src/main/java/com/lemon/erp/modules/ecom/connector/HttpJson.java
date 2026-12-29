@@ -76,6 +76,12 @@ public final class HttpJson {
         return retryPolicy;
     }
 
+    /** 一次调用的最长超时及重试等待时间，供跨实例业务操作续期使用。 */
+    public static Duration requestWindow() {
+        RetryPolicy policy = retryPolicy;
+        return policy.enabled() ? TIMEOUT.multipliedBy(1L + policy.maxRetries()).plus(policy.maxTotalWait()) : TIMEOUT;
+    }
+
     /** 修改自动重试策略（由配置 lemon.ecom.connector.http-retry.* 在启动时设置） */
     public static void retryPolicy(RetryPolicy policy) {
         retryPolicy = policy == null ? RetryPolicy.DISABLED : policy;

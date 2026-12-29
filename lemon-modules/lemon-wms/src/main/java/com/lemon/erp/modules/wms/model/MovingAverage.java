@@ -56,10 +56,28 @@ public final class MovingAverage {
      * @param refCost   参考成本价，可为空
      */
     public static Result apply(State s, BigDecimal qty, BigDecimal specified, BigDecimal refCost) {
+        return apply(s, qty, specified, refCost, null);
+    }
+
+    /**
+     * 购销单按实际金额（非负）计价。金额为空时直接按库存总额与数量的比值计算，避免先舍入均价。
+     * 余额不足、清仓、库存数量为零时仍遵循普通出入库规则。
+     */
+    public static Result applyAmount(State s, BigDecimal qty, BigDecimal amount, BigDecimal refCost) {
+        BigDecimal unit = null;
+        if (amount != null) {
+            unit = amount.divide(qty.abs(), PRICE_SCALE, RoundingMode.HALF_UP);
+        } else if (s.qty().signum() > 0) {
+            amount = s.amount().multiply(qty.abs()).divide(s.qty(), 2, RoundingMode.HALF_UP);
+        }
+        return apply(s, qty, unit, refCost, amount);
+    }
+
+    private static Result apply(State s, BigDecimal qty, BigDecimal specified, BigDecimal refCost, BigDecimal exactAmount) {
         BigDecimal avg = average(s, refCost);
         BigDecimal cost = specified == null ? avg : specified;
         if (qty.signum() >= 0) {
-            BigDecimal amount = money(qty.multiply(cost));
+            BigDecimal amount = exactAmount != null ? exactAmount : money(qty.multiply(cost));
             BigDecimal nq = s.qty().add(qty);
             BigDecimal na = s.amount().add(amount);
             return new Result(state(nq, na, cost), cost, amount);
@@ -71,7 +89,7 @@ public final class MovingAverage {
             // 出完：剩余金额全部转出；数量账实不符（成本数量少于出库数量）时超出部分按单价计价
             amount = s.amount().add(money(nq.negate().multiply(cost)));
         } else {
-            amount = money(out.multiply(cost));
+            amount = exactAmount != null ? exactAmount : money(out.multiply(cost));
             if (amount.compareTo(s.amount()) > 0 && s.amount().signum() >= 0) {
                 amount = s.amount();
             }

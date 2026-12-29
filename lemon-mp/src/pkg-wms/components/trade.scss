@@ -123,6 +123,10 @@
     min-width: 0;
     word-break: break-word;
   }
+  &__action {
+    padding: 20rpx 8rpx;
+    font-weight: 600;
+  }
 }
 
 /* 商品清单、合计卡片 */

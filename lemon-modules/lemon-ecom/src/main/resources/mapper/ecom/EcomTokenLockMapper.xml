@@ -16,4 +16,13 @@
         UPDATE ecom_token_lock SET lock_owner = NULL, lock_until = NULL WHERE lock_key = #{key} AND lock_owner = #{owner}
     </update>
 
+    <delete id="deleteOwned">
+        DELETE FROM ecom_token_lock WHERE lock_key = #{key} AND lock_owner = #{owner}
+    </delete>
+
+    <update id="renew">
+        UPDATE ecom_token_lock SET lock_owner = #{next}, lock_until = TIMESTAMPADD(SECOND, #{seconds}, CURRENT_TIMESTAMP)
+        WHERE lock_key = #{key} AND lock_owner = #{owner} AND lock_until >= CURRENT_TIMESTAMP
+    </update>
+
 </mapper>

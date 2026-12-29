@@ -15,6 +15,7 @@ export const getOwhAccount = (id) => request.get(`/ecom/owh/account/${id}`)
 /** 新增 / 修改：auth 只提交填写了的授权字段，与已保存的合并 */
 export const addOwhAccount = (data) => request.post('/ecom/owh/account', data)
 export const updateOwhAccount = (id, data) => request.put(`/ecom/owh/account/${id}`, data)
+export const recoverOwhCredentials = (id, data) => request.post(`/ecom/owh/account/${id}/recover-credentials`, data)
 export const changeOwhAccountStatus = (id, status) => request.put(`/ecom/owh/account/${id}/status`, null, { params: { status } })
 export const clearOwhCredentials = (id) => request.delete(`/ecom/owh/account/${id}/credentials`)
 export const deleteOwhAccount = (id) => request.delete(`/ecom/owh/account/${id}`)
@@ -70,9 +71,10 @@ export const owhByOrder = (orderId) => request.get(`/ecom/owh/outbound/by-order/
 export const pushOwhOutbound = (data) => request.post('/ecom/owh/outbound/push', data)
 /** 同步出库状态（出库单 ID）→ { 出库单号: 失败原因 } */
 export const syncOwhOutbound = (ids) => request.post('/ecom/owh/outbound/sync', { ids: [].concat(ids) })
+/** 作废待核对的服务商单，人工确认必须带上弹窗中的单号 */
+export const voidLateOwhOutbound = (id, confirmed, expectedLateOrderNo) =>
+  request.post(`/ecom/owh/outbound/${id}/void-late`, null, { params: { confirmed, expectedLateOrderNo } })
 /** 取消 / 截单：{ reason, cancelPackage } → CANCELLED / INTERCEPTING */
-/** 作废待核对的服务商单：confirmed 为已在服务商后台处理；返回 false 表示已提交截单、之后再核对 */
-export const voidLateOwhOutbound = (id, confirmed) => request.post(`/ecom/owh/outbound/${id}/void-late`, null, { params: { confirmed } })
 export const cancelOwhOutbound = (id, data) => request.post(`/ecom/owh/outbound/${id}/cancel`, data)
 
 // ---------------------------------------------------------------- 费用
@@ -111,13 +113,20 @@ export const getOwhTransfer = (id) => request.get(`/ecom/owh/transfer/${id}`)
 /** 新增 / 修改：{ fromWarehouseId, toWarehouseId, productCode, remark, items: [{ materialId, qty }] } */
 export const addOwhTransfer = (data) => request.post('/ecom/owh/transfer', data)
 export const updateOwhTransfer = (id, data) => request.put(`/ecom/owh/transfer/${id}`, data)
-/** 提交 → OUT_PUSHED / IN_TRANSIT */
-export const submitOwhTransfer = (id) => request.post(`/ecom/owh/transfer/${id}/submit`)
+/** 提交 → OUT_PUSHED / IN_TRANSIT，带待核对标识时只查单 */
+export const submitOwhTransfer = (id, expectedPendingPushId) =>
+  request.post(`/ecom/owh/transfer/${id}/submit`, null, { params: { expectedPendingPushId } })
+export const confirmNotAcceptedOwhTransfer = (id, expectedPendingPushId) =>
+  request.post(`/ecom/owh/transfer/${id}/confirm-not-accepted`, null, { params: { expectedPendingPushId } })
+export const restoreOwhTransferOrigin = (id, data) => request.post(`/ecom/owh/transfer/${id}/restore-origin`, data)
 export const syncOwhTransfer = (ids) => request.post('/ecom/owh/transfer/sync', { ids: [].concat(ids) })
 /** 确认收货：{ receiveDate, items: [{ materialId, qty }]（实收，为空全部收到）, reason } */
 export const receiveOwhTransfer = (id, data) => request.post(`/ecom/owh/transfer/${id}/receive`, data || {})
 /** 取消 → CANCELLED（截单中时仍为 OUT_PUSHED） */
 export const cancelOwhTransfer = (id) => request.post(`/ecom/owh/transfer/${id}/cancel`)
+/** 已在服务商后台处理调拨单迟到的受理单号 */
+export const confirmLateOwhTransfer = (id, expectedLateOrderNo, expectedLateOriginIds) =>
+  request.post(`/ecom/owh/transfer/${id}/confirm-late`, null, { params: { expectedLateOrderNo, expectedLateOriginIds } })
 
 // ---------------------------------------------------------------- 推送后取消 / 标记已作废、收货差异
 /** 标记已作废（服务商不支持接口取消，已在服务商后台作废）：{ reason } */

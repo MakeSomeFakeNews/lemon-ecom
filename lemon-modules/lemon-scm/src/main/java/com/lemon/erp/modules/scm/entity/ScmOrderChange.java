@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.scm.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -24,6 +25,10 @@ public class ScmOrderChange extends BaseEntity {
     private String changeNo;
 
     private Long orderId;
+
+    /** 申请时的往来单位，仅用于审批生效时核对。 */
+    @JsonIgnore
+    private Long basisPartnerId;
 
     private Integer version;
 

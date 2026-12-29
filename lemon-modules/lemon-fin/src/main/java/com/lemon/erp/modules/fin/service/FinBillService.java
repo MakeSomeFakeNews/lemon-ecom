@@ -148,7 +148,7 @@ public class FinBillService {
         FinBill bill = newBill(req.kind(), req.partnerId(), BillSource.MANUAL, null, null, req.billDate(),
                 req.dueDate() != null ? req.dueDate() : req.billDate().plusDays(paymentDays), req.amount(), BigDecimal.ZERO);
         bill.setRemark(req.remark());
-        billMapper.insert(bill);
+        insertBill(bill);
         return bill.getId();
     }
 
@@ -171,7 +171,7 @@ public class FinBillService {
                 billDate.plusDays(paymentDays(kind, partnerId)), amount, tax);
         bill.setRemark(remark);
         bill.setProjectId(projectId);
-        billMapper.insert(bill);
+        insertBill(bill);
         return bill;
     }
 
@@ -277,7 +277,7 @@ public class FinBillService {
             bill.setExpenseAccountId(accountRules.accountId(AccountRole.PURCHASE_FREIGHT));
         }
         bill.setRemark("采购入库 " + e.docNo() + " 运费"); // i18n-ignore
-        billMapper.insert(bill);
+        insertBill(bill);
         tradeDocService.bindFreightBill(e.docId(), bill.getId());
     }
 
@@ -293,7 +293,7 @@ public class FinBillService {
         bill.setExpenseAccountId(accountRules.accountId(role));
         bill.setDeptId(deptId);
         bill.setRemark(remark);
-        billMapper.insert(bill);
+        insertBill(bill);
         return bill;
     }
 
@@ -311,7 +311,7 @@ public class FinBillService {
             bill.setExchangeRate(e.exchangeRate());
             bill.setAmountFc(e.totalAmountFc());
         }
-        billMapper.insert(bill);
+        insertBill(bill);
     }
 
     /**
@@ -330,21 +330,22 @@ public class FinBillService {
             bill.setAmountFc(e.amountFc());
         }
         bill.setRemark("订单 " + e.orderNo() + " 关闭尾差调整"); // i18n-ignore
-        billMapper.insert(bill);
+        insertBill(bill);
     }
 
     /**
-     * 日期范围内还没有生成凭证的业务单据 ID（不含手工录入的期初单据和金额为 0 的），按日期先后，供批量生成凭证（如演示数据）
+     * 日期范围内还没有生成凭证的业务单据 ID（不含手工期初单据和本位币金额、税额均为零的单据），按日期先后返回
      */
     public List<Long> unvoucheredIds(LocalDate begin, LocalDate end) {
         return billMapper.selectList(Wrappers.<FinBill>lambdaQuery().select(FinBill::getId).between(FinBill::getBillDate, begin, end)
-                        .isNull(FinBill::getVoucherId).ne(FinBill::getSourceType, BillSource.MANUAL).ne(FinBill::getAmount, BigDecimal.ZERO)
+                        .isNull(FinBill::getVoucherId).ne(FinBill::getSourceType, BillSource.MANUAL)
+                        .and(w -> w.ne(FinBill::getAmount, BigDecimal.ZERO).or().ne(FinBill::getTaxAmount, BigDecimal.ZERO))
                         .orderByAsc(FinBill::getBillDate).orderByAsc(FinBill::getId))
                 .stream().map(FinBill::getId).toList();
     }
 
     /**
-     * 为业务生成的单据逐张生成凭证（未审核），已生成的、金额为 0 的（整单赠品等，无需凭证）跳过
+     * 为业务生成的单据逐张生成凭证（未审核），已生成的、本位币金额和税额均为 0 的（整单赠品等）跳过
      *
      * @return 生成的凭证数
      */
@@ -420,7 +421,7 @@ public class FinBillService {
         FinBill bill = newBill(kind, partnerId, BillSource.OFFSET, offsetId, offsetNo, date, date, amount.negate(), BigDecimal.ZERO);
         bill.setExpenseAccountId(accountId);
         bill.setRemark(remark);
-        billMapper.insert(bill);
+        insertBill(bill);
         return bill;
     }
 
@@ -438,7 +439,7 @@ public class FinBillService {
         FinBill bill = newBill(BillKind.AR, customerId, BillSource.PLATFORM_FEE, sourceId, sourceNo, date, date, amount.negate(), BigDecimal.ZERO);
         bill.setExpenseAccountId(accountId);
         bill.setRemark(remark);
-        billMapper.insert(bill);
+        insertBill(bill);
         return bill;
     }
 
@@ -556,7 +557,7 @@ public class FinBillService {
     /** 不含税金额按来源单据（出入库单 / 订单尾差调整）各物料分类的金额比例分摊，尾差计入最后一类 */
     private Map<String, BigDecimal> byCategory(FinBill bill, BigDecimal net) {
         List<Map<String, Object>> rows = bill.getSourceType() == BillSource.ORDER_ADJUST
-                ? billMapper.selectOrderAdjustByCategory(bill.getSourceId()) : billMapper.selectSourceByCategory(bill.getSourceId());
+                ? billMapper.selectOrderAdjustByCategory(bill.getSourceId(), bill.getAmountFc()) : billMapper.selectSourceByCategory(bill.getSourceId());
         BigDecimal total = Decimals.sum(rows, r -> new BigDecimal(r.get("net").toString()));
         Map<String, BigDecimal> result = new LinkedHashMap<>();
         if (rows.isEmpty() || total.signum() == 0) {
@@ -595,9 +596,13 @@ public class FinBillService {
         bill.setExchangeRate(BigDecimal.ONE);
         bill.setAmountFc(amount);
         bill.setSettledFc(BigDecimal.ZERO);
-        // 金额为 0（整单赠品等）没有可核销的金额，直接为已核销
-        bill.setStatus(amount.signum() == 0 ? BillStatus.SETTLED : BillStatus.UNSETTLED);
         return bill;
+    }
+
+    /** 原币与汇率赋值后再判断：整单赠品无需核销，外币折算为零仍要核销原币 */
+    private void insertBill(FinBill bill) {
+        bill.setStatus(ForeignAmounts.signum(bill) == 0 ? BillStatus.SETTLED : BillStatus.UNSETTLED);
+        billMapper.insert(bill);
     }
 
     private int paymentDays(BillKind kind, Long partnerId) {

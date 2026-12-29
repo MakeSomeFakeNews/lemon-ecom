@@ -12,4 +12,8 @@ public interface EcomTokenLockMapper {
     int insert(@Param("key") String key, @Param("owner") String owner, @Param("seconds") int seconds);
 
     int release(@Param("key") String key, @Param("owner") String owner);
+
+    int deleteOwned(@Param("key") String key, @Param("owner") String owner);
+
+    int renew(@Param("key") String key, @Param("owner") String owner, @Param("next") String next, @Param("seconds") int seconds);
 }

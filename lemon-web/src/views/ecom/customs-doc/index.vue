@@ -55,6 +55,7 @@ import { customsDocStatusCounts, deleteCustomsDoc, pageCustomsDoc } from '@/api/
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useRouteOpen } from '@/composables/useRouteOpen'
 import { useTable } from '@/composables/useTable'
 import { money, qty } from '@/utils/number'
@@ -92,9 +93,15 @@ const showSearch = ref(true)
 const emptyQuery = () => ({ status: '', destCountry: undefined, keyword: undefined })
 const query = reactive(emptyQuery())
 const counts = ref({})
+const latestCounts = useLatest()
 const allCount = computed(() => Object.values(counts.value).reduce((n, v) => n + Number(v || 0), 0))
 const fetchPage = (p) => {
-  customsDocStatusCounts({ destCountry: query.destCountry, keyword: query.keyword || undefined }).then((c) => (counts.value = c || {})).catch(() => {})
+  const isCurrent = latestCounts.begin()
+  customsDocStatusCounts({ destCountry: query.destCountry, keyword: query.keyword || undefined })
+    .then((c) => {
+      if (isCurrent()) counts.value = c || {}
+    })
+    .catch(() => {})
   return pageCustomsDoc(p)
 }
 const { list, loading, size, pagination, load, search, onTableChange, exportAll } = useTable(fetchPage, query)
@@ -116,9 +123,9 @@ onMounted(() => {
     router.replace({ query: {} })
   }
 })
-function onCreated(id) {
+function onCreated(id, openDetail) {
   load()
-  detailRef.value.open(id)
+  if (openDetail) detailRef.value.open(id)
 }
 const remove = useAction(deleteCustomsDoc, { successKey: 'common.msg.deleteSuccess', reload: () => load() })
 </script>

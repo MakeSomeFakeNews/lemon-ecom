@@ -8,9 +8,11 @@ import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.modules.ecom.carrier.CarrierField;
 import com.lemon.erp.modules.ecom.owh.connector.OwhConnector;
+import com.lemon.erp.modules.ecom.owh.connector.OwhContext;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
 import com.lemon.erp.modules.ecom.owh.connector.OwhInfo;
 import com.lemon.erp.modules.ecom.owh.connector.OwhRegistry;
+import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.AccountRecoveryRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.MappingRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.ProductChannelRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhViews.FieldView;
@@ -21,6 +23,7 @@ import com.lemon.erp.modules.ecom.owh.entity.EcomOwhOutbound;
 import com.lemon.erp.modules.ecom.owh.entity.EcomOwhProduct;
 import com.lemon.erp.modules.ecom.owh.entity.EcomOwhWarehouse;
 import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhAccountMapper;
+import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhAccountMapper.OrderEvidence;
 import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhInboundMapper;
 import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhOutboundMapper;
 import com.lemon.erp.modules.ecom.owh.mapper.EcomOwhProductMapper;
@@ -33,7 +36,6 @@ import com.lemon.erp.modules.ecom.service.EcomLogisticsService;
 import com.lemon.erp.modules.wms.service.WmsWarehouseService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
@@ -83,6 +85,45 @@ public class EcomOwhAccountService {
         return a;
     }
 
+    // 迟到回执到达时原账号或映射可能已经移除，仍要保留原始编号。
+    EcomOwhAccount lockAccountIfPresent(Long id) {
+        return accountMapper.selectOne(Wrappers.<EcomOwhAccount>lambdaQuery()
+                .eq(EcomOwhAccount::getId, id).last("FOR UPDATE"));
+    }
+
+    EcomOwhAccount lockAccount(Long id) {
+        EcomOwhAccount a = lockAccountIfPresent(id);
+        if (a == null) {
+            throw new BizException("ecom.error.owh.accountNotFound");
+        }
+        return a;
+    }
+
+    /** 账号变更先锁账号、再锁映射。调拨占用与映射管理共用映射锁，在取得锁后才首次读取单据。 */
+    private boolean lockAndCheckTransfers(Long id) {
+        mappingMapper.selectList(Wrappers.<EcomOwhWarehouse>lambdaQuery().select(EcomOwhWarehouse::getId)
+                .eq(EcomOwhWarehouse::getAccountId, id).orderByAsc(EcomOwhWarehouse::getId).last("FOR UPDATE"));
+        return accountMapper.hasOpenTransfer(id, null);
+    }
+
+    private void checkTransferAccount(Long id) {
+        if (lockAndCheckTransfers(id)) {
+            throw new BizException("ecom.error.owh.transferAccountLocked");
+        }
+    }
+
+    /** 保留原客户号，允许同一客户的签名密钥续期。4PX 的委托授权还由 accessToken 指定。 */
+    private boolean changesIdentity(EcomOwhAccount old, EcomOwhAccount next, String credentials) {
+        if (old.getProvider() != next.getProvider() || !Objects.equals(old.getSandbox(), next.getSandbox())
+                || !Objects.equals(old.getApiBaseUrl(), next.getApiBaseUrl())) {
+            return true;
+        }
+        Map<String, String> before = support.decrypt(old.getCredentials());
+        Map<String, String> after = support.decrypt(credentials);
+        return !Objects.equals(before.get("appKey"), after.get("appKey"))
+                || old.getProvider() == OwhProvider.FOURPX_FB4 && !Objects.equals(before.get("accessToken"), after.get("accessToken"));
+    }
+
     /** 详情（不含授权，只返回是否已保存） */
     public EcomOwhAccount detail(Long id) {
         EcomOwhAccount a = get(id);
@@ -121,23 +162,80 @@ public class EcomOwhAccountService {
         return a.getId();
     }
 
-    @Transactional
     public void update(Long id, EcomOwhAccount a) {
+        transactionTemplate.executeWithoutResult(tx -> {
+            EcomOwhAccount old = lockAccount(id);
+            normalize(a);
+            String credentials = support.merge(old, a.getProvider(), a.getAuth());
+            if (changesIdentity(old, a, credentials)) {
+                checkTransferAccount(id);
+            }
+            if (accountMapper.exists(Wrappers.<EcomOwhAccount>lambdaQuery().eq(EcomOwhAccount::getCode, a.getCode()).ne(EcomOwhAccount::getId, id))) {
+                throw new BizException("ecom.error.owh.accountCodeExists", a.getCode());
+            }
+            if (old.getProvider() != a.getProvider() && hasDocuments(id)) {
+                throw new BizException("ecom.error.owh.providerLocked", old.getName());
+            }
+            accountMapper.update(Wrappers.<EcomOwhAccount>lambdaUpdate()
+                    .set(EcomOwhAccount::getCode, a.getCode()).set(EcomOwhAccount::getName, a.getName()).set(EcomOwhAccount::getProvider, a.getProvider())
+                    .set(EcomOwhAccount::getCredentials, credentials)
+                    .set(EcomOwhAccount::getSandbox, a.getSandbox()).set(EcomOwhAccount::getApiBaseUrl, a.getApiBaseUrl())
+                    .set(EcomOwhAccount::getCurrency, a.getCurrency()).set(EcomOwhAccount::getRemark, a.getRemark())
+                    .set(a.getAutoSync() != null, EcomOwhAccount::getAutoSync, a.getAutoSync() != null && a.getAutoSync() == 0 ? 0 : 1)
+                    .eq(EcomOwhAccount::getId, id));
+        });
+    }
+
+    /** 仅在原账号缺失授权、存在未决调拨时补齐。先用临时上下文核对本地已留存的回执，绝不以仓库列表或查空证明账号身份。 */
+    public void recoverCredentials(Long id, AccountRecoveryRequest req) {
         EcomOwhAccount old = get(id);
-        normalize(a);
-        if (accountMapper.exists(Wrappers.<EcomOwhAccount>lambdaQuery().eq(EcomOwhAccount::getCode, a.getCode()).ne(EcomOwhAccount::getId, id))) {
-            throw new BizException("ecom.error.owh.accountCodeExists", a.getCode());
+        OwhContext original = support.context(old);
+        OwhConnector connector = support.connector(old.getProvider());
+        OwhInfo info = connector.info();
+        if (!StringUtils.hasText(req.evidence()) || old.getProvider() != req.provider()
+                || !Objects.equals(old.getSandbox(), req.sandbox()) || !Objects.equals(old.getApiBaseUrl(), trim(req.apiBaseUrl()))
+                || !accountMapper.hasOpenTransfer(id, null) || req.auth() == null || req.auth().isEmpty()
+                || StringUtils.hasText(old.getCredentials()) && original.credentials().isEmpty()) {
+            throw new BizException("ecom.error.owh.recoveryInvalid");
         }
-        if (old.getProvider() != a.getProvider() && hasDocuments(id)) {
-            throw new BizException("ecom.error.owh.providerLocked", old.getName());
+        Map<String, String> additions = new LinkedHashMap<>();
+        for (CarrierField field : info.fields()) {
+            String key = field.key();
+            String value = trim(req.auth().get(key));
+            if (value != null && (field.required() || "accessToken".equals(key)) && original.optional(key) == null) {
+                additions.put(key, value);
+            }
         }
-        accountMapper.update(Wrappers.<EcomOwhAccount>lambdaUpdate()
-                .set(EcomOwhAccount::getCode, a.getCode()).set(EcomOwhAccount::getName, a.getName()).set(EcomOwhAccount::getProvider, a.getProvider())
-                .set(EcomOwhAccount::getCredentials, support.merge(old, a.getProvider(), a.getAuth()))
-                .set(EcomOwhAccount::getSandbox, a.getSandbox()).set(EcomOwhAccount::getApiBaseUrl, a.getApiBaseUrl())
-                .set(EcomOwhAccount::getCurrency, a.getCurrency()).set(EcomOwhAccount::getRemark, a.getRemark())
-                .set(a.getAutoSync() != null, EcomOwhAccount::getAutoSync, a.getAutoSync() != null && a.getAutoSync() == 0 ? 0 : 1)
-                .eq(EcomOwhAccount::getId, id));
+        if (additions.size() != req.auth().size()) {
+            throw new BizException("ecom.error.owh.recoveryInvalid");
+        }
+        OrderEvidence proof = new OrderEvidence(trim(req.refNo()), trim(req.orderNo()), trim(req.owhCode()));
+        checkEvidence(id, proof);
+        String credentials = support.merge(old, old.getProvider(), additions);
+        OwhContext candidate = new OwhContext(original.accountName(), support.decrypt(credentials), original.sandbox(),
+                original.apiBaseUrl(), original.currency());
+        info.fields().stream().filter(CarrierField::required).forEach(f -> candidate.require(info, f.key()));
+        if (!connector.matchesTransferOut(candidate, proof.orderNo(), proof.refNo(), proof.owhCode())) {
+            throw new BizException("ecom.error.owh.recoveryMismatch");
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            EcomOwhAccount current = lockAccount(id);
+            if (current.getProvider() != old.getProvider() || current.getStatus() != old.getStatus()
+                    || !Objects.equals(current.getSandbox(), old.getSandbox()) || !Objects.equals(current.getApiBaseUrl(), old.getApiBaseUrl())
+                    || !Objects.equals(current.getCredentials(), old.getCredentials()) || !lockAndCheckTransfers(id)) {
+                throw new BizException("ecom.error.owh.recoveryInvalid");
+            }
+            checkEvidence(id, proof);
+            accountMapper.update(Wrappers.<EcomOwhAccount>lambdaUpdate().set(EcomOwhAccount::getCredentials, credentials)
+                    .eq(EcomOwhAccount::getId, id));
+        });
+    }
+
+    private void checkEvidence(Long id, OrderEvidence proof) {
+        if (proof.refNo() == null || proof.orderNo() == null || proof.owhCode() == null
+                || !accountMapper.selectOrderEvidence(id, proof.refNo(), proof.orderNo()).equals(List.of(proof))) {
+            throw new BizException("ecom.error.owh.recoveryMismatch");
+        }
     }
 
     public void changeStatus(Long id, EnableStatus status) {
@@ -147,20 +245,25 @@ public class EcomOwhAccountService {
 
     /** 清除授权 */
     public void clearCredentials(Long id) {
-        get(id);
-        accountMapper.update(Wrappers.<EcomOwhAccount>lambdaUpdate().set(EcomOwhAccount::getCredentials, null).eq(EcomOwhAccount::getId, id));
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockAccount(id);
+            checkTransferAccount(id);
+            accountMapper.update(Wrappers.<EcomOwhAccount>lambdaUpdate().set(EcomOwhAccount::getCredentials, null).eq(EcomOwhAccount::getId, id));
+        });
     }
 
     /** 删除：有入库单、出库单的账号不能删除（只能停用），映射与物流产品一并删除 */
-    @Transactional
     public void delete(Long id) {
-        EcomOwhAccount a = get(id);
-        if (hasDocuments(id)) {
-            throw new BizException("ecom.error.owh.accountHasData", a.getName());
-        }
-        mappingMapper.delete(Wrappers.<EcomOwhWarehouse>lambdaQuery().eq(EcomOwhWarehouse::getAccountId, id));
-        productMapper.delete(Wrappers.<EcomOwhProduct>lambdaQuery().eq(EcomOwhProduct::getAccountId, id));
-        accountMapper.deleteById(id);
+        transactionTemplate.executeWithoutResult(tx -> {
+            EcomOwhAccount a = lockAccount(id);
+            checkTransferAccount(id);
+            if (hasDocuments(id)) {
+                throw new BizException("ecom.error.owh.accountHasData", a.getName());
+            }
+            mappingMapper.delete(Wrappers.<EcomOwhWarehouse>lambdaQuery().eq(EcomOwhWarehouse::getAccountId, id));
+            productMapper.delete(Wrappers.<EcomOwhProduct>lambdaQuery().eq(EcomOwhProduct::getAccountId, id));
+            accountMapper.deleteById(id);
+        });
     }
 
     private boolean hasDocuments(Long accountId) {
@@ -314,63 +417,119 @@ public class EcomOwhAccountService {
         return m;
     }
 
+    EcomOwhWarehouse lockMappingIfPresent(Long id) {
+        return mappingMapper.selectOne(Wrappers.<EcomOwhWarehouse>lambdaQuery()
+                .eq(EcomOwhWarehouse::getId, id).last("FOR UPDATE"));
+    }
+
+    EcomOwhWarehouse lockMapping(Long id) {
+        EcomOwhWarehouse m = lockMappingIfPresent(id);
+        if (m == null) {
+            throw new BizException("ecom.error.owh.mappingNotFound");
+        }
+        return m;
+    }
+
+    private void checkTransferMapping(Long id) {
+        if (accountMapper.hasOpenTransfer(null, id)) {
+            throw new BizException("ecom.error.owh.transferMappingLocked");
+        }
+    }
+
+    /** 事务外预读归属，避免可重复读在加锁前建立快照。改绑按主键先锁两个账号，再锁映射并重验原归属。 */
+    private Long mappingOwner(Long id) {
+        EcomOwhWarehouse m = mappingMapper.selectById(id);
+        if (m == null) {
+            throw new BizException("ecom.error.owh.mappingNotFound");
+        }
+        return m.getAccountId();
+    }
+
+    private EcomOwhWarehouse lockForChange(Long id, Long owner, Long target) {
+        if (owner == null) {
+            lockAccount(target);
+            return new EcomOwhWarehouse();
+        }
+        if (owner.equals(target)) {
+            lockAccount(owner);
+        } else {
+            lockAccount(Math.min(owner, target));
+            lockAccount(Math.max(owner, target));
+        }
+        EcomOwhWarehouse m = lockMapping(id);
+        if (!owner.equals(m.getAccountId())) {
+            throw new BizException("ecom.error.owh.mappingChanged");
+        }
+        return m;
+    }
+
     /** 新增 / 修改映射：一个系统仓库只能映射一次 */
     public Long saveMapping(Long id, MappingRequest req) {
-        get(req.accountId());
-        warehouseService.get(req.warehouseId());
-        EcomOwhWarehouse dup = mappingMapper.selectByWarehouseId(req.warehouseId());
-        if (dup != null && !Objects.equals(dup.getId(), id)) {
-            throw new BizException("ecom.error.owh.warehouseMapped", dup.getWarehouseName(), dup.getAccountName());
-        }
-        EcomOwhWarehouse m = id == null ? new EcomOwhWarehouse() : mapping(id);
-        if (id != null && !Objects.equals(m.getWarehouseId(), req.warehouseId()) && hasMappingDocuments(id)) {
-            throw new BizException("ecom.error.owh.mappingLocked", m.getWarehouseName());
-        }
-        m.setAccountId(req.accountId());
-        m.setWarehouseId(req.warehouseId());
-        m.setOwhCode(req.owhCode().trim());
-        m.setOwhName(StringUtils.hasText(req.owhName()) ? req.owhName().trim() : null);
-        m.setCountry(StringUtils.hasText(req.country()) ? req.country().trim().toUpperCase(Locale.ROOT) : null);
-        m.setDefaultProductCode(StringUtils.hasText(req.defaultProductCode()) ? req.defaultProductCode().trim() : null);
-        m.setAutoPush(req.autoPush() != null && req.autoPush() == 1 ? 1 : 0);
-        m.setStatus(req.status() == null ? EnableStatus.ENABLED : req.status());
-        m.setRemark(req.remark());
-        if (req.defectWarehouseId() != null) {
-            if (req.defectWarehouseId().equals(req.warehouseId())) {
-                throw new BizException("ecom.error.owh.defectSameWarehouse");
+        Long owner = id == null ? null : mappingOwner(id);
+        return transactionTemplate.execute(tx -> {
+            EcomOwhWarehouse m = lockForChange(id, owner, req.accountId());
+            if (id != null && (!Objects.equals(m.getWarehouseId(), req.warehouseId()) || !Objects.equals(m.getAccountId(), req.accountId())
+                    || !Objects.equals(m.getOwhCode(), req.owhCode().trim()))) {
+                checkTransferMapping(id);
             }
-            warehouseService.get(req.defectWarehouseId());
-        }
-        m.setDefectWarehouseId(req.defectWarehouseId());
-        m.setContact(trim(req.contact()));
-        m.setPhone(trim(req.phone()));
-        m.setState(trim(req.state()));
-        m.setCity(trim(req.city()));
-        m.setPostcode(trim(req.postcode()));
-        m.setAddress(trim(req.address()));
-        if (id == null) {
-            mappingMapper.insert(m);
-        } else {
-            mappingMapper.update(Wrappers.<EcomOwhWarehouse>lambdaUpdate().set(EcomOwhWarehouse::getAccountId, m.getAccountId())
-                    .set(EcomOwhWarehouse::getWarehouseId, m.getWarehouseId()).set(EcomOwhWarehouse::getOwhCode, m.getOwhCode())
-                    .set(EcomOwhWarehouse::getOwhName, m.getOwhName()).set(EcomOwhWarehouse::getCountry, m.getCountry())
-                    .set(EcomOwhWarehouse::getDefaultProductCode, m.getDefaultProductCode()).set(EcomOwhWarehouse::getAutoPush, m.getAutoPush())
-                    .set(EcomOwhWarehouse::getStatus, m.getStatus()).set(EcomOwhWarehouse::getRemark, m.getRemark())
-                    .set(EcomOwhWarehouse::getDefectWarehouseId, m.getDefectWarehouseId()).set(EcomOwhWarehouse::getContact, m.getContact())
-                    .set(EcomOwhWarehouse::getPhone, m.getPhone()).set(EcomOwhWarehouse::getState, m.getState()).set(EcomOwhWarehouse::getCity, m.getCity())
-                    .set(EcomOwhWarehouse::getPostcode, m.getPostcode()).set(EcomOwhWarehouse::getAddress, m.getAddress())
-                    .eq(EcomOwhWarehouse::getId, id));
-        }
-        return m.getId();
+            warehouseService.get(req.warehouseId());
+            EcomOwhWarehouse dup = mappingMapper.selectByWarehouseId(req.warehouseId());
+            if (dup != null && !Objects.equals(dup.getId(), id)) {
+                throw new BizException("ecom.error.owh.warehouseMapped", dup.getWarehouseName(), dup.getAccountName());
+            }
+            if (id != null && !Objects.equals(m.getWarehouseId(), req.warehouseId()) && hasMappingDocuments(id)) {
+                throw new BizException("ecom.error.owh.mappingLocked", mapping(id).getWarehouseName());
+            }
+            m.setAccountId(req.accountId());
+            m.setWarehouseId(req.warehouseId());
+            m.setOwhCode(req.owhCode().trim());
+            m.setOwhName(StringUtils.hasText(req.owhName()) ? req.owhName().trim() : null);
+            m.setCountry(StringUtils.hasText(req.country()) ? req.country().trim().toUpperCase(Locale.ROOT) : null);
+            m.setDefaultProductCode(StringUtils.hasText(req.defaultProductCode()) ? req.defaultProductCode().trim() : null);
+            m.setAutoPush(req.autoPush() != null && req.autoPush() == 1 ? 1 : 0);
+            m.setStatus(req.status() == null ? EnableStatus.ENABLED : req.status());
+            m.setRemark(req.remark());
+            if (req.defectWarehouseId() != null) {
+                if (req.defectWarehouseId().equals(req.warehouseId())) {
+                    throw new BizException("ecom.error.owh.defectSameWarehouse");
+                }
+                warehouseService.get(req.defectWarehouseId());
+            }
+            m.setDefectWarehouseId(req.defectWarehouseId());
+            m.setContact(trim(req.contact()));
+            m.setPhone(trim(req.phone()));
+            m.setState(trim(req.state()));
+            m.setCity(trim(req.city()));
+            m.setPostcode(trim(req.postcode()));
+            m.setAddress(trim(req.address()));
+            if (id == null) {
+                mappingMapper.insert(m);
+            } else {
+                mappingMapper.update(Wrappers.<EcomOwhWarehouse>lambdaUpdate().set(EcomOwhWarehouse::getAccountId, m.getAccountId())
+                        .set(EcomOwhWarehouse::getWarehouseId, m.getWarehouseId()).set(EcomOwhWarehouse::getOwhCode, m.getOwhCode())
+                        .set(EcomOwhWarehouse::getOwhName, m.getOwhName()).set(EcomOwhWarehouse::getCountry, m.getCountry())
+                        .set(EcomOwhWarehouse::getDefaultProductCode, m.getDefaultProductCode()).set(EcomOwhWarehouse::getAutoPush, m.getAutoPush())
+                        .set(EcomOwhWarehouse::getStatus, m.getStatus()).set(EcomOwhWarehouse::getRemark, m.getRemark())
+                        .set(EcomOwhWarehouse::getDefectWarehouseId, m.getDefectWarehouseId()).set(EcomOwhWarehouse::getContact, m.getContact())
+                        .set(EcomOwhWarehouse::getPhone, m.getPhone()).set(EcomOwhWarehouse::getState, m.getState()).set(EcomOwhWarehouse::getCity, m.getCity())
+                        .set(EcomOwhWarehouse::getPostcode, m.getPostcode()).set(EcomOwhWarehouse::getAddress, m.getAddress())
+                        .eq(EcomOwhWarehouse::getId, id));
+            }
+            return m.getId();
+        });
     }
 
     /** 删除映射：有入库单 / 出库单的不能删除（可停用） */
     public void deleteMapping(Long id) {
-        EcomOwhWarehouse m = mapping(id);
-        if (hasMappingDocuments(id)) {
-            throw new BizException("ecom.error.owh.mappingHasData", m.getWarehouseName());
-        }
-        mappingMapper.deleteById(id);
+        Long owner = mappingOwner(id);
+        transactionTemplate.executeWithoutResult(tx -> {
+            lockForChange(id, owner, owner);
+            checkTransferMapping(id);
+            if (hasMappingDocuments(id)) {
+                throw new BizException("ecom.error.owh.mappingHasData", mapping(id).getWarehouseName());
+            }
+            mappingMapper.deleteById(id);
+        });
     }
 
     private boolean hasMappingDocuments(Long mappingId) {

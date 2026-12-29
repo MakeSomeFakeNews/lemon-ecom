@@ -58,10 +58,13 @@
     <!-- 采购订单关闭的尾差调整：按应付调整单的日期归属期间，不含税金额按订单明细记录的本位币金额 -->
     <select id="selectPurchaseAdjusts" resultType="java.util.Map">
         SELECT i.material_id AS "materialId", SUM(i.close_adjust_net) AS "net"
-        FROM fin_bill b
-        JOIN scm_order_item i ON i.order_id = b.source_id AND i.close_adjust_net &lt;&gt; 0
-        WHERE b.source_type = 'ORDER_ADJUST' AND b.kind = 'AP'
-          AND b.bill_date &gt;= #{begin} AND b.bill_date &lt;= #{end}
+        FROM scm_order_item i
+        <!-- 同一次关单可有红蓝两张调整单，期间内的每行调整只能累计一次。 -->
+        WHERE i.close_adjust_net &lt;&gt; 0 AND EXISTS (
+            SELECT 1 FROM fin_bill b
+            WHERE b.source_type = 'ORDER_ADJUST' AND b.kind = 'AP' AND b.source_id = i.order_id
+              AND b.bill_date &gt;= #{begin} AND b.bill_date &lt;= #{end}
+        )
         GROUP BY i.material_id
     </select>
 

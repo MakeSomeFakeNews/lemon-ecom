@@ -12,6 +12,9 @@ public interface ScmOrderItemMapper extends BaseMapper<ScmOrderItem> {
     /** 订单明细，带物料信息 */
     List<ScmOrderItem> selectByOrderId(@Param("orderId") Long orderId);
 
+    /** 仅加载这些草稿引用的订单行和试算所需字段，同一行引用多次也只取一次。 */
+    List<ScmOrderItem> selectDraftSources(@Param("draftIds") List<Long> draftIds);
+
     void insertBatch(@Param("list") List<ScmOrderItem> list);
 
     /**
@@ -24,21 +27,14 @@ public interface ScmOrderItemMapper extends BaseMapper<ScmOrderItem> {
     /** 回写已退货数量：不超过实际完成数量 */
     int addReturn(@Param("id") Long id, @Param("qty") BigDecimal qty, @Param("replenish") boolean replenish);
 
-    /**
-     * 回写已出入库金额、已退款金额（订单币种，在 addDone / addReturn 之后、同一事务中调用，行已加锁）
-     *
-     * @param doneAmount   已出入库金额的增量（退货补发时为负）
-     * @param returnAmount 已退款金额的增量
-     * @param doneShare    已出入库部分已分摊的整单优惠的增量
-     */
-    int addAmounts(@Param("id") Long id, @Param("doneAmount") BigDecimal doneAmount, @Param("returnAmount") BigDecimal returnAmount,
-                   @Param("doneShare") BigDecimal doneShare);
+    /** 同一事务内在 addDone / addReturn 加锁并重新读取后回写执行金额、优惠、退款和待补余额。 */
+    int saveAmounts(ScmOrderItem item);
 
-    /** 累计入库时修改订单优惠产生的差额（订单币种），与 addAmounts 在同一事务中调用 */
+    /** 累计入库时修改订单优惠产生的差额（订单币种），与 saveAmounts 在同一事务中调用 */
     int addReceiptAdjust(@Param("id") Long id, @Param("amount") BigDecimal amount);
 
-    /** 订单关闭时加锁读取明细（关闭前已锁定订单） */
-    List<ScmOrderItem> selectForClose(@Param("orderId") Long orderId);
+    /** 锁定表头后，按明细 ID 顺序加锁读取最新的执行及待补余额 */
+    List<ScmOrderItem> selectForUpdate(@Param("orderId") Long orderId);
 
     /** 订单关闭的尾差调整：计入已出入库金额，并记录在 close_adjust */
     int addCloseAdjust(@Param("id") Long id, @Param("amount") BigDecimal amount, @Param("net") BigDecimal net);

@@ -35,16 +35,23 @@
         SELECT 'scm.merge.purchaseContract', COUNT(*), 0 FROM scm_purchase_contract WHERE supplier_id IN <include refid="ids"/>
     </select>
 
+    <select id="selectPendingOrderChange" resultType="long">
+        SELECT c.id FROM scm_order o
+        JOIN scm_order_change c ON c.order_id = o.id AND c.tenant_id = o.tenant_id
+        WHERE o.kind = #{kind} AND o.partner_id IN <include refid="ids"/> AND c.status = 'APPROVING'
+        LIMIT 1 FOR UPDATE
+    </select>
+
     <update id="mergeRef">
         <choose>
             <!-- 客户 -->
-            <when test="ref == 'salesOrder'">UPDATE scm_order SET partner_id = #{targetId} WHERE kind = 'SALES' AND partner_id IN <include refid="ids"/></when>
+            <when test="ref == 'salesOrder'">UPDATE scm_order SET partner_id = #{targetId}, version = version + 1 WHERE kind = 'SALES' AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'salesTradeDoc'">UPDATE scm_trade_doc SET partner_id = #{targetId} WHERE kind IN ('SALES_OUT', 'SALES_RETURN') AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'salesDraft'">UPDATE scm_trade_draft SET partner_id = #{targetId} WHERE kind IN ('SALES_OUT', 'SALES_RETURN') AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'shipment'">UPDATE scm_shipment SET customer_id = #{targetId} WHERE customer_id IN <include refid="ids"/></when>
             <when test="ref == 'priceList'">UPDATE scm_price_list SET customer_id = #{targetId} WHERE customer_id IN <include refid="ids"/></when>
             <!-- 供应商 -->
-            <when test="ref == 'purchaseOrder'">UPDATE scm_order SET partner_id = #{targetId} WHERE kind = 'PURCHASE' AND partner_id IN <include refid="ids"/></when>
+            <when test="ref == 'purchaseOrder'">UPDATE scm_order SET partner_id = #{targetId}, version = version + 1 WHERE kind = 'PURCHASE' AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'purchaseTradeDoc'">UPDATE scm_trade_doc SET partner_id = #{targetId} WHERE kind IN ('PURCHASE_IN', 'PURCHASE_RETURN') AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'purchaseDraft'">UPDATE scm_trade_draft SET partner_id = #{targetId} WHERE kind IN ('PURCHASE_IN', 'PURCHASE_RETURN') AND partner_id IN <include refid="ids"/></when>
             <when test="ref == 'carrierTradeDoc'">UPDATE scm_trade_doc SET carrier_supplier_id = #{targetId} WHERE carrier_supplier_id IN <include refid="ids"/></when>

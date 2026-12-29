@@ -216,6 +216,7 @@ export default {
     ratio: 'Conversion Ratio',
     barcode: 'Barcode',
     unitPlaceholder: 'e.g. Box',
+    confirmClear: 'Remove all alternate units and pack barcodes for “{name}”?',
     inputUnit: 'Please enter the unit',
     inputRatio: 'Please enter the ratio',
     sameAsBase: 'Cannot be the same as the base unit',

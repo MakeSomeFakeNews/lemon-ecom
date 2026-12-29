@@ -93,6 +93,7 @@ export default {
     confirmDelete: 'Are you sure you want to delete?',
     confirmDeleteN: 'Delete the {n} selected items?',
     selectFirst: 'Please select data first',
+    loadFailed: 'Could not load the data. Refresh before saving.',
     loading: 'Loading…',
     noData: 'No data',
     unsaved: 'You have unsaved changes. Leave anyway?',
@@ -118,6 +119,7 @@ export default {
     phone: 'Invalid mobile number'
   },
   table: {
+    loadFailed: 'Could not load the list. Refresh to try again.',
     total: '{total} in total',
     selected: '{n} selected',
     index: 'No.',

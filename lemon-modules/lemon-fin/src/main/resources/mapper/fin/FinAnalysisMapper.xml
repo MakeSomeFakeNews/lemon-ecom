@@ -20,8 +20,8 @@
                    WHERE kind = 'AR' AND source_type IN ('SALES_OUT', 'SALES_RETURN', 'SALES_FREIGHT', 'SALES_RETURN_FREIGHT')
                      AND discount_amount &lt;&gt; 0 AND amount &lt;&gt; 0 GROUP BY source_id) sd ON sd.source_id = d.id
     </sql>
-    <!-- 本行分摊的整单优惠（不含税）：含税的分摊额按行税率折算、每行舍入到分（issue #93），货款 = 不含税金额 + 本项 -->
-    <sql id="lineDiscount">ROUND(i.discount_share * 100 / (100 + i.tax_rate), 2)</sql>
+    <!-- 与进销存报表一致，旧单沿用原逐行折算口径。货款 = 不含税金额 + 本项 -->
+    <sql id="lineDiscount">COALESCE(i.discount_share_net, ROUND(i.discount_share * 100 / (100 + i.tax_rate), 2))</sql>
     <sql id="badDebtFreightJoins">
         LEFT JOIN (SELECT source_id, SUM(bad_debt_amount * (amount - tax_amount) / amount) AS amount FROM fin_bill
                    WHERE kind = 'AR' AND source_type = 'SALES_OUT' AND bad_debt_amount &lt;&gt; 0 AND amount &lt;&gt; 0 GROUP BY source_id) bd ON d.kind = 'SALES_OUT' AND bd.source_id = d.id

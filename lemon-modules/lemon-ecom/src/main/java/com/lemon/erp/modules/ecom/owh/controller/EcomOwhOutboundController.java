@@ -114,7 +114,8 @@ public class EcomOwhOutboundController {
     @PostMapping("/{id}/void-late")
     @PreAuthorize("@ss.hasPerm('ecom:owhOutbound:cancel')")
     @OperLog(title = "作废待核对的海外仓单", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
-    public R<Boolean> voidLate(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean confirmed) {
-        return R.ok(outboundService.voidLate(id, confirmed));
+    public R<Boolean> voidLate(@PathVariable Long id, @RequestParam(defaultValue = "false") boolean confirmed,
+                               @RequestParam(required = false) String expectedLateOrderNo) {
+        return R.ok(outboundService.voidLate(id, confirmed, expectedLateOrderNo));
     }
 }

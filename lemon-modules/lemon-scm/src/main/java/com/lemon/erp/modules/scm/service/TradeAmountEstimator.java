@@ -9,69 +9,56 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 引用订单的出入库、退货金额试算：按表单顺序逐行计算，规则和回写（数量、金额）与保存时相同（{@link ScmTradeDocService}），
- * 只改内存中的副本。同一订单行拆成多行（多个库位、批次）时后一行按前一行之后的余额计算
+ * 引用订单的出入库、退货先用 include 汇总数量，再按表单顺序逐行试算。
+ * 同一订单行拆成多行时，初始快照确定本单可分摊的合计，后一行使用前一行回写后的副本。
+ * 数量按 addDone / addReturn 更新，金额计算和回写与正式单共用 {@link OrderLineAmounts.Posting}。
  */
 final class TradeAmountEstimator {
 
     private final boolean replenish;
-    /** 订单行 ID → 前面各行之后的数量、金额 */
     private final Map<Long, ScmOrderItem> current = new HashMap<>();
+    private final Map<Long, BigDecimal> totals = new HashMap<>();
 
-    /** @param replenish 退货补发（补收），出入库为 false */
     TradeAmountEstimator(boolean replenish) {
         this.replenish = replenish;
     }
 
-    /** 前面各行退货之后的可退数量 */
+    /** 一张单内按订单行汇总。库位、批次和序列号仅拆分实物，不单独决定整行的优惠尾差。 */
+    void include(Long orderItemId, BigDecimal qty) {
+        if (orderItemId != null && qty != null) {
+            totals.merge(orderItemId, qty, BigDecimal::add);
+        }
+    }
+
+    OrderLineAmounts.Posting shipment(ScmOrderItem source, ScmOrderItem updated, BigDecimal qty) {
+        return OrderLineAmounts.shipment(updated, qty, source, totals.getOrDefault(source.getId(), qty));
+    }
+
+    OrderLineAmounts.Posting returned(ScmOrderItem source, ScmOrderItem updated, BigDecimal qty) {
+        return OrderLineAmounts.returned(updated, qty, replenish, source, totals.getOrDefault(source.getId(), qty));
+    }
+
     BigDecimal returnable(ScmOrderItem item) {
         return copyOf(item).netQty();
     }
 
-    /**
-     * 试算退货的一行
-     *
-     * @param item 订单行（不会被修改）
-     * @return 退货金额（订单币种）
-     */
-    BigDecimal returned(ScmOrderItem item, BigDecimal qty) {
+    OrderLineAmounts.Posting returned(ScmOrderItem item, BigDecimal qty) {
         ScmOrderItem c = copyOf(item);
         c.setReturnQty(c.getReturnQty().add(qty));
         if (replenish) {
             c.setReplenishQty(Decimals.nz(c.getReplenishQty()).add(qty));
         }
-        BigDecimal amount = OrderLineAmounts.returned(c, qty);
-        if (replenish) {
-            BigDecimal done = OrderLineAmounts.replenishDone(c, qty, amount);
-            c.setReceiptAdjust(Decimals.nz(c.getReceiptAdjust()).add(done).subtract(amount));
-            c.setDoneAmount(Decimals.nz(c.getDoneAmount()).subtract(done));
-        } else {
-            c.setReturnAmount(Decimals.nz(c.getReturnAmount()).add(amount));
-        }
-        return amount;
+        OrderLineAmounts.Posting line = returned(item, c, qty);
+        line.applyTo(c);
+        return line;
     }
 
-    /**
-     * 出入库一行的金额（订单币种）
-     *
-     * @param amount 按订单计算的金额（已扣除分摊的整单优惠）
-     * @param share  消耗的整单优惠分摊额，amount + share 为优惠前金额
-     */
-    record Done(BigDecimal amount, BigDecimal share) {
-    }
-
-    /**
-     * 试算出入库的一行
-     *
-     * @param item 订单行（不会被修改）
-     */
-    Done done(ScmOrderItem item, BigDecimal qty) {
+    OrderLineAmounts.Posting done(ScmOrderItem item, BigDecimal qty) {
         ScmOrderItem c = copyOf(item);
         c.setDoneQty(c.getDoneQty().add(qty));
-        Done d = new Done(OrderLineAmounts.outbound(c, qty), OrderLineAmounts.outboundShare(c, qty));
-        c.setDoneAmount(Decimals.nz(c.getDoneAmount()).add(d.amount()));
-        c.setDoneShare(Decimals.nz(c.getDoneShare()).add(d.share()));
-        return d;
+        OrderLineAmounts.Posting line = shipment(item, c, qty);
+        line.applyTo(c);
+        return line;
     }
 
     private ScmOrderItem copyOf(ScmOrderItem item) {

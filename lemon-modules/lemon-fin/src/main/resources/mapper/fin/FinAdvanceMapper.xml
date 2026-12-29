@@ -3,7 +3,8 @@
 <mapper namespace="com.lemon.erp.modules.fin.mapper.FinAdvanceMapper">
 
     <sql id="viewSelect">
-        SELECT a.*, COALESCE(c.name, s.name) AS partner_name, ac.name AS account_name, v.voucher_no
+        SELECT a.*, COALESCE(c.name, s.name) AS partner_name, ac.name AS account_name, v.voucher_no,
+               (SELECT MIN(t.settle_no) FROM fin_settlement t WHERE t.advance_id = a.id) AS source_settle_no
         FROM fin_advance a
         LEFT JOIN scm_customer c ON a.kind = 'RECEIPT' AND c.id = a.partner_id
         LEFT JOIN scm_supplier s ON a.kind = 'PAYMENT' AND s.id = a.partner_id
@@ -30,6 +31,10 @@
 
     <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinAdvance" flushCache="true">
         SELECT a.* FROM fin_advance a WHERE a.id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectSourceIds" resultType="java.lang.Long">
+        SELECT t.id FROM fin_settlement t WHERE t.advance_id = #{advanceId}
     </select>
 
     <select id="selectByIdsForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinAdvance" flushCache="true">

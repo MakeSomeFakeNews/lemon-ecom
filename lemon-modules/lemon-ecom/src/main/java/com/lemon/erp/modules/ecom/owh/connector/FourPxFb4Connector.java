@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -63,10 +64,10 @@ public class FourPxFb4Connector implements OwhConnector {
     /** 良好的库存 */
     private static final String QUALITY_GOOD = "G";
     /** 按单号查询列表时往前查的段数（出库每段 30 天、入库每段 90 天） */
-    private static final int OUTBOUND_WINDOWS = 6;
     private static final int INBOUND_WINDOWS = 4;
-    /** 按参考号查找时最多往前查的段数与每段条数，超过时无法确认 */
+    /** 按参考号查找和按出库单号核验、同步共用同一上限，覆盖旧调拨的全部可查窗口。 */
     private static final int FIND_MAX_WINDOWS = 12;
+    private static final Duration CLOCK_SKEW = Duration.ofMinutes(10);
     private static final int FIND_PAGE_SIZE = 50;
     private static final Set<String> RETURN_GOOD = Set.of("G", "GOOD", "正常", "正品"); // i18n-ignore 服务商返回的中文状态
     private static final OwhInfo INFO = new OwhInfo(OwhProvider.FOURPX_FB4, "ecom.label.owh.provider.fourpx", List.of(
@@ -190,12 +191,12 @@ public class FourPxFb4Connector implements OwhConnector {
 
     @Override
     public String findInbound(OwhContext ctx, String refNo) {
-        return findActive(ctx, "fu.wms.inbound.getlist", refNo, 90, 1);
+        return findActive(ctx, "fu.wms.inbound.getlist", refNo, windows(90, 1, null, refNo), null);
     }
 
     @Override
     public OwhData.InboundState queryInbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = found(search(ctx, "fu.wms.inbound.getlist", "consignment_no", owhOrderNo, 90, INBOUND_WINDOWS), owhOrderNo);
+        JsonNode data = found(search(ctx, "fu.wms.inbound.getlist", "consignment_no", owhOrderNo, windows(90, INBOUND_WINDOWS, null, owhOrderNo)), owhOrderNo);
         String raw = require(data, "status");
         OwhInboundStatus st = switch (raw) {
             case "C" -> OwhInboundStatus.RECEIVED;
@@ -255,48 +256,96 @@ public class FourPxFb4Connector implements OwhConnector {
             skus.add(Map.of("sku_code", l.sku(), "qty", l.qty().intValue(), "stock_quality", QUALITY_GOOD));
         }
         body.put("oconsignment_sku", skus);
-        return new OwhData.OutboundResult(require(call(ctx, "fu.wms.outbound.create", V1, body), "consignment_no"), null, null, null);
+        JsonNode receipt = call(ctx, "fu.wms.outbound.create", V1, body);
+        if ("O".equals(type)) {
+            OwhMaps.verifyReceipt(d, OwhHttp.first(receipt, "ref_no"), OwhHttp.first(receipt, "from_warehouse_code"));
+        }
+        return new OwhData.OutboundResult(require(receipt, "consignment_no"), null, null, null);
     }
 
     @Override
     public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
-        long days = since == null ? 1 : Math.max(1, Duration.between(since, LocalDateTime.now()).toDays() + 2);
-        return findActive(ctx, "fu.wms.outbound.getlist", refNo, 30, (int) Math.min(days / 30 + 1, 1000));
+        return findActive(ctx, "fu.wms.outbound.getlist", refNo, windows(30, since == null ? 1 : FIND_MAX_WINDOWS, since, refNo), null);
     }
 
-    /** 按参考号查找没有取消的委托单：往前查 windows 段（每段 windowDays 天）；同一参考号可能有已取消的和重新创建的，已取消的跳过 */
-    private String findActive(OwhContext ctx, String method, String refNo, int windowDays, int windows) {
-        if (windows > FIND_MAX_WINDOWS) {
-            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
-        }
-        Instant end = Instant.now().plus(Duration.ofMinutes(10));
-        for (int i = 0; i < windows; i++) {
-            Instant begin = end.minus(Duration.ofDays(windowDays)).plusSeconds(1);
-            JsonNode list = OwhHttp.requireArray(call(ctx, method, V1, Map.of("ref_no", refNo, "create_time_start", begin.toEpochMilli(),
-                    "create_time_end", end.toEpochMilli(), "page_no", 1, "page_size", FIND_PAGE_SIZE)), NAME, "data", "list");
-            for (JsonNode n : list) {
-                if (refNo.equals(OwhHttp.first(n, "ref_no")) && !Set.of("X", "D").contains(require(n, "status"))) {
+    @Override
+    public OwhData.TransferOrder lookupTransferOut(OwhContext ctx, String refNo, LocalDateTime since, String warehouseCode) {
+        List<SearchWindow> ranges = windows(30, FIND_MAX_WINDOWS, since, refNo);
+        TransferOrders orders = new TransferOrders(NAME, refNo, warehouseCode);
+        findActive(ctx, "fu.wms.outbound.getlist", refNo, ranges, orders);
+        return orders.verify((no, code) -> {
+            JsonNode order = found(search(ctx, "fu.wms.outbound.getlist", "consignment_no", no, ranges, orders), no);
+            return outboundState(verifiedOrder(order, refNo, code), refNo);
+        });
+    }
+
+    /** 普通出入库命中有效单即可返回。调拨须检查所有窗口，包括已作废的历史单。 */
+    private String findActive(OwhContext ctx, String method, String refNo, List<SearchWindow> ranges, TransferOrders orders) {
+        for (SearchWindow range : ranges) {
+            for (JsonNode n : page(ctx, method, "ref_no", refNo, range, FIND_PAGE_SIZE)) {
+                if (!refNo.equals(require(n, "ref_no"))) {
+                    if (orders != null) {
+                        throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+                    }
+                    continue;
+                }
+                OwhOutboundStatus status = outboundStatus(require(n, "status"), orders == null ? null : refNo);
+                if (orders != null) {
+                    orders.add(require(n, "consignment_no"), OwhHttp.first(n, "from_warehouse_code"), status);
+                } else if (status != OwhOutboundStatus.CANCELLED) {
                     return require(n, "consignment_no");
                 }
             }
-            if (list.size() >= FIND_PAGE_SIZE) {
-                // 没有按参考号筛选、结果不完整，不能认定没有
-                throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
-            }
-            end = begin;
         }
         return null;
     }
 
     @Override
+    public boolean matchesTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return matches(outboundOrder(ctx, orderNo), refNo, warehouseCode);
+    }
+
+    private JsonNode outboundOrder(OwhContext ctx, String orderNo) {
+        return found(search(ctx, "fu.wms.outbound.getlist", "consignment_no", orderNo, windows(30, FIND_MAX_WINDOWS, null, orderNo)), orderNo);
+    }
+
+    private static boolean matches(JsonNode order, String refNo, String warehouseCode) {
+        String code = OwhHttp.first(order, "from_warehouse_code");
+        return refNo.equals(OwhHttp.first(order, "ref_no")) && code != null && code.equals(warehouseCode);
+    }
+
+    @Override
+    public OwhData.OutboundState queryTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode, boolean requireKnownStatus) {
+        // 按号同步也要检查同页同参考号的其他有效单，尤其是撤单结果未知后的恢复查询。
+        JsonNode order = found(search(ctx, "fu.wms.outbound.getlist", "consignment_no", orderNo,
+                windows(30, FIND_MAX_WINDOWS, null, orderNo), null, refNo), orderNo);
+        return outboundState(verifiedOrder(order, refNo, warehouseCode), requireKnownStatus ? refNo : null);
+    }
+
+    private static JsonNode verifiedOrder(JsonNode order, String refNo, String warehouseCode) {
+        if (!matches(order, refNo, warehouseCode)) {
+            throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+        }
+        return order;
+    }
+
+    @Override
     public OwhData.OutboundState queryOutbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = found(search(ctx, "fu.wms.outbound.getlist", "consignment_no", owhOrderNo, 30, OUTBOUND_WINDOWS), owhOrderNo);
-        String raw = require(data, "status");
-        OwhOutboundStatus st = switch (raw) {
+        return outboundState(outboundOrder(ctx, owhOrderNo), null);
+    }
+
+    private static OwhOutboundStatus outboundStatus(String raw, String lookupRefNo) {
+        return switch (raw) {
             case "C" -> OwhOutboundStatus.OUTBOUND;
             case "X", "D" -> OwhOutboundStatus.CANCELLED;
-            default -> OwhOutboundStatus.PUSHED;
+            case "S", "P", "E" -> OwhOutboundStatus.PUSHED;
+            default -> TransferOrders.unverifiedStatus(NAME, lookupRefNo);
         };
+    }
+
+    private static OwhData.OutboundState outboundState(JsonNode data, String lookupRefNo) {
+        String raw = require(data, "status");
+        OwhOutboundStatus st = outboundStatus(raw, lookupRefNo);
         // 没有尾程单号的产品用 4PX 跟踪号（可在 4PX 轨迹系统查询）
         return new OwhData.OutboundState(st, OwhMaps.raw(raw, OwhHttp.first(data, "sub_status")), OwhHttp.first(data, "shipping_no", "4px_tracking_no"),
                 OwhHttp.first(data, "carrier_brand_name"), OwhHttp.dateTime(OwhHttp.first(data, "complete_time")));
@@ -429,18 +478,65 @@ public class FourPxFb4Connector implements OwhConnector {
         return d.atStartOfDay(OwhHttp.BEIJING).toInstant().toEpochMilli();
     }
 
-    /** 列表接口按单号查一张，创建时间从近到远逐段查，没有时为 null */
-    private JsonNode search(OwhContext ctx, String method, String field, String value, int windowDays, int windows) {
-        Instant end = Instant.now().plus(Duration.ofMinutes(10));
-        for (int i = 0; i < windows; i++) {
-            Instant begin = end.minus(Duration.ofDays(windowDays)).plusSeconds(1);
-            for (JsonNode n : OwhHttp.array(call(ctx, method, V1, Map.of(field, value, "create_time_start", begin.toEpochMilli(), "create_time_end", end.toEpochMilli(),
-                    "page_no", 1, "page_size", 10)), "data", "list")) {
-                if (value.equals(OwhHttp.first(n, field))) {
-                    return n;
-                }
+    private record SearchWindow(Instant begin, Instant end) {
+    }
+
+    /** 参考号和单号查询复用同一批毫秒边界。两端各留十分钟时差，覆盖不足不能判空。 */
+    private static List<SearchWindow> windows(int days, int max, LocalDateTime since, String no) {
+        Instant earliest = since == null ? null : since.atZone(ZoneId.systemDefault()).toInstant().minus(CLOCK_SKEW);
+        Instant end = Instant.ofEpochMilli(System.currentTimeMillis()).plus(CLOCK_SKEW);
+        List<SearchWindow> ranges = new ArrayList<>();
+        for (int i = 0; i < max; i++) {
+            Instant begin = end.minus(Duration.ofDays(days)).plusSeconds(1);
+            ranges.add(new SearchWindow(begin, end));
+            if (earliest != null && !begin.isAfter(earliest)) {
+                return ranges;
             }
             end = begin;
+        }
+        if (earliest != null) {
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, no);
+        }
+        return ranges;
+    }
+
+    private JsonNode page(OwhContext ctx, String method, String field, String value, SearchWindow range, int size) {
+        JsonNode resp = callRaw(ctx, method, V1, Map.of(field, value, "create_time_start", range.begin().toEpochMilli(),
+                "create_time_end", range.end().toEpochMilli(), "page_no", 1, "page_size", size));
+        return OwhHttp.requireCompletePage(resp, NAME, value, size, "data", "list");
+    }
+
+    /** 列表接口按单号查一张，创建时间从近到远逐段查，没有时为 null */
+    private JsonNode search(OwhContext ctx, String method, String field, String value, List<SearchWindow> ranges) {
+        return search(ctx, method, field, value, ranges, null);
+    }
+
+    private JsonNode search(OwhContext ctx, String method, String field, String value, List<SearchWindow> ranges, TransferOrders orders) {
+        return search(ctx, method, field, value, ranges, orders, null);
+    }
+
+    private JsonNode search(OwhContext ctx, String method, String field, String value, List<SearchWindow> ranges,
+                            TransferOrders orders, String transferRef) {
+        for (SearchWindow range : ranges) {
+            JsonNode match = null;
+            for (JsonNode n : page(ctx, method, field, value, range, 10)) {
+                if (value.equals(OwhHttp.first(n, field))) {
+                    if (match != null) {
+                        throw new BizException("ecom.error.owh.findIncomplete", NAME, value);
+                    }
+                    match = n;
+                } else if (orders != null) {
+                    String reference = require(n, "ref_no");
+                    orders.checkCompanion(require(n, field), reference, OwhHttp.first(n, "from_warehouse_code"),
+                            () -> outboundStatus(require(n, "status"), reference));
+                } else if (transferRef != null && transferRef.equals(require(n, "ref_no"))
+                        && outboundStatus(require(n, "status"), transferRef) != OwhOutboundStatus.CANCELLED) {
+                    throw new BizException("ecom.error.owh.transferOriginMismatch", transferRef);
+                }
+            }
+            if (match != null) {
+                return match;
+            }
         }
         return null;
     }
@@ -481,6 +577,11 @@ public class FourPxFb4Connector implements OwhConnector {
     }
 
     private JsonNode call(OwhContext ctx, String method, String version, Object payload) {
+        JsonNode data = callRaw(ctx, method, version, payload).get("data");
+        return data == null || data.isNull() ? OwhHttp.MAPPER.createObjectNode() : data;
+    }
+
+    private JsonNode callRaw(OwhContext ctx, String method, String version, Object payload) {
         String appKey = ctx.require(INFO, "appKey");
         String appSecret = ctx.require(INFO, "appSecret");
         String body = OwhHttp.write(payload);
@@ -508,7 +609,6 @@ public class FourPxFb4Connector implements OwhConnector {
             }
             throw new BizException("ecom.error.owh.rejected", NAME, OwhHttp.abbreviate(sb.isEmpty() ? String.valueOf(resp) : sb.toString()));
         }
-        JsonNode data = resp.get("data");
-        return data == null || data.isNull() ? OwhHttp.MAPPER.createObjectNode() : data;
+        return resp;
     }
 }

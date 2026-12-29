@@ -78,7 +78,8 @@ public class FinCloseCheckService {
         items.add(balanced ? ok("fin.label.trialBalance") : error("fin.label.trialBalance", Messages.get("fin.text.debitsCreditsOpeningBalancePeriodActivity")));
 
         long bills = billMapper.selectCount(Wrappers.<FinBill>lambdaQuery().between(FinBill::getBillDate, begin, end)
-                .isNull(FinBill::getVoucherId).ne(FinBill::getSourceType, BillSource.MANUAL).ne(FinBill::getAmount, BigDecimal.ZERO));
+                .isNull(FinBill::getVoucherId).ne(FinBill::getSourceType, BillSource.MANUAL)
+                .and(w -> w.ne(FinBill::getAmount, BigDecimal.ZERO).or().ne(FinBill::getTaxAmount, BigDecimal.ZERO)));
         items.add(bills == 0 ? ok("fin.label.vouchersGeneratedReceivablesPayables") : warn("fin.label.vouchersGeneratedReceivablesPayables", Messages.get("fin.text.receivablePayableDocumentSWithoutVouchers", bills)));
         long settles = settlementMapper.countUnvouchered(begin, end);
         items.add(settles == 0 ? ok("fin.label.vouchersGeneratedReceiptsPayments") : warn("fin.label.vouchersGeneratedReceiptsPayments", Messages.get("fin.text.receiptPaymentDocumentSWithoutVouchers", settles)));

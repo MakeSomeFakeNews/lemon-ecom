@@ -1249,6 +1249,7 @@ CREATE TABLE scm_supplier_price (
     is_default  TINYINT        NOT NULL DEFAULT 0 COMMENT '是否该物料的默认供应商 1是 0否，MRP 按默认供应商生成采购订单',
     valid_from  DATE                    DEFAULT NULL COMMENT '有效期起，为空不限',
     valid_to    DATE                    DEFAULT NULL COMMENT '有效期止，过期后 MRP、请购不再取该价格',
+    revision    BIGINT         NOT NULL DEFAULT 0 COMMENT '供货价格和阶梯价的编辑版本',
     remark      VARCHAR(255)            DEFAULT NULL COMMENT '备注',
     create_time DATETIME                DEFAULT NULL COMMENT '创建时间',
     update_time DATETIME                DEFAULT NULL COMMENT '更新时间',
@@ -1407,7 +1408,7 @@ CREATE TABLE scm_order (
     close_adjust     DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '关闭时的尾差调整（订单币种）：部分出入库的行按 行金额 × 已出入库数量 / 订单数量 调整已出入库金额，生成应收 / 应付调整单',
     external_no      VARCHAR(64)             DEFAULT NULL COMMENT '外部单号（电商 / 门店订单导入），同一租户不重复',
     remark           VARCHAR(255)            DEFAULT NULL COMMENT '备注',
-    version          INT            NOT NULL DEFAULT 1 COMMENT '版本：每次变更单生效后加 1',
+    version          INT            NOT NULL DEFAULT 1 COMMENT '保存草稿修改或变更单生效时加 1',
     currency         VARCHAR(8)     NOT NULL DEFAULT 'CNY' COMMENT '币种：订单单价、金额按此币种',
     exchange_rate    DECIMAL(18, 6) NOT NULL DEFAULT 1 COMMENT '汇率（1 外币 = 汇率 × 本位币），出入库、应收应付按此折算本位币',
     salesman_id      BIGINT                  DEFAULT NULL COMMENT '业务员（销售订单，计算销售提成）：默认客户的负责销售，没有时为制单人',
@@ -1431,6 +1432,7 @@ CREATE TABLE scm_order_change (
     tenant_id        BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
     change_no        VARCHAR(32)  NOT NULL COMMENT '变更单号',
     order_id         BIGINT       NOT NULL COMMENT '订单',
+    basis_partner_id BIGINT                DEFAULT NULL COMMENT '变更申请时的往来单位，旧申请为空',
     version          INT          NOT NULL COMMENT '生效后的订单版本',
     reason           VARCHAR(255) NOT NULL COMMENT '变更原因',
     status           VARCHAR(16)  NOT NULL DEFAULT 'APPROVING' COMMENT '状态(字典 scm_change_status) APPROVING审批中 APPROVED已生效 REJECTED已驳回',
@@ -1477,12 +1479,24 @@ CREATE TABLE scm_order_item (
     unit_name     VARCHAR(16)             DEFAULT NULL COMMENT '录入单位（辅助单位），为空表示基本单位；数量、单价均按基本单位保存',
     unit_ratio    DECIMAL(18, 6)          DEFAULT NULL COMMENT '录入单位的换算率',
     price         DECIMAL(18, 4) NOT NULL COMMENT '含税单价',
+    gross_unit_price DECIMAL(18, 4)       DEFAULT NULL COMMENT '普通未执行部分的整单优惠前单价',
+    price_start_qty DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '上次改价时已执行及待补的固定数量',
+    price_start_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '上次改价时已执行及待补的优惠前金额',
+    settlement_start_qty DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '上次净额重分摊时已执行及待补的固定数量',
+    settlement_start_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '上次净额重分摊时已执行及待补的订单金额',
+    executed_gross_price DECIMAL(26, 12) DEFAULT NULL COMMENT '可退部分的加权优惠前单价',
+    pending_gross_price DECIMAL(26, 12) DEFAULT NULL COMMENT '待补部分的加权优惠前单价',
     tax_rate      DECIMAL(5, 2)  NOT NULL DEFAULT 0 COMMENT '税率（%）',
     amount        DECIMAL(18, 2) NOT NULL COMMENT '价税合计',
     tax_amount    DECIMAL(18, 2) NOT NULL COMMENT '税额',
     done_qty      DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '已入库 / 已出库数量',
     return_qty    DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '已退货数量',
     replenish_qty DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '退货后需要补发（补收）的数量，计入未完成数量',
+    pending_replenish_qty DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '尚待补发或补收的订单内数量',
+    pending_replenish_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '待补部分的订单口径金额（订单币种）',
+    pending_replenish_share DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '待补部分的整单优惠分摊额（订单币种）',
+    refund_order_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已退款部分的订单口径金额（订单币种）',
+    refund_order_share DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已退款部分的整单优惠分摊额（订单币种）',
     done_amount   DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已出入库金额（订单币种，补发的退货扣减）：最后一批取 行金额 − 已出入库金额',
     receipt_adjust DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '入库时修改订单优惠的差额累计（订单币种）：实际入库金额 − 按订单计算的金额，退货按实际入库净额计算',
     return_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '已退款的退货金额（订单币种，不补发的退货）',
@@ -1604,7 +1618,9 @@ CREATE TABLE scm_trade_doc_item (
     tax_amount      DECIMAL(18, 2) NOT NULL COMMENT '税额',
     gross_price     DECIMAL(18, 4)          DEFAULT NULL COMMENT '优惠前含税单价（整单优惠分摊前，本位币），为空同单价',
     discount_share  DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '本行分摊的整单优惠（本位币，含税）',
+    discount_share_net DECIMAL(18, 2) DEFAULT NULL COMMENT '本行实际分摊的不含税优惠（本位币），旧单为空',
     freight_share   DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '本行分摊的采购运费（本位币，计入存货成本）',
+    stock_cost_amount DECIMAL(18, 2) DEFAULT NULL COMMENT '销售出库或退货的实际库存成本金额（本位币），旧单为空',
     serial_nos      TEXT COMMENT '序列号，逗号分隔',
     remark          VARCHAR(255)            DEFAULT NULL COMMENT '备注',
     create_time     DATETIME                DEFAULT NULL COMMENT '创建时间',
@@ -1913,7 +1929,8 @@ CREATE TABLE fin_settlement (
     PRIMARY KEY (id),
     UNIQUE KEY uk_settle_no (settle_no, tenant_id),
     KEY idx_settlement_partner (kind, partner_id),
-    KEY idx_settlement_voucher (voucher_id)
+    KEY idx_settlement_voucher (voucher_id),
+    KEY idx_settlement_advance (advance_id, tenant_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '收款 / 付款单';
 
 CREATE TABLE fin_settlement_item (
@@ -7289,6 +7306,7 @@ CREATE TABLE ecom_1688_offer (
     id                BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
     tenant_id         BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
     material_id       BIGINT         NOT NULL COMMENT '物料',
+    revision          BIGINT         NOT NULL DEFAULT 0 COMMENT '货源关联版本',
     offer_id          VARCHAR(32)    NOT NULL COMMENT '1688 商品 ID（offerId）',
     spec_id           VARCHAR(64)             DEFAULT NULL COMMENT '规格 ID（specId），单规格商品为空',
     sku_id            VARCHAR(32)             DEFAULT NULL COMMENT 'SKU ID',
@@ -8353,6 +8371,12 @@ CREATE TABLE ecom_owh_transfer (
     inbound_id       BIGINT                  DEFAULT NULL COMMENT '调入海外仓的入库单',
     total_qty        DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '数量合计',
     push_time        DATETIME                DEFAULT NULL COMMENT '提交时间',
+    push_token       VARCHAR(32)             DEFAULT NULL COMMENT '提交调拨单的操作标识',
+    pending_push_id  VARCHAR(32)             DEFAULT NULL COMMENT '调拨出库创建结果待核对的请求标识',
+    push_account_id  BIGINT                  DEFAULT NULL COMMENT '调拨出库原服务商账号',
+    push_owh_code    VARCHAR(64)             DEFAULT NULL COMMENT '调拨出库原服务商仓库代码',
+    first_push_time  DATETIME                DEFAULT NULL COMMENT '调拨出库首次实际创建请求时间',
+    late_order_no    VARCHAR(255)            DEFAULT NULL COMMENT '待核对的服务商调拨单号',
     ship_time        DATETIME                DEFAULT NULL COMMENT '调出时间',
     receive_time     DATETIME                DEFAULT NULL COMMENT '收货时间',
     sync_time        DATETIME                DEFAULT NULL COMMENT '最近一次同步时间',
@@ -8365,6 +8389,20 @@ CREATE TABLE ecom_owh_transfer (
     UNIQUE KEY uk_ecom_owh_transfer_no (transfer_no, tenant_id),
     KEY idx_ecom_owh_transfer_status (status)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '海外仓调拨单（海外仓之间、海外仓与本地仓之间）';
+
+DROP TABLE IF EXISTS ecom_owh_transfer_late;
+CREATE TABLE ecom_owh_transfer_late (
+    id              BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id       BIGINT      NOT NULL DEFAULT 1 COMMENT '租户ID',
+    transfer_id     BIGINT      NOT NULL COMMENT '海外仓调拨单',
+    account_id      BIGINT      NOT NULL COMMENT '原服务商账号',
+    mapping_id      BIGINT               DEFAULT NULL COMMENT '原调出仓映射，旧请求无法还原时为空',
+    owh_code        VARCHAR(64) NOT NULL COMMENT '原服务商仓库代码',
+    first_push_time DATETIME    NOT NULL COMMENT '原创建请求时间',
+    owh_out_no      VARCHAR(64) NOT NULL COMMENT '迟到的服务商出库单号',
+    PRIMARY KEY (id),
+    KEY idx_ecom_owh_transfer_late (transfer_id, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '海外仓调拨迟到受理单的原推送信息';
 
 CREATE TABLE ecom_owh_transfer_item (
     id            BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -10354,3 +10392,15 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_06_ecom_
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_08_owh_late_order.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_05_fin_fx_revaluation.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_07_scm_receipt_adjust.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_01_fin_balance.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_02_owh_transfer_claim.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_03_owh_transfer_pending.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_04_supplier_price_revision.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_05_owh_transfer_origin.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_06_ali1688_offer_revision.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_07_scm_replenishment.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_08_scm_order_price_basis.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_09_scm_settlement_basis.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_10_scm_execution_history.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_11_scm_stock_cost.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261229_12_scm_revision_basis.sql', NOW());

@@ -3,6 +3,7 @@ package com.lemon.erp.modules.ecom.owh.entity;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lemon.erp.common.base.BaseEntity;
 import com.lemon.erp.modules.ecom.owh.model.OwhInboundStatus;
@@ -40,6 +41,39 @@ public class EcomOwhTransfer extends BaseEntity {
     private BigDecimal totalQty;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime pushTime;
+    /** 调拨出库的账号、服务商仓码和查单起点。重试与接管不得以当前映射或本次占用时间覆盖。 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private Long pushAccountId;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String pushOwhCode;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime firstPushTime;
+    /** 草稿占用使用 pushTime。调出仓处理中的同步、撤单占用使用 updateTime，截单待核实时保留标识。 */
+    @JsonIgnore
+    private String pushToken;
+
+    /** 前端只需知道此时不可重复撤单，不返回内部占用标识。 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public boolean isCancelPending() {
+        return status == OwhTransferStatus.OUT_PUSHED && pushToken != null;
+    }
+
+    /** 本次创建可能已经发出。结果未核实前只能查单，人工确认须匹配这一次请求。 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String pendingPushId;
+    /** 占用被接手后才返回的服务商受理单号，核实前不允许再投 */
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String lateOrderNo;
+    /** 不同轮次的迟到单可能属于不同账号，不能从当前调拨的仓库或推送信息推断。 */
+    @TableField(exist = false)
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private List<LateOrigin> lateOrigins;
+
+    public record LateOrigin(Long id, Long transferId, Long accountId, Long mappingId, String owhCode,
+                             @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime firstPushTime, String owhOutNo) {
+    }
+
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime shipTime;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

@@ -29,7 +29,7 @@
         :columns="columns"
         @refresh="load"
       >
-        <a-button v-perm="`scm:${kind}:add`" type="primary" @click="form.openCreate()">
+        <a-button v-perm="`scm:${kind}:add`" type="primary" @click="createOrder()">
           <template #icon><PlusOutlined /></template>{{ $t('scm.order.addOrder', { kind: conf.label }) }}
         </a-button>
         <AiExtractButton :target="`scm.${kind}-order`" :perm="`scm:${kind}:add`" :title="conf.label" @result="ai.apply" />
@@ -98,16 +98,17 @@
       v-model:open="detailOpen"
       :kind="kind"
       :order-id="detailId"
-      @edit="onEditFromDetail"
+      @before-action="latestTradeOpen.cancel"
+      @edit="editOrder"
       @trade="openTrade"
       @changed="load"
     />
-    <TradeDocForm v-for="t in conf.trades" :key="t" :ref="(el) => (tradeForms[t] = el)" :kind="t" @success="onTradeSaved" />
+    <TradeDocForm v-for="t in conf.trades" :key="t" :ref="(el) => (tradeForms[t] = el)" :kind="t" :latest-open="latestTradeOpen" @success="onTradeSaved" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { message } from 'ant-design-vue'
@@ -126,6 +127,7 @@ import { useColumns } from '@/composables/useColumns'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useTable } from '@/composables/useTable'
 import { toOptions } from '@/utils/dict'
 import { formatQty } from '@/components/wms/wms'
@@ -189,7 +191,7 @@ const { checked, visibleColumns, scrollX } = useColumns(columns, `scm-${props.ki
 // 行操作：查看；草稿可编辑，已审核 / 部分完成可入库（出库）
 const rowActions = (record) => [
   { type: 'view', onClick: () => openDetail(record) },
-  { type: 'edit', show: record.status === OrderStatus.DRAFT, perm: `scm:${props.kind}:edit`, onClick: () => form.value.openEdit(record) },
+  { type: 'edit', show: record.status === OrderStatus.DRAFT, perm: `scm:${props.kind}:edit`, onClick: () => editOrder(record) },
   {
     key: 'trade',
     label: props.kind === 'purchase' ? t('scm.order.inbound') : t('scm.order.outbound'),
@@ -230,18 +232,27 @@ const progress = (r) => (Number(r.totalQty) ? Math.min(Math.round((Number(r.done
 
 const form = ref()
 // 智能录入：识别结果打开新增订单并预填（从「智能录入」页面跳转，或工具栏的「AI 识别」）
-const ai = useAiPrefill(`${props.kind}-order`, (data) => form.value.openCreate(data))
+const ai = useAiPrefill(`${props.kind}-order`, createOrder)
 const detailRef = ref()
 const detailOpen = ref(false)
 const detailId = ref()
 const tradeForms = reactive({})
+const latestTradeOpen = useLatest()
+// 打开或离开详情也要作废上一入口仍在等待的取单，不能让它覆盖后续操作。
+watch([detailOpen, detailId], latestTradeOpen.cancel, { flush: 'sync' })
 
 function openDetail(record) {
   detailId.value = record.id
   detailOpen.value = true
 }
 
-function onEditFromDetail(record) {
+function createOrder(defaults) {
+  latestTradeOpen.cancel()
+  return form.value.openCreate(defaults)
+}
+
+function editOrder(record) {
+  latestTradeOpen.cancel()
   form.value.openEdit(record)
 }
 

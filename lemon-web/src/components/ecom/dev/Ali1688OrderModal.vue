@@ -102,8 +102,10 @@ const accounts = ref([])
 const messageText = ref('')
 
 const latest = useLatest()
+const latestAccounts = useLatest()
 /** 预览已加载、与当前选择的采购订单一致且可以下单 */
-const ready = computed(() => !loading.value && !!preview.value?.canOrder && preview.value.scmOrderId === poId.value)
+const ready = computed(() => open.value && !loading.value && !creating.value && !!preview.value?.canOrder &&
+  !!preview.value.previewKey && preview.value.scmOrderId === poId.value)
 
 const accountOptions = computed(() =>
   accounts.value.filter((a) => a.authorized && a.status === 1).map((a) => ({ value: a.id, label: a.isDefault === 1 ? `${a.name} ★` : a.name }))
@@ -146,16 +148,24 @@ async function show(scmOrderId) {
   messageText.value = ''
   accountId.value = undefined
   open.value = true
-  listAli1688Account().then((list) => (accounts.value = list || [])).catch(() => {})
+  accounts.value = []
+  const isCurrent = latestAccounts.begin()
+  listAli1688Account().then((list) => {
+    if (isCurrent() && open.value) accounts.value = list || []
+  }).catch(() => {})
   if (scmOrderId) await loadPreview()
 }
 
 async function create() {
   if (!ready.value) return
+  const displayed = preview.value
   creating.value = true
   try {
-    const r = await createAli1688Order({ scmOrderId: preview.value.scmOrderId, accountId: accountId.value ?? null, message: messageText.value || null })
-    open.value = false
+    const r = await createAli1688Order({
+      scmOrderId: displayed.scmOrderId, previewKey: displayed.previewKey,
+      accountId: accountId.value ?? null, message: messageText.value || null
+    })
+    if (preview.value === displayed) open.value = false
     if (r.failures?.length) {
       Modal.warning({
         title: t('ecomDev.order.partialFailed', { ok: r.created.length, failed: r.failures.length }),
@@ -165,6 +175,9 @@ async function create() {
       message.success(t('ecomDev.order.created', { nos: r.created.map((o) => o.aliOrderId).join(', ') }))
     }
     emit('success', r)
+  } catch {
+    // 提交失败时请求层已提示。更新预览后由用户再次确认，不自动下单。
+    if (open.value && preview.value === displayed) await loadPreview()
   } finally {
     creating.value = false
   }

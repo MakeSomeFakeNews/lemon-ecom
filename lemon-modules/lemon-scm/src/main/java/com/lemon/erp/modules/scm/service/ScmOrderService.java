@@ -28,7 +28,9 @@ import com.lemon.erp.modules.scm.model.OrderDeletedEvent;
 import com.lemon.erp.modules.scm.model.OrderKind;
 import com.lemon.erp.modules.scm.model.OrderSource;
 import com.lemon.erp.modules.scm.model.OrderStatus;
+import com.lemon.erp.modules.wms.entity.WmsMaterial;
 import com.lemon.erp.modules.wms.service.DocNoService;
+import com.lemon.erp.modules.wms.service.WmsMaterialService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -64,6 +66,7 @@ public class ScmOrderService {
 
     private final ScmOrderMapper orderMapper;
     private final ScmOrderItemMapper itemMapper;
+    private final WmsMaterialService materialService;
     private final DocNoService docNoService;
     private final FlowApi flowApi;
     private final ApprovalSupport approvalSupport;
@@ -203,8 +206,7 @@ public class ScmOrderService {
 
     @Transactional
     public void update(OrderKind kind, Long id, OrderRequest req) {
-        Object before = orderMapper.selectById(id);
-        ScmOrder old = getDraft(kind, id);
+        ScmOrder old = lockDraft(kind, id);
         taxRates.checkInvoiceKind(req.invoiceKind(), old.getInvoiceKind());
         List<ScmOrderItem> items = assembler.toItems(kind, req);
         pricing.applyContract(kind, req, items, id);
@@ -217,6 +219,8 @@ public class ScmOrderService {
         assembler.fillHeader(order, req, items);
         pricing.checkPriceLimit(kind, items, order.getExchangeRate());
         orderMapper.update(Wrappers.<ScmOrder>lambdaUpdate()
+                // 保存草稿会替换明细。即使新旧订单金额相同，旧表单和在途变更的基准也已失效。
+                .set(ScmOrder::getVersion, (old.getVersion() == null ? 1 : old.getVersion()) + 1)
                 .set(ScmOrder::getPartnerId, order.getPartnerId())
                 .set(ScmOrder::getOrderDate, order.getOrderDate())
                 .set(ScmOrder::getDeliveryDate, order.getDeliveryDate())
@@ -239,13 +243,13 @@ public class ScmOrderService {
         if (applied != null) {
             pricing.saveUsages(id, applied);
         }
-        changeLogger.log("scm_" + kind.path(), id, before, orderMapper.selectById(id), CHANGE_FIELDS);
+        changeLogger.log("scm_" + kind.path(), id, old, orderMapper.selectById(id), CHANGE_FIELDS);
     }
 
     /** 只能删除草稿 */
     @Transactional
     public void delete(OrderKind kind, List<Long> ids) {
-        ids.forEach(id -> getDraft(kind, id));
+        ids.stream().distinct().sorted().forEach(id -> lockDraft(kind, id));
         itemMapper.delete(Wrappers.<ScmOrderItem>lambdaQuery().in(ScmOrderItem::getOrderId, ids));
         ids.forEach(pricing::deleteUsages);
         orderMapper.deleteByIds(ids);
@@ -260,12 +264,12 @@ public class ScmOrderService {
      */
     @Transactional
     public boolean approve(OrderKind kind, Long id) {
-        ScmOrder order = getDraft(kind, id);
+        ScmOrder order = lockDraft(kind, id);
         if (kind == OrderKind.SALES) {
             creditChecker.checkOnApprove(order);
         }
         pricing.checkContractOnApprove(order,
-                () -> itemMapper.selectList(Wrappers.<ScmOrderItem>lambdaQuery().eq(ScmOrderItem::getOrderId, id)));
+                () -> itemMapper.selectForUpdate(id));
         // 先改状态再发起：流程没有审批节点时会在发起过程中直接结束并回调 onFlowFinished
         return approvalSupport.submit(flowOf(kind), id, Map.of(
                         "amount", order.getTotalAmount().doubleValue(),
@@ -296,8 +300,11 @@ public class ScmOrderService {
     /** 反审核：已审核且还没有入库 / 出库的订单回到草稿 */
     @Transactional
     public void unapprove(OrderKind kind, Long id) {
-        ScmOrder order = getAccessible(kind, id);
+        ScmOrder order = lockAccessible(kind, id);
         checkNotDirect(order);
+        if (orderMapper.selectPendingChangeForUpdate(id) != null) {
+            throw new BizException("scm.error.orderHasChangeRequestPendingApproval");
+        }
         if (orderMapper.unapprove(id) == 0) {
             throw new BizException("scm.error.orderHasReceiptsDeliveriesNotApproved");
         }
@@ -311,9 +318,9 @@ public class ScmOrderService {
      */
     @Transactional
     public void close(OrderKind kind, Long id) {
-        ScmOrder order = getAccessible(kind, id);
+        ScmOrder order = lockAccessible(kind, id);
         checkNotDirect(order);
-        if (!lockStatus(id).isExecutable()) {
+        if (!order.getStatus().isExecutable()) {
             throw new BizException("scm.error.onlyApprovedPartiallyCompletedOrdersClosed");
         }
         int updated = orderMapper.update(Wrappers.<ScmOrder>lambdaUpdate()
@@ -371,13 +378,28 @@ public class ScmOrderService {
         }
     }
 
-    /** 锁定订单行并返回最新状态：出入库、关闭在同一订单上串行执行（关闭后不会再有进行中的出入库回写数量、金额） */
-    OrderStatus lockStatus(Long id) {
-        String status = orderMapper.selectStatusForUpdate(id);
-        if (status == null) {
-            throw new BizException("scm.error.orderDoesNotExist");
+    /** 在数据权限范围内锁定表头，避免在等待其他事务后继续使用旧快照。 */
+    ScmOrder lockAccessible(OrderKind kind, Long id) {
+        return DataScopes.require(ORDER_RULE, () -> orderMapper.selectForUpdate(id), o -> o.getKind() == kind,
+                "scm.error.doesNotExistAccessDenied", Messages.get(kind.getLabelKey()));
+    }
+
+    /** 只锁订单明细，物料资料另查，避免同时锁住与其他订单共享的物料。 */
+    List<ScmOrderItem> lockItems(Long orderId) {
+        List<ScmOrderItem> items = itemMapper.selectForUpdate(orderId);
+        Map<Long, WmsMaterial> materials = materialService.mapByIds(items.stream().map(ScmOrderItem::getMaterialId).toList());
+        for (ScmOrderItem item : items) {
+            OrderLineAmounts.checkPending(item);
+            WmsMaterial material = materials.get(item.getMaterialId());
+            if (material == null) {
+                throw new BizException("wms.error.materialNotFound2", item.getMaterialId());
+            }
+            item.setMaterialCode(material.getCode());
+            item.setMaterialName(material.getName());
+            item.setBatchEnabled(material.getBatchEnabled());
+            item.setSerialEnabled(material.getSerialEnabled());
         }
-        return OrderStatus.valueOf(status);
+        return items;
     }
 
     /** 在数据权限范围内的订单 */
@@ -394,7 +416,11 @@ public class ScmOrderService {
      * 退款的退货不会让订单重新变为未完成，需要补发的退货会
      */
     void refreshStatus(Long orderId) {
-        List<ScmOrderItem> items = itemMapper.selectList(Wrappers.<ScmOrderItem>lambdaQuery().eq(ScmOrderItem::getOrderId, orderId));
+        refreshStatus(orderId, itemMapper.selectForUpdate(orderId));
+    }
+
+    void refreshStatus(Long orderId, List<ScmOrderItem> items) {
+        items.forEach(OrderLineAmounts::checkPending);
         boolean all = items.stream().allMatch(i -> i.remainingQty().signum() == 0);
         boolean any = items.stream().anyMatch(i -> i.getDoneQty().signum() > 0);
         OrderStatus status = all ? OrderStatus.COMPLETED : any ? OrderStatus.PARTIAL : OrderStatus.APPROVED;
@@ -407,8 +433,9 @@ public class ScmOrderService {
 
     // ---------------------------------------------------------------- 内部
 
-    private ScmOrder getDraft(OrderKind kind, Long id) {
-        ScmOrder order = getAccessible(kind, id);
+    /** 保存、审核、删除必须基于同一份已锁定的草稿，审批变量不能沿用等锁前的金额。 */
+    private ScmOrder lockDraft(OrderKind kind, Long id) {
+        ScmOrder order = lockAccessible(kind, id);
         if (order.getStatus() != OrderStatus.DRAFT) {
             throw new BizException("scm.error.notDraftCannotModifiedDeletedApproved", Messages.get(kind.getLabelKey()), order.getOrderNo());
         }

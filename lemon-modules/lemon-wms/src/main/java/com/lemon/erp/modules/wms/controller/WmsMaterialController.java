@@ -83,8 +83,9 @@ public class WmsMaterialController {
     @org.springframework.web.bind.annotation.PutMapping("/{id}/units")
     @PreAuthorize("@ss.hasPerm('wms:material:edit')")
     @OperLog(title = "物料辅助单位", type = OperType.UPDATE) // i18n-ignore
-    public R<Void> saveUnits(@PathVariable Long id, @RequestBody List<com.lemon.erp.modules.wms.entity.WmsMaterialUnit> units) {
-        materialService.saveUnits(id, units);
+    public R<Void> saveUnits(@PathVariable Long id, @RequestBody List<com.lemon.erp.modules.wms.entity.WmsMaterialUnit> units,
+                             @RequestParam(required = false) Long expectedLastId) {
+        materialService.saveUnits(id, units, expectedLastId);
         return R.ok();
     }
 

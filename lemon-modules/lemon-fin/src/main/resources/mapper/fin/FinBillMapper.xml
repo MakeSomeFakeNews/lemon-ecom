@@ -141,6 +141,9 @@
         FROM scm_order_item i
         JOIN wms_material m ON m.id = i.material_id
         WHERE i.order_id = #{orderId} AND i.close_adjust_net &lt;&gt; 0
+          <!-- 红蓝分单时只取对应方向。历史单及合并调整单仍包含本订单的全部调整行。 -->
+          AND (SIGN(i.close_adjust) = SIGN(#{amountFc}) OR
+               (SELECT COUNT(*) FROM fin_bill b WHERE b.source_type = 'ORDER_ADJUST' AND b.source_id = #{orderId}) = 1)
         GROUP BY m.category
     </select>
 

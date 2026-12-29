@@ -52,8 +52,13 @@
       </template>
     </a-table>
 
-    <a-modal v-model:open="formOpen" :title="form.id ? $t('scm.supplierPrice.editTitle') : $t('scm.supplierPrice.addTitle')" :confirm-loading="saving" @ok="submit">
-      <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+    <a-modal v-model:open="formOpen" :title="form.id ? $t('scm.supplierPrice.editTitle') : $t('scm.supplierPrice.addTitle')" :confirm-loading="saving"
+             :ok-button-props="{ disabled: !ready }" @ok="submit">
+      <a-spin v-if="tierLoading" />
+      <a-alert v-else-if="!ready" type="error" :message="$t('common.msg.loadFailed')">
+        <template #action><a-button size="small" @click="loadTiers">{{ $t('common.action.refresh') }}</a-button></template>
+      </a-alert>
+      <a-form v-else ref="formRef" :model="form" :rules="rules" layout="vertical" :disabled="saving">
         <a-form-item :label="$t('scm.supplierPrice.material')" name="materialId">
           <MaterialSelect v-model:value="form.materialId" :label="form.materialLabel" :disabled="!!form.id" />
         </a-form-item>
@@ -138,7 +143,7 @@
 <script setup>
 import SubPage from '@/components/SubPage.vue'
 import { computed, reactive, ref, watch } from 'vue'
-import { message } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import MaterialSelect from '@/components/wms/MaterialSelect.vue'
@@ -150,6 +155,7 @@ import { formatQty, rowKey, today } from '@/components/wms/wms'
 import { price as formatPrice } from '@/utils/number'
 import { useAction } from '@/composables/useAction'
 import { useLatest } from '@/composables/useLatest'
+import { useRecordWrites } from '@/composables/useRecordWrites'
 import { useTaxRates } from './taxRate'
 
 /** 供应商的供货价格：可供应的物料、含税单价、提前期、默认供应商 */
@@ -182,15 +188,21 @@ const { list, loading, pagination, load, search, onTableChange } = useTable(
 watch(
   () => props.open && props.supplier?.id,
   (v) => {
+    formOpen.value = false
     keyword.value = ''
     if (v) search()
   }
 )
 
 const formOpen = ref(false)
-const saving = ref(false)
 const formRef = ref()
 const form = ref({})
+const writes = useRecordWrites()
+const saving = computed(() => writes.saving(form.value.id ?? form.value))
+const tierLoading = ref(false)
+// 读取失败或尚未完成时 tiers 保持未定义，空数组只表示确实没有阶梯。
+const ready = computed(() => formOpen.value && props.open && form.value.supplierId === props.supplier?.id && Array.isArray(form.value.tiers))
+let hadTiers = false
 const rules = {
   materialId: [{ required: true, message: t('scm.supplierPrice.materialRequired') }],
   price: [{ required: true, message: t('scm.supplierPrice.priceRequired') }]
@@ -204,49 +216,81 @@ function addTier() {
 }
 
 async function openForm(record) {
+  if (record?.supplierId != null && record.supplierId !== props.supplier.id) return
+  hadTiers = false
+  tierLoading.value = false
   form.value = record
-    ? {
-        ...record,
-        materialLabel: `${record.materialCode} ${record.materialName}`,
-        price: Number(record.price),
-        taxRate: Number(record.taxRate),
-        minQty: record.minQty != null ? Number(record.minQty) : undefined,
-        isDefault: record.isDefault === 1,
-        tiers: []
-      }
-    : { materialId: undefined, price: undefined, taxRate: tax.defaultRate.value, leadDays: 7, minQty: undefined, isDefault: false, remark: '', tiers: [] }
+    ? { id: record.id, supplierId: props.supplier.id, materialId: record.materialId }
+    : { supplierId: props.supplier.id, materialId: undefined, price: undefined, taxRate: tax.defaultRate.value, leadDays: 7, minQty: undefined, isDefault: false, remark: '', tiers: [] }
   formOpen.value = true
-  if (record) {
-    const tiers = await priceTiers(record.id)
-    if (form.value.id === record.id) form.value.tiers = (tiers || []).map(toTier)
+  if (record) await loadTiers()
+}
+
+async function loadTiers() {
+  const f = form.value
+  if (!formOpen.value || !f.id || tierLoading.value) return
+  tierLoading.value = true
+  try {
+    await writes.wait(f.id)
+    if (f !== form.value || !formOpen.value) return
+    // 列表可能尚未刷新。先读当前价格及版本，再取阶梯，避免用旧单价覆盖上一次修改。
+    const page = await pagePrice({ supplierId: f.supplierId, materialId: f.materialId, current: 1, size: 1 })
+    const record = page.records.find((r) => r.id === f.id && r.supplierId === f.supplierId && r.materialId === f.materialId)
+    if (!record || f !== form.value || !formOpen.value) return
+    const tiers = await priceTiers(f.id)
+    if (f !== form.value || !formOpen.value) return
+    Object.assign(f, {
+      ...record,
+      materialLabel: `${record.materialCode} ${record.materialName}`,
+      price: Number(record.price),
+      taxRate: Number(record.taxRate),
+      minQty: record.minQty != null ? Number(record.minQty) : undefined,
+      isDefault: record.isDefault === 1,
+      tiers: tiers.map(toTier)
+    })
+    hadTiers = tiers.length > 0
+  } catch {
+    // 请求层已经提示，保留重试入口
+  } finally {
+    if (f === form.value) tierLoading.value = false
   }
 }
 
 async function submit() {
+  if (!ready.value || saving.value) return
+  const f = form.value
   await formRef.value.validate()
-  saving.value = true
-  try {
-    const f = form.value
-    const data = {
-      supplierId: props.supplier.id,
-      materialId: f.materialId,
-      price: f.price,
-      taxRate: f.taxRate,
-      leadDays: f.leadDays ?? 0,
-      minQty: f.minQty ?? null,
-      isDefault: f.isDefault ? 1 : 0,
-      remark: f.remark || null,
-      validFrom: f.validFrom || null,
-      validTo: f.validTo || null,
-      tiers: f.tiers.filter((t) => t.minQty != null || t.price != null).map((t) => ({ minQty: t.minQty, price: t.price }))
-    }
-    f.id ? await updatePrice(f.id, data) : await addPrice(data)
+  if (!ready.value || f !== form.value) return
+  // 空白占位行不会写入，删除确认和提交必须使用同一份有效阶梯。
+  const tiers = f.tiers.filter((t) => t.minQty != null || t.price != null).map((t) => ({ minQty: t.minQty, price: t.price }))
+  if (hadTiers && !tiers.length) {
+    Modal.confirm({ title: t('scm.supplierPrice.confirmClearTiers'), okType: 'danger', onOk: () => persist(f, tiers) })
+    return
+  }
+  await persist(f, tiers)
+}
+
+async function persist(f, tiers) {
+  if (!ready.value || saving.value || f !== form.value) return
+  const data = {
+    supplierId: f.supplierId,
+    materialId: f.materialId,
+    price: f.price,
+    taxRate: f.taxRate,
+    leadDays: f.leadDays ?? 0,
+    minQty: f.minQty ?? null,
+    isDefault: f.isDefault ? 1 : 0,
+    remark: f.remark || null,
+    validFrom: f.validFrom || null,
+    validTo: f.validTo || null,
+    tiers
+  }
+  await writes.track(f.id ?? f, f.id ? updatePrice(f.id, data, f.revision) : addPrice(data))
+  if (f === form.value && formOpen.value) {
     message.success(t('common.msg.saveSuccess'))
     formOpen.value = false
-    load()
-  } finally {
-    saving.value = false
   }
+  if (props.open && props.supplier?.id === f.supplierId) load()
 }
 
 // 价格历史：采购入库的实际成交价

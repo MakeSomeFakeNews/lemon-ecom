@@ -14,6 +14,7 @@ import com.lemon.erp.modules.fin.dto.SettlementItemRequest;
 import com.lemon.erp.modules.fin.entity.FinAdvance;
 import com.lemon.erp.modules.fin.entity.FinAdvanceApply;
 import com.lemon.erp.modules.fin.entity.FinBill;
+import com.lemon.erp.modules.fin.entity.FinSettlement;
 import com.lemon.erp.modules.fin.mapper.FinAdvanceApplyMapper;
 import com.lemon.erp.modules.fin.mapper.FinAdvanceMapper;
 import com.lemon.erp.modules.fin.mapper.FinBillMapper;
@@ -275,14 +276,39 @@ public class FinAdvanceService {
         return a.getCurrency() == null ? FinConstants.BASE_CURRENCY : a.getCurrency();
     }
 
-    /** 删除：未冲抵且凭证未审核的预收预付单，同时删除其凭证 */
+    /** 手工登记的预收预付可以直接删除，多收、多付转入的只能随来源收付款单一起撤销 */
     @Transactional
     public void delete(Long id) {
-        // 先锁定再判断：与冲抵互斥；外币小额冲抵的本位币可能为 0，按原币用量和冲抵记录判断
         FinAdvance a = advanceMapper.selectForUpdate(id);
-        if (a == null) {
+        // 转入时子单和来源关联在同一事务创建，之后不会改绑。用同一快照读取两者，旧快照看不到子单时也拒删。
+        // 不对收付款的 advance_id 索引加锁，否则会与保存草稿所需的插入意向锁、撤销来源所持的主键锁冲突。
+        FinAdvance view = a == null ? null : advanceMapper.selectDetail(id);
+        if (view == null) {
             throw new BizException("fin.error.advanceDocumentDoesNotExist");
         }
+        if (view.getSourceSettleNo() != null) {
+            throw new BizException("fin.error.advanceFromSettlement", view.getSourceSettleNo());
+        }
+        deleteLocked(a);
+    }
+
+    /** 来源单据撤销时调用，来源收付款单已在同一事务内锁定 */
+    void deleteForSettlement(FinSettlement source) {
+        Long id = source.getAdvanceId();
+        List<Long> sources = advanceMapper.selectSourceIds(id);
+        if (sources.size() != 1 || !source.getId().equals(sources.get(0))) {
+            throw new BizException("fin.error.dataChangedRefresh");
+        }
+        // 旧版本可能已单独删除子单。核对过来源后允许继续撤销主单，恢复原核销。
+        FinAdvance a = advanceMapper.selectForUpdate(id);
+        if (a != null) {
+            deleteLocked(a);
+        }
+    }
+
+    /** 持有预收预付行锁，与冲抵、草稿选用互斥；外币小额冲抵的本位币可能为 0，同时检查原币用量和冲抵记录 */
+    private void deleteLocked(FinAdvance a) {
+        Long id = a.getId();
         // 折算为 0 的没有凭证，不能依赖删除凭证时的期间检查
         periodGuard.checkOpen(a.getAdvanceDate(), a.getKind() == SettleKind.RECEIPT ? "fin.label.advanceReceipt" : "fin.label.advancePayment");
         if (Decimals.nz(a.getUsedAmount()).signum() != 0 || Decimals.nz(a.getUsedFc()).signum() != 0

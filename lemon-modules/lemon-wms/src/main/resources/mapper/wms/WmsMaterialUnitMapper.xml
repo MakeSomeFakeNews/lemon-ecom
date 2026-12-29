@@ -2,6 +2,10 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lemon.erp.modules.wms.mapper.WmsMaterialUnitMapper">
 
+    <select id="lockLastId" resultType="java.lang.Long" flushCache="true">
+        SELECT id FROM wms_material_unit WHERE material_id = #{materialId} ORDER BY id DESC LIMIT 1 FOR UPDATE
+    </select>
+
     <select id="lockMaterialsByBarcode" resultType="java.lang.Long">
         SELECT material_id FROM wms_material_unit WHERE barcode = #{barcode} FOR UPDATE
     </select>

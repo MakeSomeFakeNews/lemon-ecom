@@ -28,7 +28,7 @@ export const carrierOptions = (keyword, page) => request.get('/scm/supplier/carr
 export const pagePrice = (params) => request.get('/scm/supplier-price', { params })
 export const supplierPrices = (supplierId) => request.get(`/scm/supplier-price/supplier/${supplierId}`)
 export const addPrice = (data) => request.post('/scm/supplier-price', data)
-export const updatePrice = (id, data) => request.put(`/scm/supplier-price/${id}`, data)
+export const updatePrice = (id, data, expectedRevision) => request.put(`/scm/supplier-price/${id}`, data, { params: { expectedRevision } })
 export const deletePrice = (id) => request.delete(`/scm/supplier-price/${ids(id)}`)
 
 /** Excel 导入：{ rows: [{ rowNum, data }] } */

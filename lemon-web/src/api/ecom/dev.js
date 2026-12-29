@@ -67,11 +67,13 @@ export const ali1688OffersByMaterials = (materialIds) => request.get('/ecom/1688
 export const parseAli1688Offer = (text) => request.get('/ecom/1688/offer/parse', { params: { text } })
 export const previewAli1688Offer = (offer, accountId) => request.get('/ecom/1688/offer/preview', { params: { offer, accountId } })
 export const linkAli1688Offer = (data) => request.post('/ecom/1688/offer', data)
-export const updateAli1688Offer = (id, data) => request.put(`/ecom/1688/offer/${id}`, data)
-export const deleteAli1688Offer = (id) => request.delete(`/ecom/1688/offer/${ids(id)}`)
+export const updateAli1688Offer = (id, data, expectedRevision) => request.put(`/ecom/1688/offer/${id}`, data, { params: { expectedRevision } })
+export const deleteAli1688Offer = (row) => request.delete(`/ecom/1688/offer/${row.id}`, { params: { expectedRevisions: row.revision } })
 /** 同步价格库存，ids 为空同步全部 */
 export const syncAli1688Offer = (idList) => request.post('/ecom/1688/offer/sync', idList?.length ? { ids: idList } : {})
-export const ackAli1688Offer = (idList) => request.post('/ecom/1688/offer/ack', { ids: idList })
+export const ackAli1688Offer = (rows) => request.post('/ecom/1688/offer/ack', { ids: rows.map((r) => r.id) }, {
+  params: { expectedRevisions: ids(rows.map((r) => r.revision)) }
+})
 export const ali1688PriceLogs = (id) => request.get(`/ecom/1688/offer/${id}/price-logs`)
 
 // ---------------------------------------------------------------- 1688 采购单 /ecom/1688/order
@@ -81,7 +83,7 @@ export const pageAli1688Order = (params) => request.get('/ecom/1688/order', { pa
 export const getAli1688Order = (id) => request.get(`/ecom/1688/order/${id}`)
 export const ali1688OrdersByPo = (scmOrderId) => request.get(`/ecom/1688/order/by-po/${scmOrderId}`)
 export const previewAli1688Order = (scmOrderId) => request.get(`/ecom/1688/order/preview/${scmOrderId}`)
-/** 一键下单 { scmOrderId, accountId, message }，返回 { created, failures } */
+/** 一键下单 { scmOrderId, previewKey, accountId, message }，返回 { created, failures } */
 export const createAli1688Order = (data) => request.post('/ecom/1688/order', data)
 export const syncAli1688Order = (id) => request.post(`/ecom/1688/order/${id}/sync`)
 export const syncAli1688Orders = (idList) => request.post('/ecom/1688/order/sync', idList?.length ? { ids: idList } : {})

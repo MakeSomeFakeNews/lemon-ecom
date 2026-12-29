@@ -19,11 +19,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static com.lemon.erp.modules.scm.model.ScmConstants.tax;
@@ -43,52 +43,108 @@ public class ScmOrderCloseAdjuster {
     private final StockCostService stockCostService;
     private final ApplicationEventPublisher eventPublisher;
 
+    private record Adjustment(BigDecimal fc, BigDecimal amount, BigDecimal tax) {
+        private static final Adjustment ZERO = new Adjustment(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+
+        Adjustment add(Adjustment other) {
+            return new Adjustment(fc.add(other.fc), amount.add(other.amount), tax.add(other.tax));
+        }
+    }
+
     /** @param order 已锁定并改为已关闭的订单 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void adjust(ScmOrder order) {
         BigDecimal rate = order.getExchangeRate() == null ? BigDecimal.ONE : order.getExchangeRate();
-        boolean repriced = order.getVersion() != null && order.getVersion() > 1;
-        BigDecimal totalFc = BigDecimal.ZERO;
-        BigDecimal total = BigDecimal.ZERO;
-        BigDecimal totalTax = BigDecimal.ZERO;
+        Adjustment increase = Adjustment.ZERO;
+        Adjustment reduction = Adjustment.ZERO;
         Map<Long, BigDecimal> netByItem = new LinkedHashMap<>();
         Map<Long, Long> materialByItem = new HashMap<>();
-        for (ScmOrderItem item : itemMapper.selectForClose(order.getId())) {
-            BigDecimal diff = OrderLineAmounts.closeAdjust(item, repriced);
+        List<ScmOrderItem> items = itemMapper.selectForUpdate(order.getId());
+        Map<Long, BigDecimal> adjustments = new LinkedHashMap<>();
+        for (ScmOrderItem item : items) {
+            adjustments.put(item.getId(), OrderLineAmounts.closeAdjust(item));
+        }
+        List<Long> reductions = adjustments.entrySet().stream().filter(e -> e.getValue().signum() < 0).map(Map.Entry::getKey).toList();
+        Map<Long, TradeBaseAmounts.Balance> history = reductions.isEmpty() ? Map.of()
+                : TradeBaseAmounts.Balance.byItem(tradeItemMapper.selectMovements(reductions, true));
+        for (ScmOrderItem item : items) {
+            BigDecimal diff = adjustments.get(item.getId());
             if (diff.signum() == 0) {
                 continue;
             }
-            BigDecimal base = rate.compareTo(BigDecimal.ONE) == 0 ? diff : diff.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal base = ScmTradeDocService.toBase(diff, rate);
             BigDecimal t = tax(base, item.getTaxRate());
+            TradeBaseAmounts.Balance balance = history.get(item.getId());
+            if (balance != null && balance.matches(item, rate) && balance.tax().signum() >= 0 && balance.amount().compareTo(balance.tax()) >= 0) {
+                // 独立单据各自折算、计税，冲减时不能把实际的价税合计、税额或不含税额冲成负数。
+                // 关单已冲完原币时，剩余数量只能退零原币，须在本次调整一并冲完本位币及其税额。
+                boolean exhausted = diff.negate().compareTo(OrderLineAmounts.refundableBalance(item)) == 0;
+                base = exhausted ? balance.amount().negate() : base.max(balance.amount().negate());
+                t = t.max(balance.tax().negate()).min(balance.amount().subtract(balance.tax()).add(base));
+            }
             itemMapper.addCloseAdjust(item.getId(), diff, base.subtract(t));
-            totalFc = totalFc.add(diff);
-            total = total.add(base);
-            totalTax = totalTax.add(t);
+            Adjustment line = new Adjustment(diff, base, t);
+            if (diff.signum() > 0) {
+                increase = increase.add(line);
+            } else {
+                reduction = reduction.add(line);
+            }
             netByItem.put(item.getId(), base.subtract(t));
             materialByItem.put(item.getId(), item.getMaterialId());
         }
         if (netByItem.isEmpty()) {
             return;
         }
-        orderMapper.update(Wrappers.<ScmOrder>lambdaUpdate().set(ScmOrder::getCloseAdjust, totalFc)
+        Adjustment total = increase.add(reduction);
+        orderMapper.update(Wrappers.<ScmOrder>lambdaUpdate().set(ScmOrder::getCloseAdjust, total.fc())
                 .set(ScmOrder::getUpdateTime, LocalDateTime.now()).eq(ScmOrder::getId, order.getId()));
         if (order.getKind() == OrderKind.PURCHASE) {
             addPurchaseCost(netByItem, materialByItem);
         }
-        if (total.signum() != 0) {
-            eventPublisher.publishEvent(new OrderCloseAdjustedEvent(order.getKind(), order.getId(), order.getOrderNo(), order.getPartnerId(),
-                    LocalDate.now(), total, totalTax, order.getCurrency() == null ? ExchangeRateProvider.BASE : order.getCurrency(), rate, totalFc));
+        LocalDate date = LocalDate.now();
+        // 外币核销以原币决定方向。原币相抵后若本位币仍有余额或方向相反，分开生成可核销的红蓝调整单。
+        boolean opposite = total.amount().signum() != 0 && total.amount().signum() != total.fc().signum();
+        // 不含税金额相抵后，合单会丢失不同物料的存货或收入科目调整。同一物料内部抵消时仍可合单。
+        boolean offset = total.amount().compareTo(total.tax()) == 0 && offsetsAcrossMaterials(netByItem, materialByItem);
+        if (opposite || offset) {
+            publish(order, date, rate, increase);
+            publish(order, date, rate, reduction);
+        } else if (total.fc().signum() != 0 || total.amount().signum() != 0 || total.tax().signum() != 0) {
+            // 各行金额相互抵消后仍可能有税额差异，须生成调整单让税额与不含税金额同时入账。
+            publish(order, date, rate, total);
         }
     }
 
-    /** 采购的尾差（不含税）追加到各行最近一张采购入库单的成本：同一入库单同一物料合并 */
+    private static boolean offsetsAcrossMaterials(Map<Long, BigDecimal> netByItem, Map<Long, Long> materialByItem) {
+        Map<Long, BigDecimal> byMaterial = new HashMap<>();
+        netByItem.forEach((item, net) -> byMaterial.merge(materialByItem.get(item), net, BigDecimal::add));
+        return byMaterial.values().stream().anyMatch(net -> net.signum() != 0);
+    }
+
+    private void publish(ScmOrder order, LocalDate date, BigDecimal rate, Adjustment value) {
+        eventPublisher.publishEvent(new OrderCloseAdjustedEvent(order.getKind(), order.getId(), order.getOrderNo(), order.getPartnerId(),
+                date, value.amount(), value.tax(), order.getCurrency() == null ? ExchangeRateProvider.BASE : order.getCurrency(), rate, value.fc()));
+    }
+
+    /** 最近一次入库金额可能小于冲减额，余量只在本订单相关入库单上继续冲减。 */
     private void addPurchaseCost(Map<Long, BigDecimal> netByItem, Map<Long, Long> materialByItem) {
-        Map<Long, Map<Long, BigDecimal>> byDoc = new LinkedHashMap<>();
-        for (Map<String, Object> row : tradeItemMapper.selectLastWmsDocs(netByItem.keySet(), TradeKind.PURCHASE_IN)) {
+        Map<Long, List<Long>> docs = new HashMap<>();
+        for (Map<String, Object> row : tradeItemMapper.selectWmsDocsNewestFirst(netByItem.keySet(), TradeKind.PURCHASE_IN)) {
             Long itemId = ((Number) row.get("orderItemId")).longValue();
             Long docId = ((Number) row.get("wmsDocId")).longValue();
-            byDoc.computeIfAbsent(docId, k -> new HashMap<>()).merge(materialByItem.get(itemId), netByItem.get(itemId), BigDecimal::add);
+            docs.computeIfAbsent(itemId, k -> new java.util.ArrayList<>()).add(docId);
         }
-        byDoc.forEach((docId, extra) -> stockCostService.addCost(StockBizType.IN, docId, extra));
+        netByItem.keySet().stream().sorted(java.util.Comparator.comparing(materialByItem::get)).forEach(itemId -> {
+            Long material = materialByItem.get(itemId);
+            BigDecimal remaining = netByItem.get(itemId);
+            for (Long docId : docs.getOrDefault(itemId, List.of())) {
+                if (remaining.signum() == 0) {
+                    break;
+                }
+                BigDecimal applied = stockCostService.addCost(StockBizType.IN, docId, Map.of(material, remaining))
+                        .getOrDefault(material, BigDecimal.ZERO);
+                remaining = remaining.subtract(applied);
+            }
+        });
     }
 }

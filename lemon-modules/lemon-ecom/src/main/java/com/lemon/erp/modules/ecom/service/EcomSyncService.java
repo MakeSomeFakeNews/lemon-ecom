@@ -367,6 +367,8 @@ public class EcomSyncService {
     private void saveOne(EcomStore store, OrderDraft d, SaveStat stat) {
         d.setStoreId(store.getId());
         String no = d.getPlatformOrderNo();
+        // 保存时会在草稿上补价、分摊运费等，事务回滚不会还原内存对象。失败重试只能使用平台原始值。
+        String payload = HttpJson.MAPPER.writeValueAsString(d);
         try {
             boolean created = Boolean.TRUE.equals(tx.call(() -> {
                 boolean isNew = orderService.saveDraft(d, true);
@@ -383,18 +385,18 @@ public class EcomSyncService {
                 log.warn("Saving order {} of store {} failed", no, store.getCode(), e);
             }
             stat.failures.put(no, e.getMessage());
-            keepFailure(store.getId(), d, e.getMessage());
+            keepFailure(store.getId(), no, payload, e.getMessage());
         }
     }
 
-    private void keepFailure(Long storeId, OrderDraft d, String message) {
+    private void keepFailure(Long storeId, String orderNo, String payload, String message) {
         EcomOrderSyncFailure f = new EcomOrderSyncFailure();
         f.setStoreId(storeId);
-        f.setPlatformOrderNo(d.getPlatformOrderNo());
-        f.setPayload(HttpJson.MAPPER.writeValueAsString(d));
+        f.setPlatformOrderNo(orderNo);
+        f.setPayload(payload);
         f.setMessage(cut(message, 500));
         transactionTemplate.executeWithoutResult(status -> {
-            failureMapper.delete(failureOf(storeId, d.getPlatformOrderNo()));
+            failureMapper.delete(failureOf(storeId, orderNo));
             failureMapper.insert(f);
         });
     }

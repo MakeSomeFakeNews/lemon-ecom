@@ -74,14 +74,64 @@ public class ScmTradeDraftService {
     public PageResult<ScmTradeDraft> page(TradeKind kind, long current, long size, TradeDocQuery query) {
         Page<ScmTradeDraft> page = Page.of(current, size);
         draftMapper.selectPageList(page, kind, query);
+        refreshOrderTotals(page.getRecords());
         return PageResult.of(page);
     }
 
     public ScmTradeDraft detail(TradeKind kind, Long id) {
         require(kind, id);
         ScmTradeDraft detail = draftMapper.selectDetail(id);
+        if (detail == null) {
+            throw new BizException("scm.error.tradeDraftNotFound", Messages.get(kind.getLabelKey()));
+        }
         detail.setItems(itemMapper.selectByDraftId(id));
+        refreshOrderTotals(List.of(detail));
         return detail;
+    }
+
+    /**
+     * 引用订单的草稿可能早于优惠回填，或在保存后又发生了退补或改价。
+     * 列表和详情按当前执行余额、草稿行序重新试算，不把历史快照作为审核金额。
+     * 一页批量取明细和订单行，多个草稿分别计算。来源已失效或超量退货时不显示旧金额。
+     */
+    private void refreshOrderTotals(List<ScmTradeDraft> drafts) {
+        List<ScmTradeDraft> referenced = drafts.stream().filter(d -> d.getOrderId() != null).toList();
+        if (referenced.isEmpty()) {
+            return;
+        }
+        List<Long> draftIds = referenced.stream().map(ScmTradeDraft::getId).toList();
+        List<ScmTradeDraftItem> lines = referenced.size() == 1 && referenced.get(0).getItems() != null
+                ? referenced.get(0).getItems()
+                : itemMapper.selectList(Wrappers.<ScmTradeDraftItem>lambdaQuery()
+                        .select(ScmTradeDraftItem::getDraftId, ScmTradeDraftItem::getOrderItemId, ScmTradeDraftItem::getQty)
+                        .in(ScmTradeDraftItem::getDraftId, draftIds)
+                        .orderByAsc(ScmTradeDraftItem::getDraftId, ScmTradeDraftItem::getSort, ScmTradeDraftItem::getId));
+        Map<Long, List<ScmTradeDraftItem>> grouped = lines.stream().collect(Collectors.groupingBy(ScmTradeDraftItem::getDraftId));
+        Map<Long, ScmOrderItem> sources = orderItemMapper.selectDraftSources(draftIds).stream()
+                .collect(Collectors.toMap(ScmOrderItem::getId, Function.identity()));
+        List<Long> returnIds = referenced.stream().filter(d -> d.getKind().isReturns())
+                .flatMap(d -> grouped.getOrDefault(d.getId(), List.of()).stream()).map(ScmTradeDraftItem::getOrderItemId)
+                .filter(sources::containsKey).distinct().toList();
+        Map<Long, TradeBaseAmounts.Balance> history = tradeDocService.returnBalances(returnIds, false);
+        for (ScmTradeDraft d : referenced) {
+            d.setTotalAmount(orderTotal(d, grouped.getOrDefault(d.getId(), List.of()), sources, history));
+        }
+    }
+
+    private static BigDecimal orderTotal(ScmTradeDraft d, List<ScmTradeDraftItem> lines, Map<Long, ScmOrderItem> sources,
+                                         Map<Long, TradeBaseAmounts.Balance> history) {
+        TradeAmountEstimator estimator = new TradeAmountEstimator(Integer.valueOf(1).equals(d.getReplenish()));
+        lines.forEach(line -> estimator.include(line.getOrderItemId(), line.getQty()));
+        TradeBaseAmounts amounts = new TradeBaseAmounts();
+        for (ScmTradeDraftItem line : lines) {
+            ScmOrderItem item = sources.get(line.getOrderItemId());
+            if (item == null || !d.getOrderId().equals(item.getOrderId())
+                    || (d.getKind().isReturns() && line.getQty().compareTo(estimator.returnable(item)) > 0)) {
+                return null;
+            }
+            amounts.add(item, line.getQty(), d.getKind().isReturns() ? estimator.returned(item, line.getQty()) : estimator.done(item, line.getQty()));
+        }
+        return lines.isEmpty() ? null : amounts.allocate(d.getExchangeRate(), d.getOrderDiscount(), true, history).amount();
     }
 
     /**
@@ -107,6 +157,7 @@ public class ScmTradeDraftService {
     /** 修改草稿（整体替换明细） */
     @Transactional
     public void update(TradeKind kind, Long id, TradeDocRequest req) {
+        draftMapper.lockByIds(List.of(id));
         ScmTradeDraft draft = require(kind, id);
         save(kind, draft, req);
     }
@@ -114,8 +165,13 @@ public class ScmTradeDraftService {
     /** 删除草稿（草稿不影响任何业务数据，直接删除） */
     @Transactional
     public void delete(TradeKind kind, List<Long> ids) {
-        ids.forEach(id -> require(kind, id));
-        ids.forEach(this::remove);
+        if (ids.isEmpty()) {
+            return;
+        }
+        List<Long> unique = ids.stream().distinct().sorted().toList();
+        draftMapper.lockByIds(unique);
+        unique.forEach(id -> require(kind, id));
+        unique.forEach(id -> remove(kind, id));
     }
 
     /**
@@ -127,15 +183,14 @@ public class ScmTradeDraftService {
      */
     @Transactional
     public Long post(TradeKind kind, Long id, TradeDocRequest req) {
+        draftMapper.lockByIds(List.of(id));
         ScmTradeDraft draft = require(kind, id);
         if (req != null) {
             save(kind, draft, req);
         }
         List<ScmTradeDraftItem> items = itemMapper.selectByDraftId(id);
         // 先删除草稿：并发审核同一张草稿时只有一个成功（删除失败说明已被审核或删除）
-        if (!remove(id)) {
-            throw new BizException("scm.error.tradeDraftNotFound", Messages.get(kind.getLabelKey()));
-        }
+        remove(kind, id);
         return tradeDocService.post(kind, toRequest(kind, draft, items),
                 new ScmTradeDocService.Origin(draft.getDocNo(), draft.getCreateBy(), draft.getDeptId()));
     }
@@ -149,7 +204,7 @@ public class ScmTradeDraftService {
     private void save(TradeKind kind, ScmTradeDraft draft, TradeDocRequest req) {
         List<ScmTradeDraftItem> items = fill(kind, draft, req);
         // 可以改为空的字段（取消引用订单、清空业务员、运费等）用 set 显式更新，updateById 会跳过 null
-        draftMapper.update(Wrappers.<ScmTradeDraft>lambdaUpdate()
+        int updated = draftMapper.update(Wrappers.<ScmTradeDraft>lambdaUpdate()
                 .set(ScmTradeDraft::getOrderId, draft.getOrderId())
                 .set(ScmTradeDraft::getSourceDocId, draft.getSourceDocId())
                 .set(ScmTradeDraft::getPartnerId, draft.getPartnerId())
@@ -171,21 +226,22 @@ public class ScmTradeDraftService {
                 .set(ScmTradeDraft::getRemark, draft.getRemark())
                 .set(ScmTradeDraft::getUpdateTime, java.time.LocalDateTime.now())
                 .eq(ScmTradeDraft::getId, draft.getId()));
+        if (updated != 1) {
+            throw new BizException("scm.error.tradeDraftNotFound", Messages.get(kind.getLabelKey()));
+        }
         DetailLines.replace(itemMapper, ScmTradeDraftItem::getDraftId, draft.getId(), items, ScmTradeDraftItem::setDraftId, itemMapper::insertBatch);
     }
 
-    /** @return 是否删除了草稿（已被删除时为 false） */
-    private boolean remove(Long id) {
-        if (draftMapper.deleteById(id) == 0) {
-            return false;
+    private void remove(TradeKind kind, Long id) {
+        if (draftMapper.deleteById(id) != 1) {
+            throw new BizException("scm.error.tradeDraftNotFound", Messages.get(kind.getLabelKey()));
         }
         itemMapper.delete(Wrappers.<ScmTradeDraftItem>lambdaQuery().eq(ScmTradeDraftItem::getDraftId, id));
-        return true;
     }
 
     /**
      * 按请求填写草稿表头，返回明细。只校验结构：引用订单时订单可见、明细属于该订单（物料取订单明细）；直接开单有往来单位、每行有物料；
-     * 运费的承担方式须符合单据种类，赠品只用于销售出库，直接开单的退货不能补发。合计金额为本位币：引用订单的按审核时的规则逐行估算、折算，直接开单的按录入单价（扣除整单优惠）
+     * 运费的承担方式须符合单据种类，赠品只用于销售出库，直接开单的退货不能补发。合计金额为本位币：引用订单的按审核时的规则试算、按订单行折算，直接开单的按录入单价（扣除整单优惠）
      */
     private List<ScmTradeDraftItem> fill(TradeKind kind, ScmTradeDraft draft, TradeDocRequest req) {
         boolean direct = req.direct();
@@ -225,7 +281,8 @@ public class ScmTradeDraftService {
         List<ScmTradeDraftItem> items = new ArrayList<>(req.items().size());
         BigDecimal amount = BigDecimal.ZERO;
         TradeAmountEstimator estimator = new TradeAmountEstimator(kind.isReturns() && Boolean.TRUE.equals(req.replenish()));
-        List<TradeAmountEstimator.Done> lines = new ArrayList<>();
+        req.items().forEach(line -> estimator.include(line.orderItemId(), line.qty()));
+        TradeBaseAmounts amounts = new TradeBaseAmounts();
         for (int i = 0; i < req.items().size(); i++) {
             TradeDocItemRequest r = req.items().get(i);
             ScmTradeDraftItem item = new ScmTradeDraftItem();
@@ -248,7 +305,7 @@ public class ScmTradeDraftService {
                 item.setMaterialId(orderItem.getMaterialId());
                 item.setGift(0);
                 // 按审核时的规则估算（订单币种）：最后一批取剩余金额，退货按实际出入库净额，不一定等于 数量 × 单价
-                lines.add(kind.isReturns() ? new TradeAmountEstimator.Done(estimator.returned(orderItem, r.qty()), BigDecimal.ZERO)
+                amounts.add(orderItem, r.qty(), kind.isReturns() ? estimator.returned(orderItem, r.qty())
                         : estimator.done(orderItem, r.qty()));
             }
             item.setWarehouseId(kind == TradeKind.SALES_OUT ? r.warehouseId() : null);
@@ -284,20 +341,11 @@ public class ScmTradeDraftService {
         draft.setFreightAccountId(freight == null ? null : freight.accountId());
         draft.setTotalQty(Decimals.sum(items, ScmTradeDraftItem::getQty));
         BigDecimal rate = direct ? BigDecimal.ONE : ScmTradeDocService.rate(order);
-        BigDecimal total = !direct ? toBaseTotal(lines, draft.getOrderDiscount(), rate) : wholeDiscount != null ? amount.subtract(wholeDiscount) : amount;
+        BigDecimal total = direct ? amount.subtract(Decimals.nz(wholeDiscount)) : amounts.allocate(rate, draft.getOrderDiscount(), true,
+                tradeDocService.returnBalances(amounts.returnIds(kind), false)).amount();
         draft.setExchangeRate(rate);
         draft.setTotalAmount(total.signum() < 0 ? BigDecimal.ZERO : total);
         return items;
-    }
-
-    /** 按审核时的规则逐行折算为本位币后合计；修改了本单的订单优惠时先按优惠前金额重新分摊（超过合计的在审核时提示，这里按全额） */
-    private static BigDecimal toBaseTotal(List<TradeAmountEstimator.Done> lines, BigDecimal orderDiscount, BigDecimal rate) {
-        List<BigDecimal> net = lines.stream().map(TradeAmountEstimator.Done::amount).toList();
-        if (orderDiscount != null) {
-            List<BigDecimal> gross = lines.stream().map(l -> l.amount().add(l.share())).toList();
-            net = WholeDiscounts.allocate(gross, orderDiscount.min(Decimals.sum(gross, a -> a)).max(BigDecimal.ZERO));
-        }
-        return Decimals.sum(net, a -> ScmTradeDocService.toBase(a, rate));
     }
 
     /** 退货引用的原出入库单（只用于回显）：须为同一订单的入库 / 出库单，否则不记录 */

@@ -1,6 +1,7 @@
 <template>
-  <a-modal v-model:open="open" :title="editId ? $t('ecomDev.offer.edit') : $t('ecomDev.offer.link')" :confirm-loading="saving" width="760px" @ok="save">
-    <a-form layout="vertical">
+  <a-modal v-model:open="open" :title="editId ? $t('ecomDev.offer.edit') : $t('ecomDev.offer.link')" :confirm-loading="saving"
+           :ok-button-props="{ disabled: querying || checkingAccount }" width="760px" @ok="save">
+    <a-form layout="vertical" :disabled="saving || checkingAccount">
       <a-row :gutter="16">
         <a-col :span="12">
           <a-form-item :label="$t('ecomDev.offer.material')" required>
@@ -72,8 +73,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { computed, ref, watch } from 'vue'
+import { Modal, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import MaterialSelect from '@/components/wms/MaterialSelect.vue'
 import PartnerSelect from '@/components/scm/PartnerSelect.vue'
@@ -89,6 +90,7 @@ const { t } = useI18n()
 const open = ref(false)
 const saving = ref(false)
 const querying = ref(false)
+const checkingAccount = ref(false)
 const form = ref({})
 const product = ref()
 const parsed = ref()
@@ -101,47 +103,59 @@ const num = (v) => (v == null ? undefined : Number(v))
 async function show(record) {
   latestQuery.cancel()
   querying.value = false
-  offerId = undefined
   editId.value = record?.id
   product.value = undefined
   parsed.value = undefined
   form.value = record
     ? {
         materialId: record.materialId,
+        revision: record.revision,
         materialLabel: `${record.materialCode || ''} ${record.materialName || ''}`.trim(),
         supplierId: record.supplierId ?? undefined,
         supplierLabel: record.supplierName,
         offer: record.offerId,
+        specId: record.specId ?? '',
         qtyRatio: num(record.qtyRatio),
         alertThreshold: num(record.alertThreshold),
         remark: record.remark
       }
     : { qtyRatio: 1 }
   open.value = true
+  const f = form.value
+  checkingAccount.value = !editId.value
+  if (editId.value) return
+  hasAccount.value = false
   try {
     const accounts = await listAli1688Account()
-    hasAccount.value = accounts.some((a) => a.authorized && a.status === 1)
+    if (f === form.value) hasAccount.value = accounts.some((a) => a.authorized && a.status === 1)
   } catch {
-    hasAccount.value = false
+    // 查询失败时保留手工填写方式
+  } finally {
+    if (f === form.value) checkingAccount.value = false
   }
 }
 
 const latestQuery = useLatest()
-/** 上一次查询的商品：换商品后原来的规格作废 */
-let offerId
+// 链接一改就作废旧规格和商品资料，即使不再点击查询、直接保存也不能沿用。
+watch(() => form.value.offer?.trim(), (_, previous) => {
+  latestQuery.cancel()
+  querying.value = false
+  parsed.value = undefined
+  product.value = undefined
+  if (!previous || editId.value) return
+  for (const key of ['specId', 'specText', 'title', 'sellerLoginId', 'sellerName', 'price', 'minOrderQty', 'unit']) {
+    form.value[key] = undefined
+  }
+}, { flush: 'sync' })
+
 async function query() {
-  if (!form.value.offer?.trim()) return
+  if (checkingAccount.value || saving.value || !form.value.offer?.trim()) return
   const isCurrent = latestQuery.begin()
   querying.value = true
   try {
     const res = await parseAli1688Offer(form.value.offer.trim())
     if (!isCurrent()) return
     parsed.value = res
-    if (offerId !== undefined && offerId !== res.offerId) {
-      form.value.specId = undefined
-      product.value = undefined
-    }
-    offerId = res.offerId
     if (parsed.value.specId) form.value.specId = parsed.value.specId
     if (hasAccount.value) {
       const detail = await previewAli1688Offer(parsed.value.offerId)
@@ -155,6 +169,7 @@ async function query() {
 }
 
 async function save() {
+  if (checkingAccount.value || querying.value || saving.value) return
   const f = form.value
   if (!f.materialId || (!editId.value && !f.offer?.trim())) {
     message.warning(t('ecomDev.offer.required'))
@@ -163,7 +178,7 @@ async function save() {
   const payload = {
     materialId: f.materialId,
     offer: (f.offer || '').trim(),
-    specId: f.specId || null,
+    specId: editId.value ? f.specId : f.specId || null,
     supplierId: f.supplierId ?? null,
     qtyRatio: f.qtyRatio ?? 1,
     alertThreshold: f.alertThreshold ?? null,
@@ -176,12 +191,28 @@ async function save() {
     unit: f.unit || null,
     remark: f.remark || null
   }
-  saving.value = true
+  if (!editId.value && !hasAccount.value && payload.specId && payload.specId !== parsed.value?.specId) {
+    Modal.confirm({
+      title: t('ecomDev.offer.confirmSpec', { spec: payload.specId }),
+      content: payload.offer,
+      onOk: () => persist(f, payload)
+    })
+    return
+  }
+  await persist(f, payload)
+}
+
+async function persist(f, payload) {
+  if (!open.value || form.value !== f || saving.value || querying.value || (f.offer || '').trim() !== payload.offer) return
+  if (!editId.value && (f.specId || null) !== payload.specId) return
   try {
-    if (editId.value) await updateAli1688Offer(editId.value, payload)
+    saving.value = true
+    if (editId.value) await updateAli1688Offer(editId.value, payload, f.revision)
     else await linkAli1688Offer(payload)
-    message.success(t('common.msg.saveSuccess'))
-    open.value = false
+    if (open.value && f === form.value) {
+      message.success(t('common.msg.saveSuccess'))
+      open.value = false
+    }
     emit('success')
   } finally {
     saving.value = false

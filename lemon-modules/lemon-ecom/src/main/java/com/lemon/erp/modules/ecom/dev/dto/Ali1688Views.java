@@ -25,11 +25,12 @@ public final class Ali1688Views {
     /** 下单预览的一行（采购订单明细 → 1688 规格与数量） */
     public record PreviewLine(Long scmOrderItemId, Long materialId, String materialCode, String materialName, BigDecimal materialQty,
                               String offerId, String specId, String title, String specText, String imageUrl, BigDecimal qtyRatio,
-                              long aliQty, Integer minOrderQty, BigDecimal price, BigDecimal amount, boolean belowMinQty) {
+                              long aliQty, Integer minOrderQty, BigDecimal price, BigDecimal amount, boolean belowMinQty,
+                              Long linkId, Long linkRevision) {
     }
 
     /** 按卖家拆分的一张 1688 订单 */
-    public record PreviewGroup(String sellerLoginId, String sellerName, List<PreviewLine> lines, BigDecimal amount) {
+    public record PreviewGroup(String sellerLoginId, String sellerName, List<PreviewLine> lines, BigDecimal amount, long attempt) {
     }
 
     /** 没有关联 1688 商品或已下过单的明细 */
@@ -42,7 +43,7 @@ public final class Ali1688Views {
      * @param canOrder 采购订单已审核且有可下单的明细
      */
     public record OrderPreview(Long scmOrderId, String scmOrderNo, OrderStatus scmOrderStatus, String supplierName, boolean canOrder,
-                               List<PreviewGroup> groups, List<SkippedLine> skipped, List<Ecom1688Order> existing) {
+                               List<PreviewGroup> groups, List<SkippedLine> skipped, List<Ecom1688Order> existing, String previewKey) {
     }
 
     /** 一键下单结果：成功的 1688 订单与失败的卖家 */

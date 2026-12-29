@@ -10,10 +10,10 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * 退货金额试算
+ * 引用订单明细试算，退货和出入库共用
  *
  * @param orderId   引用的订单（引用原出入库单时为其订单）
- * @param replenish 是否补发（补收）
+ * @param replenish 仅退货使用，是否补发（补收）
  * @param items     按表单顺序的明细，同一订单行可以有多行
  */
 public record ReturnEstimateRequest(

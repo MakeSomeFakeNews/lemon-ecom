@@ -18,12 +18,18 @@ import java.util.List;
  * 单价为优惠前的含税单价（没有整单优惠时即订单单价）
  *
  * @param wholeDiscount 变更后的整单优惠（含税），为空表示不变；按变更后未出入库部分的金额重新分摊。只改优惠时明细可以为空
+ * @param expectedVersion 开始编辑时的订单版本。草稿重编或往来单位合并后必填
  */
 public record OrderChangeRequest(
         @NotBlank(message = "{scm.valid.enterChangeReason}") @Size(max = 255, message = "{scm.valid.changeReasonCannotExceedCharacters}") String reason,
         @NotNull(message = "{scm.valid.enterChangeDetails}") @Size(max = 200) List<@Valid @NotNull Line> lines,
         @DecimalMin(value = "0", message = "{scm.valid.wholeDiscountCannotNegative}")
-        @Digits(integer = 16, fraction = 2, message = "{scm.valid.wholeDiscountDecimals}") BigDecimal wholeDiscount) {
+        @Digits(integer = 16, fraction = 2, message = "{scm.valid.wholeDiscountDecimals}") BigDecimal wholeDiscount,
+        Integer expectedVersion) {
+
+    public OrderChangeRequest(String reason, List<Line> lines, BigDecimal wholeDiscount) {
+        this(reason, lines, wholeDiscount, null);
+    }
 
     /** 不修改整单优惠 */
     public OrderChangeRequest(String reason, List<Line> lines) {
@@ -37,6 +43,13 @@ public record OrderChangeRequest(
             @DecimalMin(value = "0", inclusive = false, message = "{scm.valid.quantityMustGreater}") @Digits(integer = 14, fraction = 4) BigDecimal qty,
             @DecimalMin(value = "0", message = "{scm.valid.unitPriceCannotLess}") @Digits(integer = 14, fraction = 4) BigDecimal price,
             @DecimalMin(value = "0") @DecimalMax(value = "100") BigDecimal taxRate,
-            LocalDate deliveryDate) {
+            LocalDate deliveryDate,
+            Boolean clearDeliveryDate) {
+
+        /** 兼容旧调用。日期为空仍表示保持原值，显式清空时才重新采用订单交期。 */
+        public Line(OrderChangeAction action, Long orderItemId, Long materialId, BigDecimal qty,
+                    BigDecimal price, BigDecimal taxRate, LocalDate deliveryDate) {
+            this(action, orderItemId, materialId, qty, price, taxRate, deliveryDate, null);
+        }
     }
 }

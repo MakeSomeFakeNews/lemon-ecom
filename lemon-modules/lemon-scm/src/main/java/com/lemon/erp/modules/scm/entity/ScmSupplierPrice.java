@@ -40,6 +40,9 @@ public class ScmSupplierPrice extends BaseEntity {
     private java.time.LocalDate validFrom;
     private java.time.LocalDate validTo;
 
+    /** 供货价格和阶梯价整体编辑的版本 */
+    private Long revision;
+
     /** 阶梯价（按起订数量从小到大） */
     @TableField(exist = false)
     private java.util.List<ScmSupplierPriceTier> tiers;

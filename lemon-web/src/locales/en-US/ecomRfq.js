@@ -9,6 +9,7 @@ export default {
     rfqNo: 'RFQ No.',
     keywordPh: 'RFQ no. / warehouse / forwarder',
     source: 'Source',
+    fillFailed: 'Could not load cargo details. Retry or clear the source and enter them manually.',
     sourceExtra: 'Fills in the destination, cartons, weight and volume. Leave empty to enter them manually',
     sourceDoc: 'Source Document',
     inbound: 'Inbound Shipment',

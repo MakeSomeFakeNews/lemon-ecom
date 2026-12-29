@@ -62,6 +62,9 @@ public class FinAdvance extends BaseEntity {
     private String accountName;
     @TableField(exist = false)
     private String voucherNo;
+    /** 多收、多付转入的来源收付款单号，手工登记时为空 */
+    @TableField(exist = false)
+    private String sourceSettleNo;
     @TableField(exist = false)
     private List<FinAdvanceApply> applies;
 }

@@ -4,7 +4,7 @@
 
     <sql id="viewSelect">
         SELECT p.id, p.supplier_id, p.material_id, p.price, p.tax_rate, p.lead_days, p.min_qty, p.is_default, p.remark,
-               p.valid_from, p.valid_to,
+               p.valid_from, p.valid_to, p.revision,
                p.create_time, p.update_time, s.code AS supplier_code, s.name AS supplier_name,
                m.code AS material_code, m.name AS material_name, m.spec, m.unit
         FROM scm_supplier_price p

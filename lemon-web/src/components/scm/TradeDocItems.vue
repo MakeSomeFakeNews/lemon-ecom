@@ -2,7 +2,7 @@
   <div>
     <div class="items-head">
       <span class="section-title">
-        {{ $t('scm.trade.itemsSummary', { rows: form.items.length, qty: formatQty(totalQty), amount: moneyText(totalAmount, formatMoney) }) }}
+        {{ $t('scm.trade.itemsSummary', { rows: form.items.length, qty: formatQty(totalQty), amount: moneyText(totalAmount) }) }}
       </span>
       <a-space>
         <a-button v-if="inbound" size="small" :disabled="!form.warehouseId || !form.items.length" @click="putaway">{{ $t('scm.trade.suggestLocation') }}</a-button>
@@ -42,7 +42,7 @@
         </template>
         <template v-else-if="column.key === 'limit'">
           <div>{{ formatQty(record.limit) }} {{ record.unit }}</div>
-          <div class="sub-text">{{ symMoney(record.grossPrice ?? record.price) }} / {{ record.unit || $t('common.field.unit') }}</div>
+          <div class="sub-text">{{ moneyText(rowPrices.get(toRaw(record))) }} / {{ record.unit || $t('common.field.unit') }}</div>
         </template>
         <template v-else-if="column.key === 'warehouse'">
           <WarehouseSelect
@@ -135,32 +135,33 @@
       </template>
     </LineItemsTable>
     <WholeDiscountBar v-if="direct && form.items.length" v-model:value="form.wholeDiscount" :total="totalAmount" />
-    <!-- 引用订单 / 原单：明细按优惠前单价显示（不改单价），订单优惠在合计处整单扣减（退货即扣回原单的优惠），金额以保存后的单据为准；
-         采购入库可按供应商实际给的优惠修改本单的订单优惠；退货金额由后端按实际入库 / 出库净额试算 -->
-    <div v-if="!direct && form.items.length && (estimated ? totalQty > 0 : refDiscount > 0 || discountEditable)" class="ref-discount">
+    <!-- 引用订单按后台试算的本次成交金额和优惠显示。采购入库可修改订单原币优惠。 -->
+    <div v-if="!direct && totalQty > 0" class="ref-discount">
       <span>{{ $t('scm.wholeDiscount.total') }} <b>{{ moneyText(totalAmount) }}</b></span>
-      <span v-if="!estimated || refDiscount > 0" class="discount-cell">
+      <span v-if="discountEditable || refDiscount > 0" class="discount-cell">
         <a-tooltip :title="discountHint">
           <span class="dashed">{{ conf.returns ? $t('scm.wholeDiscount.returnShare') : $t('scm.wholeDiscount.orderShare') }}</span>
         </a-tooltip>
         <template v-if="discountEditable">
           <a-input-number
             :value="docDiscount"
+            placeholder="—"
             :min="0"
-            :max="totalAmount"
+            :max="estimate ? totalAmount : undefined"
             :precision="2"
-            prefix="−¥"
+            :prefix="`−${symbol}`"
             size="small"
             class="discount-input"
             @update:value="(v) => (form.orderDiscount = v ?? 0)"
           />
           <a v-if="form.orderDiscount != null" class="reset-link" @click="form.orderDiscount = undefined">{{ $t('scm.wholeDiscount.orderDiscountReset') }}</a>
         </template>
-        <b v-else>−¥{{ formatMoney(refDiscount) }}</b>
+        <b v-else>−{{ moneyText(refDiscount) }}</b>
       </span>
       <span>{{ conf.returns ? $t('scm.wholeDiscount.refundAfter') : $t('scm.wholeDiscount.after') }} <b class="after">{{ moneyText(afterAmount) }}</b></span>
+      <a v-if="estimateFailed" @click="refreshEstimate">{{ $t('scm.wholeDiscount.retryEstimate') }}</a>
     </div>
-    <div v-if="discountChanged" class="discount-warn">{{ $t('scm.wholeDiscount.orderDiscountChanged', { amount: formatMoney(refDiscount) }) }}</div>
+    <div v-if="discountChanged" class="discount-warn">{{ $t('scm.wholeDiscount.orderDiscountChanged', { amount: moneyText(refDiscount) }) }}</div>
     <PriceReference ref="referenceRef" pickable @pick="pickPrice" />
   </div>
 </template>
@@ -181,11 +182,12 @@ import WholeDiscountBar from './WholeDiscountBar.vue'
 import TaxRateTitle from './TaxRateTitle.vue'
 import { applyTaxRate, useTaxRates } from './taxRate'
 import { defaultPrices } from '@/api/scm/pricing'
-import { estimateReturn } from '@/api/scm/trade'
+import { estimateExecution, estimateReturn } from '@/api/scm/trade'
+import { currencySymbol } from '@/components/fin/currency'
 import { useLatest } from '@/composables/useLatest'
 import { useLineItems } from '@/composables/useLineItems'
 import { fillPutaway, formatQty } from '@/components/wms/wms'
-import { TRADE_KINDS, formatMoney, lineAmount, newTradeRow, qty4 } from './scm'
+import { TRADE_KINDS, lineAmount, newTradeRow, qty4 } from './scm'
 import { round2, symMoney } from '@/utils/number'
 
 /**
@@ -195,6 +197,7 @@ import { round2, symMoney } from '@/utils/number'
  */
 const props = defineProps({
   kind: { type: String, required: true },
+  orderCurrency: String,
   /** 表单：partnerId、warehouseId、bizDate、items */
   form: { type: Object, required: true },
   /** 直接开单（不引用订单） */
@@ -246,12 +249,12 @@ const columns = computed(() => {
 
 const totalQty = computed(() => props.form.items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0))
 
-/** 引用订单 / 原单的退货：金额由后端试算（入库改过优惠、多次部分退货时不等于 数量 × 单价），与保存后的单据一致 */
-const estimated = computed(() => conf.value.returns && !props.direct)
+/** 引用订单时按行序试算，退补、改价及尾差会使本次金额不同于数量乘现价。 */
+const estimated = computed(() => !props.direct)
 /** 超过可退数量的行 → 该行还能退的数量：同一订单行拆成多行时扣除前面各行，与保存时的校验一致 */
 const exceeded = computed(() => {
   const result = new Map()
-  if (!estimated.value) return result
+  if (!estimated.value || !conf.value.returns) return result
   const used = new Map()
   props.form.items.forEach((i) => {
     if (!i.orderItemId || i.limit == null) return
@@ -267,34 +270,39 @@ const exceededBy = (record) => exceeded.value.get(toRaw(record))
 const returnQtyRule = (record) => ({ validator: () => (exceededBy(record) != null ? Promise.reject('') : Promise.resolve()) })
 /** 试算结果 { amount, discount }，明细变化后重新取得之前为空，不显示过期的金额 */
 const estimate = ref()
+const estimateFailed = ref(false)
 const latest = useLatest()
 let estimateTimer
-const estimateLines = computed(() =>
-  props.form.items.filter((i) => i.orderItemId && Number(i.qty) > 0).map((i) => ({ orderItemId: i.orderItemId, qty: i.qty }))
+const estimateRows = computed(() => props.form.items.filter((i) => i.orderItemId && Number(i.qty) > 0))
+const estimateLines = computed(() => estimateRows.value.map((i) => ({ orderItemId: i.orderItemId, qty: i.qty })))
+const rowPrices = computed(() => new Map(estimateRows.value.map((i, index) => [toRaw(i), estimate.value?.grossPrices?.[index]])))
+const estimateKey = computed(() =>
+  estimated.value && props.form.orderId && !exceeded.value.size ? JSON.stringify([props.kind, props.form.orderId, !!props.form.replenish, estimateLines.value]) : null
 )
-watch(
-  () => (estimated.value && props.form.orderId && !exceeded.value.size ? JSON.stringify([props.form.orderId, !!props.form.replenish, estimateLines.value]) : null),
-  (key) => {
-    clearTimeout(estimateTimer)
-    latest.cancel()
-    estimate.value = undefined
-    if (!key || !estimateLines.value.length) return
-    const data = { orderId: props.form.orderId, replenish: !!props.form.replenish, items: estimateLines.value }
-    estimateTimer = setTimeout(async () => {
-      const isCurrent = latest.begin()
-      // 失败时已提示，金额保持不显示
-      const res = await estimateReturn(props.kind, data).catch(() => undefined)
-      if (isCurrent()) estimate.value = res
-    }, 300)
-  },
-  { immediate: true }
-)
+function refreshEstimate() {
+  clearTimeout(estimateTimer)
+  const isCurrent = latest.begin()
+  estimate.value = undefined
+  estimateFailed.value = false
+  if (!estimateKey.value || !estimateLines.value.length) return
+  const data = { orderId: props.form.orderId, replenish: !!props.form.replenish, items: estimateLines.value }
+  estimateTimer = setTimeout(async () => {
+    const request = conf.value.returns ? estimateReturn : estimateExecution
+    const res = await request(props.kind, data).catch(() => undefined)
+    if (!isCurrent()) return
+    estimate.value = res
+    estimateFailed.value = !res
+  }, 300)
+}
+watch(estimateKey, refreshEstimate, { immediate: true })
 onBeforeUnmount(() => {
   clearTimeout(estimateTimer)
   latest.cancel()
 })
 /** 试算完成前显示为 — */
-const moneyText = (v, format = symMoney) => (estimated.value && totalQty.value > 0 && !estimate.value ? '—' : format(v))
+const symbol = computed(() => currencySymbol(estimate.value?.currency ?? (estimated.value && !conf.value.returns ? props.orderCurrency : undefined)))
+// 未参与试算的退货行没有本位币单价，不能直接套用原币订单价格。
+const moneyText = (v) => (v == null || (estimated.value && totalQty.value > 0 && !estimate.value) ? '—' : symMoney(v, symbol.value))
 
 /** 明细合计：直接开单按录入的单价；引用订单按优惠前单价（整单优惠在合计处扣减）；退货取试算结果 */
 const totalAmount = computed(() =>
@@ -302,16 +310,13 @@ const totalAmount = computed(() =>
     ? round2(Number(estimate.value?.amount || 0) + Number(estimate.value?.discount || 0))
     : round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.grossPrice ?? i.price), 0))
 )
-/** 引用订单时按成交价（已扣除整单优惠分摊）估算的金额，以及与优惠前合计的差额（订单 / 原单的整单优惠分摊） */
-const netAmount = computed(() =>
-  estimated.value ? Number(estimate.value?.amount || 0) : round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.price), 0))
-)
-const refDiscount = computed(() => round2(totalAmount.value - netAmount.value))
+const refDiscount = computed(() => Number(estimate.value?.discount || 0))
 /** 引用订单的采购入库可以修改本单的订单优惠（form.orderDiscount，为空按订单） */
 const discountEditable = computed(() => props.kind === 'purchaseIn')
-const docDiscount = computed(() => (discountEditable.value && props.form.orderDiscount != null ? Number(props.form.orderDiscount) : refDiscount.value))
-const afterAmount = computed(() => round2(totalAmount.value - docDiscount.value))
-const discountChanged = computed(() => discountEditable.value && props.form.orderDiscount != null && round2(props.form.orderDiscount) !== refDiscount.value)
+const docDiscount = computed(() => (discountEditable.value && props.form.orderDiscount != null ? Number(props.form.orderDiscount) : estimate.value?.discount))
+const discountMissing = computed(() => discountEditable.value && props.form.orderId && totalQty.value > 0 && docDiscount.value == null)
+const afterAmount = computed(() => round2(totalAmount.value - Number(docDiscount.value || 0)))
+const discountChanged = computed(() => estimate.value && discountEditable.value && props.form.orderDiscount != null && round2(props.form.orderDiscount) !== refDiscount.value)
 const discountHint = computed(() =>
   conf.value.returns
     ? t('scm.wholeDiscount.returnShareHint')
@@ -439,7 +444,7 @@ function pickPrice(price) {
   Object.assign(referenceRow, { price, priceAuto: false, priceSource: undefined })
 }
 
-defineExpose({ addRow, fillPrices, pricing })
+defineExpose({ addRow, fillPrices, pricing, discountMissing })
 </script>
 
 <style scoped>

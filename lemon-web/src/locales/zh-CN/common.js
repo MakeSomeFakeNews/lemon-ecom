@@ -94,6 +94,7 @@ export default {
     confirmDelete: '确定删除？',
     confirmDeleteN: '确定删除选中的 {n} 项？',
     selectFirst: '请先选择数据',
+    loadFailed: '读取失败，请重新加载后再保存',
     loading: '加载中…',
     noData: '暂无数据',
     unsaved: '有未保存的修改，确定离开？',
@@ -119,6 +120,7 @@ export default {
     phone: '手机号格式不正确'
   },
   table: {
+    loadFailed: '列表加载失败，请刷新后重试',
     total: '共 {total} 条',
     selected: '已选 {n} 项',
     index: '序号',

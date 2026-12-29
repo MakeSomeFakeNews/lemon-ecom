@@ -14,6 +14,6 @@ export const closeOrder = (kind, id) => request.post(`/scm/${kind}/order/${id}/c
 /** 修改销售订单的业务员 */
 export const changeSalesman = (id, salesmanId) => request.put(`/scm/sales/order/${id}/salesman`, { salesmanId })
 export const deleteOrder = (kind, ids) => request.delete(`/scm/${kind}/order/${[].concat(ids).join(',')}`)
-/** 订单变更：data { reason, lines: [{ action: MODIFY | REMOVE | ADD, orderItemId, materialId, qty, price, taxRate, deliveryDate }] } */
+/** 订单变更：data { expectedVersion, reason, wholeDiscount, lines: [{ action: MODIFY | REMOVE | ADD, orderItemId, materialId, qty, price, taxRate, deliveryDate, clearDeliveryDate }] } */
 export const changeOrder = (kind, id, data) => request.post(`/scm/${kind}/order/${id}/change`, data)
 export const orderChanges = (kind, id) => request.get(`/scm/${kind}/order/${id}/changes`)

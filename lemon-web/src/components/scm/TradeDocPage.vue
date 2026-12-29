@@ -75,13 +75,14 @@
             </template>
           </a-table>
         </a-tab-pane>
-        <a-tab-pane key="draft" :tab="draftTotal ? $t('scm.trade.tabDraftsN', { n: draftTotal }) : $t('scm.trade.tabDrafts')">
+        <a-tab-pane key="draft" :tab="draftTotal === 0 ? $t('scm.trade.tabDrafts') : $t('scm.trade.tabDraftsN', { n: draftTotal ?? '—' })">
           <TradeDraftTable
             ref="draftTable"
             v-model:show-search="showSearch"
             :kind="kind"
             :query="query"
             @edit="(r) => tradeForm.openDraft(r)"
+            @refresh="loadDraftTotal"
             @changed="onDraftChanged"
           >
             <template #toolbar>
@@ -94,7 +95,7 @@
       </a-tabs>
     </a-card>
 
-    <TradeDocForm ref="tradeForm" :kind="kind" @success="onSaved" />
+    <TradeDocForm ref="tradeForm" :kind="kind" :latest-open="latestOpen" @success="onSaved" />
     <TradeDocDetail v-model:open="detailOpen" :kind="kind" :doc-id="detailId" />
   </div>
 </template>
@@ -114,6 +115,7 @@ import TradeDraftTable from './TradeDraftTable.vue'
 import { pageTrade, pageTradeDraft } from '@/api/scm/trade'
 import { useBizRules } from '@/composables/useBizRules'
 import { useColumns } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { useTable } from '@/composables/useTable'
@@ -173,7 +175,8 @@ const showSearch = ref(true)
 const emptyQuery = () => ({ docNo: undefined, orderNo: undefined, partnerId: undefined, warehouseId: undefined, range: undefined })
 const query = reactive(emptyQuery())
 const { list, loading, size, pagination, load, search, onTableChange, exportAll } = useTable((params) => pageTrade(props.kind, params), query, {
-  params: ({ range, ...rest }) => ({ ...rest, beginDate: range?.[0], endDate: range?.[1] })
+  params: ({ range, ...rest }) => ({ ...rest, beginDate: range?.[0], endDate: range?.[1] }),
+  onLoad: loadDraftTotal
 })
 
 // ---------------------------------------------------------------- 草稿
@@ -181,8 +184,15 @@ const { rules: bizRules } = useBizRules({ 'scm.tradeDoc.draft': false })
 const tab = ref(route.query.tab === 'draft' ? 'draft' : 'doc')
 const draftTable = ref()
 const draftTotal = ref(0)
-const showTabs = computed(() => bizRules['scm.tradeDoc.draft'] === true || draftTotal.value > 0 || tab.value === 'draft')
-const loadDraftTotal = async () => (draftTotal.value = (await pageTradeDraft(props.kind, { current: 1, size: 1 }).catch(() => ({ total: 0 }))).total)
+const showTabs = computed(() => bizRules['scm.tradeDoc.draft'] === true || draftTotal.value !== 0 || tab.value === 'draft')
+// 页签表示该类单据的全部草稿，不能因当前筛选没有命中而消失。计数未知时保留入口，两张表刷新都会重试。
+const latestDraftTotal = useLatest()
+async function loadDraftTotal() {
+  const isCurrent = latestDraftTotal.begin()
+  if (draftTotal.value !== 0) draftTotal.value = null
+  const res = await pageTradeDraft(props.kind, { current: 1, size: 1 }).catch(() => null)
+  if (isCurrent()) draftTotal.value = res?.total ?? null
+}
 const activeSearch = () => (tab.value === 'draft' ? draftTable.value?.search() : search())
 
 function onTab(key) {
@@ -190,16 +200,15 @@ function onTab(key) {
   key === 'draft' ? draftTable.value?.load() : load()
 }
 
-/** 表单保存后：审核的刷新单据列表，草稿刷新草稿列表和数量 */
+/** 只刷新当前页签，首次打开草稿时由子表挂载触发。 */
 function onSaved({ posted } = {}) {
-  posted ? load() : (tab.value = 'draft')
-  draftTable.value?.load()
-  loadDraftTotal()
+  if (!posted) tab.value = 'draft'
+  onTab(tab.value)
 }
 
 function onDraftChanged({ posted }) {
-  loadDraftTotal()
-  if (posted) load()
+  // 审核期间已切回单据页，补刷刚生成的单据。草稿表已自行刷新。
+  if (posted && tab.value === 'doc') load()
 }
 
 function resetQuery() {
@@ -208,8 +217,7 @@ function resetQuery() {
 }
 
 onMounted(() => {
-  load()
-  loadDraftTotal()
+  if (tab.value === 'doc') load()
   // 从应收应付等页面跳转过来时（?id=单据ID）直接打开单据详情
   const id = Number(route.query.id)
   if (id) {
@@ -219,9 +227,11 @@ onMounted(() => {
 })
 
 const tradeForm = ref()
+const latestOpen = useLatest()
 const detailOpen = ref(false)
 const detailId = ref()
 function openDetail(record) {
+  latestOpen.cancel()
   detailId.value = record.id
   detailOpen.value = true
 }

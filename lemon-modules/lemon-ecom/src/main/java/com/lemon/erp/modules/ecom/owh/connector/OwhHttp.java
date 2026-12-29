@@ -21,7 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -39,6 +39,7 @@ public final class OwhHttp {
     public static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
     private static final Pattern EPOCH = Pattern.compile("^\\d{10}(\\d{3})?$");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final List<String> TOTAL_FIELDS = List.of("total", "count", "totalCount", "total_count");
 
     private OwhHttp() {
     }
@@ -105,13 +106,65 @@ public final class OwhHttp {
         return MAPPER.createArrayNode();
     }
 
-    /** 列表查询的结果，用于判断「没有」：字段缺失、不是数组且没有给出总数 0 时含义不清，抛错而不是当成空 */
-    static JsonNode requireArray(JsonNode node, String provider, String... fields) {
-        JsonNode list = array(node, fields);
-        if (list.isEmpty() && !node.isArray() && Arrays.stream(fields).noneMatch(f -> node.get(f) != null && node.get(f).isArray())
-                && !"0".equals(first(node, "total", "count", "totalCount"))) {
+    /** 总数可能在响应外层，也可能随列表返回。多个字段同时出现时逐一核实。 */
+    static Integer total(JsonNode node, String provider, String refNo) {
+        Integer count = null;
+        for (String field : TOTAL_FIELDS) {
+            if (node == null || !node.hasNonNull(field)) {
+                continue;
+            }
+            String value = text(node, field);
+            try {
+                int n = Integer.parseInt(value);
+                if (n < 0 || count != null && count != n) {
+                    throw new BizException("ecom.error.owh.findIncomplete", provider, refNo);
+                }
+                count = n;
+            } catch (NumberFormatException ex) {
+                throw new BizException("ecom.error.owh.findIncomplete", provider, refNo);
+            }
+        }
+        return count;
+    }
+
+    static void checkTotal(JsonNode node, String provider, String refNo, int size) {
+        Integer count = total(node, provider, refNo);
+        if (count != null && count != size) {
+            throw new BizException("ecom.error.owh.findIncomplete", provider, refNo);
+        }
+    }
+
+    /** 仅显式数组或明确的总数零可判空，不能因先读到空数组而忽略另一非空列表。 */
+    static JsonNode requireArray(JsonNode node, String provider, String refNo, String... fields) {
+        if (node != null && node.isArray()) {
+            return node;
+        }
+        JsonNode list = null;
+        for (String field : fields) {
+            JsonNode value = node == null ? null : node.get(field);
+            if (value == null || value.isNull()) {
+                continue;
+            }
+            if (!value.isArray() || list != null && !list.equals(value)) {
+                throw new BizException("ecom.error.owh.findIncomplete", provider, refNo);
+            }
+            list = value;
+        }
+        if (list == null && !Integer.valueOf(0).equals(total(node, provider, refNo))) {
             throw new BizException("ecom.error.owh.badResponse", provider, abbreviate(String.valueOf(node)));
         }
+        return list == null ? MAPPER.createArrayNode() : list;
+    }
+
+    /** 仅查一页的查单接口。必须传入完整的成功响应，满页或任一层总数不符均无法确认。 */
+    static JsonNode requireCompletePage(JsonNode response, String provider, String refNo, int pageSize, String... fields) {
+        JsonNode node = response.get("data");
+        JsonNode list = requireArray(node, provider, refNo, fields);
+        if (list.size() >= pageSize) {
+            throw new BizException("ecom.error.owh.findIncomplete", provider, refNo);
+        }
+        checkTotal(response, provider, refNo, list.size());
+        checkTotal(node, provider, refNo, list.size());
         return list;
     }
 

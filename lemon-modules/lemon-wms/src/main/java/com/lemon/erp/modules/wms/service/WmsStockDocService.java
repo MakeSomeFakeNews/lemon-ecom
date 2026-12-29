@@ -142,6 +142,20 @@ public class WmsStockDocService {
         return doc;
     }
 
+    /** 业务单据与各行实际计价金额（绝对值，按请求顺序，不计价的行为空）。 */
+    public record CostedDoc(WmsStockDoc doc, List<BigDecimal> amounts) {
+    }
+
+    /** 购销单据保存即确认。行成本金额由来源单据在事务内提供，空值在锁定库存成本后按本单均价计价。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public CostedDoc createCosted(StockBizType kind, StockDocRequest req, String sourceNo, List<BigDecimal> amounts) {
+        if (kind == TRANSFER || amounts.size() != req.items().size()) {
+            throw new IllegalArgumentException("Invalid costed stock document");
+        }
+        WmsStockDoc doc = insert(kind, req, sourceNo);
+        return new CostedDoc(doc, doConfirm(kind, doc, DocStatus.DRAFT, amounts));
+    }
+
     private WmsStockDoc insert(StockBizType kind, StockDocRequest req, String sourceNo) {
         boolean manual = !generated(sourceNo, req);
         List<WmsStockDocItem> items = toItems(kind, req, manual);
@@ -253,6 +267,10 @@ public class WmsStockDocService {
     }
 
     private void doConfirm(StockBizType kind, WmsStockDoc doc, DocStatus from) {
+        doConfirm(kind, doc, from, null);
+    }
+
+    private List<BigDecimal> doConfirm(StockBizType kind, WmsStockDoc doc, DocStatus from, List<BigDecimal> amounts) {
         // 调拨不影响存货成本，只受结账限制
         if (kind == StockBizType.TRANSFER) {
             periodGuard.checkOpen(doc.getBizDate(), kind.getLabelKey());
@@ -275,7 +293,7 @@ public class WmsStockDocService {
         }
         List<StockChange> changes = StockDocRules.toChanges(kind, doc, items);
         // 在途调拨：确认时只调出
-        stockService.apply(kind, id, doc.getDocNo(), transit ? changes.stream().filter(c -> !c.increase()).toList() : changes);
+        return stockService.apply(kind, id, doc.getDocNo(), transit ? changes.stream().filter(c -> !c.increase()).toList() : changes, amounts);
     }
 
     /**

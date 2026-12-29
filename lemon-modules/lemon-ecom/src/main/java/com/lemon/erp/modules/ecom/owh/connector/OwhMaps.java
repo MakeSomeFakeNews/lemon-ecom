@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.owh.connector;
 
+import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.modules.ecom.owh.model.OwhFeeType;
 
 import java.util.Locale;
@@ -16,6 +17,21 @@ public final class OwhMaps {
     public static final int INVENTORY_MAX_PAGES = 2000;
 
     private OwhMaps() {
+    }
+
+    /** 创建回执可以只含服务商单号，但显式返回的参考号和仓码必须与请求一致。 */
+    static void verifyReceipt(OwhData.OutboundDraft draft, String refNo, String code) {
+        if (refNo != null && !refNo.equals(draft.refNo()) || code != null && !code.equals(draft.warehouseCode())) {
+            throw new BizException("ecom.error.owh.transferOriginMismatch", draft.refNo());
+        }
+    }
+
+    /** 一个参考号只能命中一张有效的服务商单。 */
+    static String uniqueOrder(String refNo, String previous, String orderNo) {
+        if (previous != null && !previous.equals(orderNo)) {
+            throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+        }
+        return orderNo;
     }
 
     /** 按费用名称 / 代码识别费用类型：仓租、运费、操作、入库，其余为其他 */

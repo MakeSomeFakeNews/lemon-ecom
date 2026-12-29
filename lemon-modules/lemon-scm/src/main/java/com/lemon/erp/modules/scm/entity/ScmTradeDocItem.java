@@ -2,6 +2,7 @@ package com.lemon.erp.modules.scm.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.lemon.erp.common.base.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -49,8 +50,15 @@ public class ScmTradeDocItem extends BaseEntity {
     /** 本行分摊的整单优惠（本位币，含税）：优惠前金额 = 价税合计 + 本项 */
     private BigDecimal discountShare;
 
+    /** 按订单行折算后分配的不含税优惠。旧单为空，仍按原行单独折算。 */
+    private BigDecimal discountShareNet;
+
     /** 本行分摊的采购运费（本位币），计入存货成本 */
     private BigDecimal freightShare;
+
+    /** 销售出库、退货对应的实际库存流水成本金额（绝对值），仅供成本报表使用。 */
+    @JsonIgnore
+    private BigDecimal stockCostAmount;
 
     /** 序列号，逗号分隔 */
     private String serialNos;

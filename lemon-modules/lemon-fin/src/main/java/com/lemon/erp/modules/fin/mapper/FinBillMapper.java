@@ -50,14 +50,14 @@ public interface FinBillMapper extends BaseMapper<FinBill> {
     /** 发票勾稽：累加已开票 / 已收票金额，累计不超过单据金额；返回 0 表示超出 */
     int addInvoiced(@Param("id") Long id, @Param("amount") BigDecimal amount);
 
+    /** 订单关闭尾差调整的不含税金额（本位币）按物料分类汇总：[{category, net}]，合计等于调整单的不含税金额 */
+    List<Map<String, Object>> selectOrderAdjustByCategory(@Param("orderId") Long orderId, @Param("amountFc") BigDecimal amountFc);
+
     /**
      * 来源出入库单按物料分类汇总的不含税金额、税额（生成应付 / 应收凭证）
      *
      * @return [{category, net, tax}]
      */
-    /** 订单关闭尾差调整的不含税金额（本位币）按物料分类汇总：[{category, net}]，合计等于调整单的不含税金额 */
-    List<Map<String, Object>> selectOrderAdjustByCategory(@Param("orderId") Long orderId);
-
     List<Map<String, Object>> selectSourceByCategory(@Param("tradeDocId") Long tradeDocId);
 
     /** 采购入库单分摊的运费按物料分类汇总：[{category, net}] */

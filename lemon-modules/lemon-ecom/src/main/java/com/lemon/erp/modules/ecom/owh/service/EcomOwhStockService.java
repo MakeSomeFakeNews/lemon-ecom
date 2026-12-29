@@ -188,15 +188,7 @@ public class EcomOwhStockService {
     public AdjustResult adjust(AdjustRequest req) {
         Map<Long, AdjustLine> confirmed = req.lines().stream().collect(Collectors.toMap(AdjustLine::id, l -> l, (a, b) -> a));
         stockMapper.lockByIds(confirmed.keySet().stream().sorted().toList());
-        List<EcomOwhStock> rows = stockMapper.selectWithErp(confirmed.keySet());
-        String changed = rows.stream().filter(r -> {
-            AdjustLine l = confirmed.get(r.getId());
-            return !Objects.equals(l.warehouseId(), r.getWarehouseId()) || !Objects.equals(l.materialId(), r.getMaterialId())
-                    || l.diffQty().compareTo(Decimals.nz(r.getDiffQty())) != 0;
-        }).map(EcomOwhStock::getSku).limit(5).collect(Collectors.joining(", "));
-        if (!changed.isEmpty() || rows.size() != confirmed.size()) {
-            throw new BizException("ecom.error.owh.diffChanged", changed);
-        }
+        List<EcomOwhStock> rows = checkedRows(confirmed, false);
         LocalDate date = req.bizDate() == null ? LocalDate.now() : req.bizDate();
         String sourceNo = "OWH-" + LocalDateTime.now().format(SOURCE_TS);
         Map<Long, List<StockDocItemRequest>> ins = new LinkedHashMap<>();
@@ -236,6 +228,24 @@ public class EcomOwhStockService {
                     remark, e.getValue(), null, "OTHER"), sourceNo);
             outNos.add(doc.getDocNo());
         }
+        // 锁定的是海外仓快照，普通 ERP 出入库不会取得这把锁。按差额写入后在同一事务内核对最终账面。
+        // 若读取差额后已有其他库存变动，抛错撤销本次所有调整单、库存和成本流水。
+        checkedRows(confirmed, true);
         return new AdjustResult(inNos.isEmpty() ? null : String.join(",", inNos), outNos.isEmpty() ? null : String.join(",", outNos), lines);
+    }
+
+    /** 入账前比对用户确认的差额，入账后已映射行的差额必须为零。 */
+    private List<EcomOwhStock> checkedRows(Map<Long, AdjustLine> confirmed, boolean posted) {
+        List<EcomOwhStock> rows = stockMapper.selectWithErp(confirmed.keySet());
+        List<String> changed = rows.stream().filter(r -> {
+            AdjustLine line = confirmed.get(r.getId());
+            BigDecimal expected = posted && r.getMaterialId() != null ? BigDecimal.ZERO : line.diffQty();
+            return !Objects.equals(line.warehouseId(), r.getWarehouseId()) || !Objects.equals(line.materialId(), r.getMaterialId())
+                    || expected.compareTo(Decimals.nz(r.getDiffQty())) != 0;
+        }).map(EcomOwhStock::getSku).limit(5).toList();
+        if (!changed.isEmpty() || rows.size() != confirmed.size()) {
+            throw new BizException("ecom.error.owh.diffChanged", String.join(", ", changed));
+        }
+        return rows;
     }
 }

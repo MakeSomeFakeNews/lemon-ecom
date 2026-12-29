@@ -216,6 +216,7 @@ export default {
     ratio: '换算率',
     barcode: '条码',
     unitPlaceholder: '如：箱',
+    confirmClear: '确定删除「{name}」的全部辅助单位和包装条码？',
     inputUnit: '请填写单位',
     inputRatio: '请填写换算率',
     sameAsBase: '不能与基本单位相同',

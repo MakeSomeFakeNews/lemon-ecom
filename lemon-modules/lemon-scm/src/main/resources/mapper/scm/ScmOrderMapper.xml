@@ -67,8 +67,13 @@
         ORDER BY o.id DESC
     </select>
 
-    <select id="selectStatusForUpdate" resultType="java.lang.String">
-        SELECT status FROM scm_order WHERE id = #{id} FOR UPDATE
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.scm.entity.ScmOrder">
+        SELECT * FROM scm_order WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectPendingChangeForUpdate" resultType="long">
+        SELECT id FROM scm_order_change
+        WHERE order_id = #{id} AND status = 'APPROVING' LIMIT 1 FOR UPDATE
     </select>
 
     <update id="unapprove">
@@ -79,7 +84,7 @@
     </update>
 
     <select id="selectOpenSalesAmount" resultType="java.math.BigDecimal">
-        SELECT COALESCE(SUM(i.price * o.exchange_rate * GREATEST(i.qty - i.done_qty + i.replenish_qty, 0)), 0)
+        SELECT COALESCE(SUM(GREATEST(i.amount - i.done_amount, 0) * o.exchange_rate), 0)
         FROM scm_order o
         JOIN scm_order_item i ON i.order_id = o.id
         WHERE o.kind = 'SALES' AND o.partner_id = #{customerId} AND o.id &lt;&gt; #{excludeId}

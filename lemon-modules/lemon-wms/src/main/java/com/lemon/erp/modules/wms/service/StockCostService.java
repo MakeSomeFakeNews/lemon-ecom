@@ -1,6 +1,9 @@
 package com.lemon.erp.modules.wms.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.lemon.erp.common.util.Allocations;
+import com.lemon.erp.common.util.Decimals;
+import com.lemon.erp.modules.wms.dto.StockDocBalance;
 import com.lemon.erp.modules.wms.dto.StockFlowView;
 import com.lemon.erp.modules.wms.entity.WmsMaterial;
 import com.lemon.erp.modules.wms.entity.WmsMaterialCost;
@@ -25,6 +28,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -38,8 +42,8 @@ import java.util.stream.Collectors;
  * 实时库存成本（移动加权平均，按物料、全公司不分仓库）：在 {@link StockService#apply} 的事务中，
  * 按物料 ID 顺序加行锁后随库存变动更新，并给每条流水计价。供应商寄售仓的库存属于供应商，不计价。
  * <ul>
- *   <li>入库按 {@link StockChange#unitCost()} 计价（采购入库的不含税单价、其他入库填写的成本价、销售退货的原出库成本等），没有时按当前均价</li>
- *   <li>出库按当前均价（采购退货按退货单价）；调拨（含在途）不改变数量和均价，在途调拨收货按调出时的成本计价；盘盈按填写的成本价（为空按当前均价），盘亏按当前均价</li>
+ *   <li>购销单有来源成本金额时直接计价；其他入库按 {@link StockChange#unitCost()} 计价，没有时按当前均价</li>
+ *   <li>出库按当前均价（采购退货按退货不含税金额）；调拨（含在途）不改变数量和均价，在途调拨收货按调出时的成本计价；盘盈按填写的成本价（为空按当前均价），盘亏按当前均价</li>
  *   <li>物料还没有成本记录时初始化：数量 = 当前计价的库存合计，单价 = 参考成本价</li>
  * </ul>
  * 财务月末的成本核算（fin 模块）另行按物料的计价方法计算，用于记账，不使用这里的结果。
@@ -70,10 +74,12 @@ public class StockCostService {
     /**
      * 给库存变动计价并更新物料成本，必须在库存变动之前调用（初始化取的是变动前的库存）
      *
+     * @param amounts 购销单按行传入的实际金额，同物料为空时统一按均价；其他单据不传列表
      * @return 与 changes 一一对应的计价
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public List<Priced> price(StockBizType bizType, List<StockChange> changes, Map<Long, WmsMaterial> materials) {
+    public List<Priced> price(StockBizType bizType, List<StockChange> changes, Map<Long, WmsMaterial> materials,
+                              List<BigDecimal> amounts) {
         Set<Long> unvalued = unvaluedWarehouses(changes.stream().map(StockChange::warehouseId).collect(Collectors.toSet()));
         List<Priced> result = new ArrayList<>(changes.size());
         Set<Long> materialIds = changes.stream().filter(c -> !unvalued.contains(c.warehouseId()))
@@ -85,6 +91,9 @@ public class StockCostService {
         Map<Long, WmsMaterialCost> rows = lock(materialIds, materials);
         Map<Long, MovingAverage.State> states = new HashMap<>();
         rows.forEach((id, r) -> states.put(id, new MovingAverage.State(r.getQty(), r.getAmount(), r.getUnitCost())));
+        if (amounts != null) {
+            return priceTrade(changes, amounts, materials, unvalued, rows, states);
+        }
         Set<Long> changed = new HashSet<>();
         for (StockChange c : changes) {
             if (unvalued.contains(c.warehouseId())) {
@@ -115,6 +124,52 @@ public class StockCostService {
             costMapper.updateCost(rows.get(id).getId(), s.qty(), s.amount(), s.unitCost());
         }
         return result;
+    }
+
+    /**
+     * 同一购销单同一物料只变动一次成本余额，避免按库位、批次拆行后，每行舍入和重算均价产生额外尾差。
+     * 采购和有来源的销售退货传实际行金额。销售出库、无来源的销售退货按库存金额与数量的比值一次计价。
+     */
+    private List<Priced> priceTrade(List<StockChange> changes, List<BigDecimal> amounts, Map<Long, WmsMaterial> materials,
+                                    Set<Long> unvalued, Map<Long, WmsMaterialCost> rows, Map<Long, MovingAverage.State> states) {
+        Map<Long, List<Integer>> groups = new HashMap<>();
+        for (int i = 0; i < changes.size(); i++) {
+            StockChange c = changes.get(i);
+            if (!unvalued.contains(c.warehouseId())) {
+                groups.computeIfAbsent(c.materialId(), k -> new ArrayList<>()).add(i);
+            }
+        }
+        List<Priced> result = new ArrayList<>(Collections.nCopies(changes.size(), Priced.NONE));
+        groups.forEach((id, indices) -> {
+            MovingAverage.State state = states.get(id);
+            BigDecimal qty = Decimals.sum(indices, i -> changes.get(i).qty());
+            List<BigDecimal> costs = indices.stream().map(amounts::get).toList();
+            boolean average = costs.get(0) == null;
+            if (costs.stream().anyMatch(c -> (c == null) != average || c != null && c.signum() < 0)) {
+                throw new IllegalArgumentException("Inconsistent stock costs for material " + id);
+            }
+            BigDecimal amount = average ? null : costs.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            WmsMaterial m = materials.get(id);
+            MovingAverage.Result r = MovingAverage.applyAmount(state, qty, amount, m == null ? null : m.getRefCost());
+            MovingAverage.State next = r.next();
+            costMapper.updateCost(rows.get(id).getId(), next.qty(), next.amount(), next.unitCost());
+            // 采购退货可能受库存金额上限或清仓限制，始终以实际转出的金额分配流水。
+            List<BigDecimal> weights = amount != null && amount.signum() > 0 ? costs
+                    : indices.stream().map(i -> changes.get(i).qty().abs()).toList();
+            List<BigDecimal> shares = Allocations.allocate(r.amount(), weights, 2);
+            for (int j = 0; j < indices.size(); j++) {
+                int index = indices.get(j);
+                BigDecimal price = shares.get(j).divide(changes.get(index).qty(), MovingAverage.PRICE_SCALE, RoundingMode.HALF_UP);
+                result.set(index, new Priced(price, shares.get(j)));
+            }
+        });
+        return result;
+    }
+
+    /** 退货时在来源订单锁内当前读。 */
+    public Map<Long, StockDocBalance> docBalances(Collection<Long> docIds) {
+        return docIds.isEmpty() ? Map.of() : flowMapper.selectDocBalances(docIds).stream()
+                .collect(Collectors.toMap(StockDocBalance::materialId, Function.identity()));
     }
 
     /**
@@ -187,7 +242,7 @@ public class StockCostService {
 
     /**
      * 给已确认单据的物料追加成本（委外件收货追加核销的子件成本，委外件退货冲回），在同一事务中更新物料的实时成本、
-     * 该单据该物料流水的成本单价和金额（按数量分摊，最后一条取尾差）以及单据明细的成本单价。
+     * 该单据该物料流水的成本单价和金额以及单据明细的成本单价。入库冲减按各行可冲回的成本分配。
      * 库存金额不会被减成负数：超出部分不追加；物料已没有库存时不追加
      *
      * @param extra 物料 ID → 追加的成本金额，与库存金额同向（入库单为正数增加，出库单为负数表示多转出）
@@ -215,6 +270,13 @@ public class StockCostService {
                 continue;
             }
             BigDecimal delta = extra.get(id).setScale(2, RoundingMode.HALF_UP).max(row.getAmount().negate());
+            List<StockFlowView> list = flows.get(id);
+            boolean reduceInbound = kind == StockBizType.IN && delta.signum() < 0;
+            List<BigDecimal> weights = list.stream().map(f -> reduceInbound
+                    ? f.getCostAmount().max(BigDecimal.ZERO) : f.getQty().abs()).toList();
+            if (reduceInbound) {
+                delta = delta.max(weights.stream().reduce(BigDecimal.ZERO, BigDecimal::add).negate());
+            }
             if (delta.signum() == 0) {
                 continue;
             }
@@ -222,16 +284,12 @@ public class StockCostService {
             BigDecimal amount = row.getAmount().add(delta);
             costMapper.updateCost(row.getId(), row.getQty(), amount,
                     amount.divide(row.getQty(), MovingAverage.PRICE_SCALE, RoundingMode.HALF_UP));
-            List<StockFlowView> list = flows.get(id);
-            BigDecimal totalQty = list.stream().map(f -> f.getQty().abs()).reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal rest = delta;
+            List<BigDecimal> shares = Allocations.allocate(delta, weights, 2);
             BigDecimal docQty = BigDecimal.ZERO;
             BigDecimal docAmount = BigDecimal.ZERO;
             for (int i = 0; i < list.size(); i++) {
                 StockFlowView f = list.get(i);
-                BigDecimal share = i == list.size() - 1 ? rest
-                        : delta.multiply(f.getQty().abs()).divide(totalQty, 2, RoundingMode.HALF_UP);
-                rest = rest.subtract(share);
+                BigDecimal share = shares.get(i);
                 // 流水金额与数量同号：入库流水加上追加额，出库流水（负数）加上负的追加额
                 BigDecimal flowAmount = f.getCostAmount().add(share);
                 flowMapper.updateFlowCost(f.getId(), flowAmount.divide(f.getQty(), MovingAverage.PRICE_SCALE, RoundingMode.HALF_UP),

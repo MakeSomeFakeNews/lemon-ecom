@@ -47,6 +47,22 @@
         GROUP BY material_id
     </select>
 
+    <select id="selectDocBalances" resultType="com.lemon.erp.modules.wms.dto.StockDocBalance" flushCache="true">
+        SELECT f.material_id,
+               SUM(CASE WHEN f.qty &lt; 0 THEN -f.qty ELSE 0 END) AS out_qty,
+               SUM(CASE WHEN f.qty &lt; 0 THEN -f.cost_amount ELSE 0 END) AS out_amount,
+               SUM(CASE WHEN f.qty &gt; 0 THEN f.qty ELSE 0 END) AS in_qty,
+               SUM(CASE WHEN f.qty &gt; 0 THEN f.cost_amount ELSE 0 END) AS in_amount
+        FROM (
+            SELECT material_id, qty, cost_amount
+            FROM wms_stock_flow
+            WHERE biz_type IN ('IN', 'OUT') AND cost_amount IS NOT NULL
+              AND doc_id IN <foreach collection="docIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            FOR UPDATE
+        ) f
+        GROUP BY f.material_id
+    </select>
+
     <!-- 按来源单号汇总某类出入库单各物料的成本金额、数量（委外发料、委外收回按委外订单号） -->
     <select id="selectSourceCosts" resultType="java.util.Map">
         SELECT f.material_id AS "materialId", SUM(f.qty) AS "qty", SUM(f.cost_amount) AS "amount"

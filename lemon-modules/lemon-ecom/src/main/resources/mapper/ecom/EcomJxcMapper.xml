@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <!-- 进销存报表：实时汇总业务表（只读）。金额为本位币，销售额 / 进货额为不含税（价税合计 - 税额），退货按负数计入净额；
-     销售成本取实时库存成本：数量 × 该单据仓库出入库的实际成本单价（库存流水上的移动加权平均成本，销售出库按出库时的均价、
-     销售退货按原出库成本）；没有成本的历史单据取单据所在期间的成本核算单价，再没有取物料的参考成本价。
+     销售成本取各行实际出入库金额。没有记录行金额的历史单据按该单据、物料的实际流水均价计算，
+     没有计价流水时取单据所在期间的成本核算单价，再没有取物料的参考成本价。
      财务「毛利分析」仍按月末成本核算的单价（用于记账），两者可能不同。
      明细行的仓库为空时取单据表头的仓库。数据权限（scm_trade_doc 的制单人部门 + 制单人）由 Service 启用 -->
 <mapper namespace="com.lemon.erp.modules.ecom.mapper.EcomJxcMapper">
@@ -47,14 +47,16 @@
         WHERE sd.source_id = d.id AND sd.kind = <choose><when test="sales">'AR'</when><otherwise>'AP'</otherwise></choose>
           AND sd.discount_amount &lt;&gt; 0 AND sd.amount &lt;&gt; 0)</sql>
 
-    <!-- 本行分摊的整单优惠（不含税）：含税的分摊额按行税率折算、每行舍入到分（issue #93），各层合计都由行累加、彼此一致；货款（优惠前，不含税）= 不含税金额 + 本项 -->
-    <sql id="lineDiscount">ROUND(i.discount_share * 100 / (100 + i.tax_rate), 2)</sql>
+    <!-- 新单取过账时分配的不含税优惠，旧单沿用原逐行折算口径。货款（优惠前，不含税）= 不含税金额 + 本项 -->
+    <sql id="lineDiscount">COALESCE(i.discount_share_net, ROUND(i.discount_share * 100 / (100 + i.tax_rate), 2))</sql>
     <sql id="lineGoods">(i.amount - i.tax_amount + <include refid="lineDiscount"/>)</sql>
 
-    <!-- 销售成本单价：实时出库成本 → 期间核算单价 → 参考成本价 -->
-    <sql id="saleUnitCost">COALESCE(<include refid="fcAmount"><property name="material" value="i.material_id"/></include>
-        / NULLIF(<include refid="fcQty"><property name="material" value="i.material_id"/></include>, 0), mc.unit_cost, m.ref_cost, 0)</sql>
-    <sql id="costMissing"><include refid="fcAmount"><property name="material" value="i.material_id"/></include> IS NULL AND mc.unit_cost IS NULL</sql>
+    <!-- 销售成本：优先采用已分到本行的实际流水金额，避免拆行或大数量时再按均价乘回。 -->
+    <sql id="saleCost">COALESCE(i.stock_cost_amount,
+        i.qty * <include refid="fcAmount"><property name="material" value="i.material_id"/></include>
+        / NULLIF(<include refid="fcQty"><property name="material" value="i.material_id"/></include>, 0),
+        i.qty * COALESCE(mc.unit_cost, m.ref_cost, 0))</sql>
+    <sql id="costMissing">i.stock_cost_amount IS NULL AND <include refid="fcAmount"><property name="material" value="i.material_id"/></include> IS NULL AND mc.unit_cost IS NULL</sql>
 
     <sql id="tradeFrom">
         FROM scm_trade_doc_item i
@@ -107,7 +109,7 @@
         SUM(<include refid="sign"/> * i.amount) AS "taxedAmount",
         <choose>
             <when test="sales">
-                SUM(<include refid="sign"/> * i.qty * <include refid="saleUnitCost"/>) AS "cost",
+                SUM(<include refid="sign"/> * <include refid="saleCost"/>) AS "cost",
                 SUM(CASE WHEN <include refid="costMissing"/> THEN 1 ELSE 0 END) AS "missingCost",
                 SUM(COALESCE(<include refid="badDebtAmount"/>, 0) * <include refid="docShare"/>) AS "badDebt",
                 SUM(<include refid="freightAmount"/> * <include refid="docShare"/>) AS "freight",
@@ -175,7 +177,7 @@
                <include refid="sign"/> * <include refid="lineDiscount"/> AS "discount",
                <include refid="sign"/> * i.discount_share AS "discountTaxed",
                <if test="sales">
-                   <include refid="sign"/> * i.qty * <include refid="saleUnitCost"/> AS "cost",
+                   <include refid="sign"/> * <include refid="saleCost"/> AS "cost",
                    CASE WHEN <include refid="costMissing"/> THEN 0 ELSE 1 END AS "costed",
                    COALESCE(<include refid="badDebtAmount"/>, 0) * <include refid="docShare"/> AS "badDebt",
                    <include refid="freightAmount"/> * <include refid="docShare"/> AS "freight",
@@ -210,7 +212,7 @@
                SUM(<include refid="sign"/> * <include refid="lineDiscount"/>) AS "discount",
                SUM(COALESCE(<include refid="settleDiscountAmount"/>, 0) * <include refid="docShare"/>) AS "settleDiscount"
                <if test="sales">,
-                   SUM(<include refid="sign"/> * i.qty * <include refid="saleUnitCost"/>) AS "cost",
+                   SUM(<include refid="sign"/> * <include refid="saleCost"/>) AS "cost",
                    SUM(CASE WHEN <include refid="costMissing"/> THEN 1 ELSE 0 END) AS "missingCost",
                    SUM(COALESCE(<include refid="badDebtAmount"/>, 0) * <include refid="docShare"/>) AS "badDebt",
                    SUM(<include refid="freightAmount"/> * <include refid="docShare"/>) AS "freight"
@@ -256,7 +258,8 @@
 
     <!-- 物料的最新单位成本：实时移动加权均价（wms_material_cost），没有时取最近一期成本核算的单价，再没有取参考成本价 -->
     <sql id="latestCost">
-        COALESCE((SELECT rc.unit_cost FROM wms_material_cost rc WHERE rc.material_id = m.id),
+        COALESCE((SELECT CASE WHEN rc.qty &gt; 0 THEN CAST(rc.amount AS DECIMAL(36, 18)) / rc.qty ELSE rc.unit_cost END
+                  FROM wms_material_cost rc WHERE rc.material_id = m.id),
                  (SELECT lc.unit_cost FROM fin_material_cost lc
                   WHERE lc.material_id = m.id AND lc.unit_cost &gt; 0
                   ORDER BY lc.period DESC LIMIT 1), m.ref_cost, 0)
@@ -367,11 +370,10 @@
         SELECT i.material_id,
                SUM(CASE WHEN d.kind = 'SALES_OUT' THEN i.qty ELSE -i.qty END) AS qty,
                SUM(CASE WHEN d.kind = 'SALES_OUT' THEN 1 ELSE -1 END * (i.amount - i.tax_amount)) AS amount,
-               SUM(CASE WHEN d.kind = 'SALES_OUT' THEN 1 ELSE -1 END * i.qty * COALESCE(<include refid="fcAmount"><property name="material" value="i.material_id"/></include>
-                   / NULLIF(<include refid="fcQty"><property name="material" value="i.material_id"/></include>, 0), mc.unit_cost, sm.ref_cost, 0)) AS cost
+               SUM(CASE WHEN d.kind = 'SALES_OUT' THEN 1 ELSE -1 END * <include refid="saleCost"/>) AS cost
         FROM scm_trade_doc_item i
         JOIN scm_trade_doc d ON d.id = i.doc_id
-        JOIN wms_material sm ON sm.id = i.material_id
+        JOIN wms_material m ON m.id = i.material_id
         LEFT JOIN fin_material_cost mc ON mc.material_id = i.material_id AND mc.period = YEAR(d.biz_date) * 100 + MONTH(d.biz_date)
         WHERE d.kind IN ('SALES_OUT', 'SALES_RETURN') AND d.biz_date &gt;= #{q.begin} AND d.biz_date &lt;= #{q.end}
         <if test="q.warehouseId != null">AND COALESCE(i.warehouse_id, d.warehouse_id) = #{q.warehouseId}</if>

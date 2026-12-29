@@ -40,6 +40,9 @@ export default {
   },
   formDrawer: {
     shortcut: '{key} + Enter 保存',
+    savingTitle: '正在提交，确定关闭吗？',
+    savingContent: '关闭不会取消已发送的请求。请等待处理结果，避免重复提交。',
+    editPending: '这条记录正在保存。请等保存结束后刷新列表，再打开编辑。',
     discardContent: '关闭后，本次填写的内容将会丢失。'
   },
   record: {

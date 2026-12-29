@@ -40,6 +40,9 @@ export default {
   },
   formDrawer: {
     shortcut: '{key} + Enter to save',
+    savingTitle: 'Close while saving?',
+    savingContent: 'Closing will not cancel the request. Wait for the result before submitting again.',
+    editPending: 'This record is still being saved. Wait for the result, then refresh the list before editing it again.',
     discardContent: 'What you have entered will be lost after closing.'
   },
   record: {

@@ -13,6 +13,10 @@
     :scroll="{ x: scrollX, y: '100%' }"
     @change="onTableChange"
   >
+    <template v-if="loadFailed" #emptyText>
+      {{ $t('common.table.loadFailed') }}
+      <a-button type="link" @click="load">{{ $t('common.action.refresh') }}</a-button>
+    </template>
     <template #bodyCell="{ column, record }">
       <template v-if="column.key === 'docNo'">
         <a v-if="canEdit" @click="emit('edit', record)">{{ record.docNo }}</a>
@@ -69,7 +73,7 @@ const props = defineProps({
   /** 查询条件（与单据列表共用）：docNo、orderNo、partnerId、warehouseId、range */
   query: { type: Object, required: true }
 })
-const emit = defineEmits(['edit', 'changed'])
+const emit = defineEmits(['edit', 'changed', 'refresh'])
 const showSearch = defineModel('showSearch', { type: Boolean, default: true })
 const { t } = useI18n()
 const userStore = useUserStore()
@@ -90,27 +94,35 @@ const columns = [
 ]
 const { checked, visibleColumns, scrollX } = useColumns(columns, `scm-${props.kind}-draft`)
 
-const { list, loading, size, pagination, load, search, onTableChange } = useTable((params) => pageTradeDraft(props.kind, params), props.query, {
-  params: ({ range, ...rest }) => ({ ...rest, beginDate: range?.[0], endDate: range?.[1] })
+const { list, loading, loadFailed, size, pagination, load, search, onTableChange } = useTable((params) => pageTradeDraft(props.kind, params), props.query, {
+  params: ({ range, ...rest }) => ({ ...rest, beginDate: range?.[0], endDate: range?.[1] }),
+  clearOnError: true,
+  onLoad: () => emit('refresh')
 })
 
-const post = useAction((r) => postTradeDraft(props.kind, r.id), {
-  confirm: (r) => ({ title: t('scm.trade.postConfirm', { no: r.docNo }), content: t('scm.trade.postConfirmContent', { kind: conf.label }) }),
-  successKey: () => t('scm.trade.kindSuccess', { kind: conf.label }),
-  reload: () => {
-    load()
-    emit('changed', { posted: true })
-  }
-})
+function draftAction(api, confirm, posted) {
+  return useAction(async (r) => {
+    // 确认框可能跨过一次刷新，旧行即使 ID 相同也已失效。
+    if (loading.value || !list.value.includes(r)) return false
+    await api(props.kind, r.id)
+    return true
+  }, {
+    confirm,
+    successKey: (ok) => ok && (posted ? t('scm.trade.kindSuccess', { kind: conf.label }) : t('common.msg.deleteSuccess')),
+    reload: (ok) => {
+      if (!ok) return
+      load()
+      emit('changed', { posted })
+    }
+  })
+}
 
-const remove = useAction((r) => delTradeDraft(props.kind, r.id), {
-  confirm: (r) => ({ title: t('scm.trade.deleteDraftConfirm', { no: r.docNo }), okType: 'danger' }),
-  successKey: 'common.msg.deleteSuccess',
-  reload: () => {
-    load()
-    emit('changed', { posted: false })
-  }
-})
+const post = draftAction(postTradeDraft, (r) => ({
+  title: t('scm.trade.postConfirm', { no: r.docNo }), content: t('scm.trade.postConfirmContent', { kind: conf.label })
+}), true)
+const remove = draftAction(delTradeDraft, (r) => ({
+  title: t('scm.trade.deleteDraftConfirm', { no: r.docNo }), okType: 'danger'
+}), false)
 
 onMounted(load)
 

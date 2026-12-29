@@ -83,7 +83,7 @@ public class ScmOrder extends BaseEntity {
     /** 发票类型（业务字典 scm_invoice_kind，可空）：明细未填写税率时取它的税率，出入库单显示订单的发票类型 */
     private String invoiceKind;
 
-    /** 关闭时的尾差调整合计（订单币种）：部分出入库的行按 行金额 × 已出入库数量 / 订单数量 调整，生成应收 / 应付调整单 */
+    /** 关闭时的尾差调整合计（订单币种）：部分完成的行按各计价段净额结算，生成应收 / 应付调整单 */
     private BigDecimal closeAdjust;
 
     /** 外部单号（电商 / 门店订单导入） */
@@ -91,7 +91,7 @@ public class ScmOrder extends BaseEntity {
 
     private String remark;
 
-    /** 版本：每次变更单生效后加 1 */
+    /** 保存草稿修改或变更单生效时加 1 */
     private Integer version;
 
     /** 币种，单价、金额按此币种 */

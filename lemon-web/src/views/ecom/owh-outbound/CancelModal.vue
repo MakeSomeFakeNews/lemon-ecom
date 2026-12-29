@@ -39,8 +39,9 @@ const late = ref(false)
 const unconfirmed = computed(() => record.value?.unconfirmed === 1)
 
 function open(r, voidLate = false) {
+  if (saving.value) return
   late.value = voidLate
-  record.value = r
+  record.value = { ...r }
   reason.value = ''
   cancelPackage.value = false
   confirmedAbsent.value = false
@@ -48,10 +49,11 @@ function open(r, voidLate = false) {
 }
 
 async function submit() {
+  if (saving.value) return
   saving.value = true
   try {
     if (late.value) {
-      const done = await voidLateOwhOutbound(record.value.id, confirmedAbsent.value)
+      const done = await voidLateOwhOutbound(record.value.id, confirmedAbsent.value, record.value.lateOrderNo)
       message.success(done ? t('ecomOwh.cancel.lateDone') : t('ecomOwh.cancel.intercepting'))
       visible.value = false
       emit('done')
@@ -60,11 +62,18 @@ async function submit() {
     const st = await cancelOwhOutbound(record.value.id, {
       reason: reason.value || null,
       cancelPackage: cancelPackage.value,
-      confirmedAbsent: confirmedAbsent.value
+      confirmedAbsent: confirmedAbsent.value,
+      expectedPushCount: record.value.pushCount
     })
     message.success(st === OwhOutboundStatus.INTERCEPTING ? t('ecomOwh.cancel.intercepting') : t('ecomOwh.cancel.cancelled'))
     visible.value = false
     emit('done')
+  } catch (error) {
+    if (late.value || confirmedAbsent.value) {
+      visible.value = false
+      emit('done')
+    }
+    throw error
   } finally {
     saving.value = false
   }

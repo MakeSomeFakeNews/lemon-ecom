@@ -56,6 +56,41 @@ public class EcomTokenLock {
         }
     }
 
+    /** 一次性业务请求不排队。占用失败直接返回，避免用户确认的操作在等待期间失效。 */
+    public Lease claimOnce(String key, String busyMessage) {
+        String owner = UUID.randomUUID().toString();
+        if (!tryAcquire(key, owner)) {
+            throw new BizException(busyMessage);
+        }
+        return new Lease(key, owner);
+    }
+
+    public final class Lease implements AutoCloseable {
+        private final String key;
+        private String owner;
+
+        private Lease(String key, String owner) {
+            this.key = key;
+            this.owner = owner;
+        }
+
+        /** 每次只允许当前有效的占用者续期。更换标识使同一秒内的连续续期仍有明确的更新行数。 */
+        public boolean renew(int seconds) {
+            String next = UUID.randomUUID().toString();
+            if (!Integer.valueOf(1).equals(tx.execute(s -> mapper.renew(key, owner, next, seconds)))) {
+                return false;
+            }
+            owner = next;
+            return true;
+        }
+
+        @Override
+        public void close() {
+            // 与长期复用的账号锁不同，订单键处理完即删除。超时后不能误删接管者的锁。
+            tx.executeWithoutResult(s -> mapper.deleteOwned(key, owner));
+        }
+    }
+
     private boolean tryAcquire(String key, String owner) {
         return attempt(() -> mapper.acquire(key, owner, LEASE_SECONDS)) || attempt(() -> mapper.insert(key, owner, LEASE_SECONDS));
     }

@@ -30,6 +30,15 @@
             <text>{{ t('trade.form.pick') }}</text>
           </view>
         </view>
+        <view v-if="scanIssues.length" class="td-scan__tip td-scan__tip--fail">
+          <view class="td-scan__text">
+            <view>{{ t('wms.common.scanPending', { n: scanIssues.length }) }}</view>
+            <view v-if="scanIssues[0].name">{{ t('wms.common.scanOriginal', { name: scanIssues[0].name }) }}</view>
+            <view>{{ scanIssues[0].text }}</view>
+          </view>
+          <text v-if="scanIssues[0].choices" class="td-scan__action" @click="chooseScan(scanIssues[0])">{{ t('trade.form.pick') }}</text>
+          <text class="td-scan__action" @click="skipScan">{{ t('wms.common.scanSkip') }}</text>
+        </view>
         <view v-if="tip.text" class="td-scan__tip" :class="{ 'td-scan__tip--fail': !tip.ok }">
           <l-icon :name="tip.ok ? 'circle-check' : 'circle-alert'" :size="32" :color="tip.ok ? '#0b7d4f' : '#c62f34'" />
           <text class="td-scan__text">{{ tip.text }}</text>
@@ -53,12 +62,12 @@
           :warehouses="warehouses"
           :warehouse-id="rowWarehouse(row)"
           :promo-line="promoLine(row)"
-          @activate="activeRow = row"
+          @activate="activateRow(row)"
           @remove="removeRow(row)"
           @remove-serial="(s) => removeSerial(row, s)"
           @reference="openReference(row)"
           @changed="fillPrices([row])"
-          @warehouse="reloadSlots(row)"
+          @warehouse="changeRowWarehouse(row)"
         />
         <!-- 买赠赠品：按促销预览自动带出，可选仓库、库位批次；明细可选仓库时可拆成多行从不同仓库出（数量合计等于赠品数量） -->
         <SaleRow
@@ -71,12 +80,12 @@
           :warehouse-id="rowWarehouse(row)"
           :gift-split="giftGroup(row).length > 1"
           :gift-first="giftGroup(row)[0] === row"
-          @activate="activeRow = row"
+          @activate="activateRow(row)"
           @remove="removeGiftSplit(row)"
           @remove-serial="(s) => removeSerial(row, s)"
           @split="splitGift(row)"
           @gift-qty="(v) => changeGiftQty(row, v)"
-          @warehouse="reloadSlots(row)"
+          @warehouse="changeRowWarehouse(row)"
         />
       </view>
 
@@ -118,7 +127,7 @@
           class="l-btn"
           :class="{ 'l-btn--ghost': m.ghost }"
           :loading="saving === m.mode"
-          :disabled="!!saving || !rows.length"
+          :disabled="!!saving || pendingScans > 0 || scanIssues.length > 0 || !rows.length"
           @click="submit(m.mode)"
         >
           {{ m.mode === 'post' && modes.length === 1 ? t('wms.sale.submit') : m.label }}
@@ -170,13 +179,13 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
-import { OPTION_PAGE_SIZE, carrierOptions, customerOptions, defaultPrices, materialOptions, warehouseOptions } from '@/api/wms'
+import { OPTION_PAGE_SIZE, carrierOptions, customerOptions, defaultPrices, warehouseOptions } from '@/api/wms'
 import { pageIdentityUsers } from '@/api/workflow'
 import { useTitle } from '@/composables/useTitle'
 import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
-import { qty4, resolveScan, rowKey, useScanQueue, useScanTip } from '../mobile'
+import { qty4, rowKey, useTradeScanQueue, useScanTip } from '../mobile'
 import { addBaseQty, basePrice, baseQty, lineAmount, loadSlots, overStock, ratioOf, useUnits } from './lines'
 import { useGiftRows } from './gifts'
 import { useFreight } from './freight'
@@ -250,6 +259,11 @@ function reloadSlots(row) {
   loadSlots(row, rowWarehouse(row))
 }
 
+function changeRowWarehouse(row) {
+  warehouseChanged(row)
+  reloadSlots(row)
+}
+
 function changeWarehouse(e) {
   const id = warehouses.value[e.detail.value]?.id || null
   if (id === warehouseId.value) return
@@ -318,7 +332,9 @@ const pickedCounts = computed(() => Object.fromEntries(rows.value.map((r) => [r.
 function selectSheet(item) {
   const type = sheet.type
   if (type === 'material') {
+    if (sheet.initial && sheet.loading) return
     addMaterial(item.raw, 1)
+    acceptChoice(item.raw)
     if (item.raw.serialEnabled === 1) sheet.close()
     return
   }
@@ -334,32 +350,8 @@ function selectSheet(item) {
 }
 
 // ---------------------------------------------------------------- 明细
-/** 扫码：物料条码 / 包装条码（按换算比例累加）；序列号物料选中后扫描序列号；都不是时按编码、名称搜索 */
-const onScan = useScanQueue(async (code) => {
-  const scanRow = activeRow.value
-  const hit = await resolveScan(code)
-  if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
-  // 查询条码失败（断网等）时不能当作序列号录入
-  if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
-  // 查询期间选中了其他行：序列号仍属于扫码时的行
-  const row = scanRow && allRows().includes(scanRow) ? scanRow : activeRow.value
-  if (row?.serialEnabled === 1) {
-    if (allRows().some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
-    // 赠品的数量由促销决定，序列号不能超过赠品数量
-    if (row.gift && row.serials.length >= Number(row.qty)) return tip.show(t('wms.sale.giftSerialFull', { name: row.materialName }), false)
-    row.serials.push(code)
-    if (!row.gift) {
-      row.qty = row.serials.length
-      fillPrices([row])
-    }
-    return tip.show(t('wms.common.serialAdded', { name: row.materialName, code, n: row.serials.length }))
-  }
-  const list = (await materialOptions(code).catch(() => [])) || []
-  const exact = list.find((m) => m.code === code)
-  if (exact || list.length === 1) return addMaterial(exact || list[0], 1)
-  if (!list.length) return tip.show(t('wms.common.unknownCode', { code }), false)
-  // 多个候选：打开搜索弹层选择
-  sheet.open('material', code)
+const { onScan, pending: pendingScans, activateRow, issues: scanIssues, skipScan, chooseScan, acceptChoice, warehouseChanged, resetScans } = useTradeScanQueue({
+  activeRow, saving, tip, sheet, warehouseId, addMaterial, fillPrices, rows: allRows
 })
 
 /** 新的明细行（qty、price 为所选单位的数量、单价） */
@@ -380,7 +372,7 @@ function newRow(m, extra) {
  * @param ratio    本次增加的基本单位数量（包装条码为换算率）
  * @param packUnit 包装单位
  */
-function addMaterial(m, ratio = 1, packUnit) {
+function addMaterial(m, ratio = 1, packUnit, scan) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
     // 序列号物料的数量 = 扫描的序列号个数
@@ -392,8 +384,10 @@ function addMaterial(m, ratio = 1, packUnit) {
     reloadSlots(row)
     units.attach(row)
   }
-  activeRow.value = row
+  if (scan) scan.select(row)
+  else activateRow(row)
   fillPrices([row])
+  if (scan && !scan.current()) return
   if (m.serialEnabled === 1) return tip.show(t('wms.common.scanSerial', { name: m.name }))
   const added = `${qty(ratio)} ${m.unit || ''}${ratio !== 1 && packUnit ? ` (1 ${packUnit})` : ''}`
   tip.show(t('wms.sale.added', { name: row.materialName, qty: added, total: `${qty(row.qty)} ${row.unitName || row.unit || ''}` }))
@@ -570,6 +564,7 @@ function giftItems(r) {
 
 /** mode：draft 存草稿 / post 保存并审核（见 tradeSave.js） */
 async function submit(mode) {
+  if (saving.value || pendingScans.value || scanIssues.value.length) return
   /** 提示并选中有问题的行 */
   const failRow = (r, title) => {
     activeRow.value = r
@@ -640,12 +635,11 @@ async function submit(mode) {
 function reset() {
   rows.value = []
   giftRows.value = []
-  activeRow.value = null
+  resetScans()
   wholeDiscount.value = null
   resetFreight()
   remark.value = ''
   promo.value = null
-  tip.text = ''
 }
 </script>
 

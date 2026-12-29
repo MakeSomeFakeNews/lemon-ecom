@@ -328,6 +328,7 @@ export default {
     parse: '解析链接',
     parsed: '商品 ID {offerId}，规格 ID {specId}',
     chooseSpec: '选择规格',
+    confirmSpec: '确认将规格「{spec}」关联到以下 1688 商品？',
     manualTip: '没有已授权的 1688 账号，无法查询商品，请手工填写标题、规格与价格（授权后可同步）',
     title: '1688 标题',
     specText: '规格',

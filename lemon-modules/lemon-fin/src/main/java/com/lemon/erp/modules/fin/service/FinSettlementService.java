@@ -635,7 +635,7 @@ public class FinSettlementService {
                 lockForRevoke(s);
                 // 多收转的预收预付一并删除（已冲抵或凭证已审核时不能删除）
                 if (s.getAdvanceId() != null) {
-                    advanceService.delete(s.getAdvanceId());
+                    advanceService.deleteForSettlement(s);
                 }
                 for (FinSettlementItem item : itemsOf(id)) {
                     BigDecimal discount = Decimals.nz(item.getDiscount());
@@ -714,10 +714,12 @@ public class FinSettlementService {
                     .eq(FinAdvanceApply::getSettlementId, s.getId()));
             BigDecimal advanceBase = Decimals.sum(applies, FinAdvanceApply::getAmount);
             BigDecimal advanceBillBase = Decimals.sum(applies, FinAdvanceApply::getBillAmount);
+            BigDecimal settled = booked.add(advanceBillBase);
             List<VoucherLine> lines = new java.util.ArrayList<>();
-            if (s.getAmount().signum() == 0 && discount.signum() == 0 && booked.signum() == 0 && applies.isEmpty()) {
-                // 红字单据（冲账、退货）恰好抵消欠款：往来科目按蓝字、红字分两行冲抵，没有资金收付
-                BigDecimal blue = Decimals.sum(items.stream().filter(i -> i.getAmount().signum() > 0).toList(), FinSettlementItem::getAmount);
+            if (s.getAmount().signum() == 0 && discount.signum() == 0 && advanceBase.signum() == 0 && settled.signum() == 0) {
+                // 红蓝单据相抵时按记账金额分列。即使预收预付一方折为零，冲抵到蓝字单据的金额仍可能非零。
+                BigDecimal blue = Decimals.sum(items, i -> Decimals.nz(i.getAmount()).max(BigDecimal.ZERO))
+                        .add(Decimals.sum(applies, a -> Decimals.nz(a.getBillAmount()).max(BigDecimal.ZERO)));
                 lines.add(partnerLine(receipt, summary, partnerAccount, s.getPartnerId(), blue));
                 lines.add(partnerLine(receipt, summary, partnerAccount, s.getPartnerId(), blue.negate()));
             } else if (receipt) {
@@ -727,9 +729,9 @@ public class FinSettlementService {
                 // 冲抵预收：借 预收账款
                 lines.add(VoucherLine.debit(summary + " 冲抵预收", accountRules.accountId(AccountRole.ADVANCE_RECEIVED), null, advanceBase) // i18n-ignore
                         .withCustomer(s.getPartnerId()));
-                lines.add(partnerLine(true, summary, partnerAccount, s.getPartnerId(), booked.add(discount).add(advanceBillBase)));
+                lines.add(partnerLine(true, summary, partnerAccount, s.getPartnerId(), settled.add(discount)));
             } else {
-                lines.add(partnerLine(false, summary, partnerAccount, s.getPartnerId(), booked.add(discount).add(advanceBillBase)));
+                lines.add(partnerLine(false, summary, partnerAccount, s.getPartnerId(), settled.add(discount)));
                 lines.add(VoucherLine.credit(summary, s.getAccountId(), null, s.getAmount()));
                 // 付款折让：贷 付款折让科目（默认财务费用）
                 lines.add(VoucherLine.credit(summary + " 折让", accountRules.accountId(AccountRole.PAYMENT_DISCOUNT), null, discount)); // i18n-ignore
@@ -738,7 +740,6 @@ public class FinSettlementService {
                         .withSupplier(s.getPartnerId()));
             }
             BigDecimal paid = s.getAmount().add(advanceBase);
-            BigDecimal settled = booked.add(advanceBillBase);
             BigDecimal diff = receipt ? paid.subtract(settled) : settled.subtract(paid);
             if (diff.signum() != 0) {
                 // 收款多收 / 付款少付为汇兑收益，冲减财务费用

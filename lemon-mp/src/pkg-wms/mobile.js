@@ -1,7 +1,7 @@
-import { nextTick, reactive } from 'vue'
+import { nextTick, reactive, ref, watch } from 'vue'
 import { t } from '@/locales'
 import { vibrate } from '@/composables/useAction'
-import { materialByBarcode, suggestPutaway } from '@/api/wms'
+import { materialByBarcode, materialOptions, suggestPutaway } from '@/api/wms'
 
 /**
  * 扫码作业的公共逻辑（与 Web 端 components/mobile/mobile.js、components/wms/wms.js 一致）
@@ -46,6 +46,210 @@ export function useScanQueue(handler) {
     last = last.then(() => handler(code)).catch(() => {})
     return last
   }
+}
+
+/**
+ * 开单扫码：连续扫「物料、序列号」共用同一组，解析物料后为后续码指定行。
+ * 手工选择（包括重选同一行）开启新组。旧组不能切换当前行，但未录入的码始终要逐笔处理。
+ */
+export function useTradeScanQueue({ activeRow, saving, tip, sheet, rows, addMaterial, fillPrices, warehouseId, getLocations, currentLocation }) {
+  const pending = ref(0)
+  const issues = ref([])
+  let group = { row: activeRow.value }
+  let selection = 0
+  function activateRow(row, manual = true) {
+    group = { row, selected: manual && row ? ++selection : 0 }
+    activeRow.value = row
+    tip.ok = true
+    tip.text = row?.serialEnabled === 1 ? t('wms.common.scanSerial', { name: row.materialName }) : ''
+  }
+  // 删除行、拆分赠品或校验定位也可能改变选中行。
+  watch(activeRow, (row) => {
+    if (row !== (group.unconfirmed ? null : group.row)) activateRow(row, false)
+  }, { flush: 'sync' })
+
+  // 切仓会清空库位或序列号。连同尚未执行的排队扫码一起作废，切回同仓也不能恢复。
+  // 修改销售明细仓库只影响对应行。
+  let warehouseVersion = 0
+  let headerVersion = 0
+  const rowVersions = new WeakMap()
+  function warehouseChanged(row) {
+    warehouseVersion++
+    if (row) rowVersions.set(row, warehouseVersion)
+    else headerVersion = warehouseVersion
+    // 还有在途码时保留原组，切仓前后连续扫的码都要等待物料确认。
+    if (!row || row === group.row) {
+      group.selected = 0
+      if (!pending.value) activateRow(activeRow.value, false)
+    }
+  }
+  watch(warehouseId, () => warehouseChanged(), { flush: 'sync' })
+
+  let issueSeq = 0
+  const rowVersion = (row) => Math.max(headerVersion, rowVersions.get(row) || 0)
+  const binding = (row) => ({
+    name: row?.materialName,
+    serialItem: row?.serialEnabled === 1 ? row.materialId : null,
+    rowKey: row?.key,
+    version: rowVersion(row),
+    selection
+  })
+  function resolveIssue(issue, row) {
+    if (!issue) return
+    const index = issues.value.indexOf(issue)
+    if (index < 0) return
+    issues.value.splice(index, 1)
+    // 只有实际录入物料或序列号才能传递行。跳过、命中库位都不能证明后码属于原行。
+    for (const next of issues.value) {
+      if (next.after !== issue.id) continue
+      Object.assign(next, binding(row), { after: undefined, reselect: !row })
+      if (!row) next.text = t('wms.common.scanChooseRow', { code: next.code })
+    }
+  }
+  async function skipScan() {
+    const issue = issues.value[0]
+    if (!issue || pending.value) return
+    if (!(await confirmDiscard(t('wms.common.scanSkipConfirm', { code: issue.code })))) return
+    if (!pending.value && issues.value[0] === issue) resolveIssue(issue)
+  }
+
+  // 多候选：关闭弹层、改搜别的商品都不会自动消除本次扫码。
+  let choosing
+  // 成功开单后即使活动行已经为空，也要重建扫码组，避免上单跳过的码阻止新单查找物料。
+  function resetScans() {
+    choosing = null
+    activateRow(null, false)
+  }
+  function chooseScan(issue) {
+    if (!issue?.choices || sheet.type) return
+    choosing = issue
+    sheet.open('material', issue.code)
+  }
+  function acceptChoice(material) {
+    if (!choosing || sheet.loading || sheet.initial !== choosing.code) return
+    // 原候选只包含第一页。翻页后必须核对已返回的同一搜索结果，不能只看输入中的关键词。
+    const inResults = sheet.keyword === choosing.code && sheet.items.some((item) => item.id === material.id)
+    if (!choosing.choices?.includes(material.id) && !inResults) return
+    resolveIssue(choosing, activeRow.value)
+    choosing = null
+  }
+
+  const enqueue = useScanQueue(async ({ code, target, version, retries }) => {
+    const retry = retries.find((i) => issues.value.includes(i))
+    const row = target.row
+    const scan = {
+      current: () => target === group,
+      select(next) {
+        target.unconfirmed = false
+        target.selected = 0
+        target.row = next
+        if (target === group) activeRow.value = next
+      }
+    }
+    function fail(text, choices) {
+      const issue = retry || {
+        id: ++issueSeq, code, ...binding(row),
+        after: target.unconfirmed || undefined
+      }
+      Object.assign(issue, { text, choices })
+      if (!issues.value.includes(issue)) issues.value.push(issue)
+      vibrate(false)
+      if (choices && scan.current()) chooseScan(issue)
+      return issue.id
+    }
+    // 查询失败或切仓作废的码都可能是切换物料的条码。保留原行用于报错，后续码等待补扫。
+    function unconfirmed(text, choices) {
+      target.unconfirmed = fail(text, choices)
+      if (scan.current()) activeRow.value = null
+    }
+    function staleWarehouse(destination = row) {
+      if (version >= rowVersion(row) && version >= rowVersion(destination)) return false
+      unconfirmed(t('wms.common.scanWarehouse', { code }))
+      return true
+    }
+    function add(m, ratio, unit) {
+      // 查条码期间，实际命中的已有销售行也可能单独切过仓。
+      if (staleWarehouse(rows().find((r) => !r.gift && r.materialId === m.id))) return
+      addMaterial(m, ratio, unit, scan)
+      resolveIssue(retry, target.row)
+    }
+    if (staleWarehouse()) return
+    if (retry?.after && issues.value.some((i) => i.id === retry.after)) {
+      return unconfirmed(t('wms.common.scanUnconfirmed', { code }))
+    }
+    if (retry?.choices) return unconfirmed(retry.text, retry.choices)
+    // 切仓后的库位尚未返回时，不能把库位条码当作序列号。
+    const locations = getLocations ? await getLocations() : []
+    if (staleWarehouse()) return
+    if (!locations) return unconfirmed(t('wms.common.scanNetwork', { code }))
+    const hit = await resolveScan(code, locations)
+    if (staleWarehouse()) return
+    if (hit.type === 'location') {
+      currentLocation.value = hit.location
+      if (!retry && !target.unconfirmed && row && rows().includes(row) && !row.locationId) row.locationId = hit.location.id
+      // 补扫命中库位，依赖它的序列号仍未确定接收行。新码也要等待确认，不能沿用前一物料。
+      const dependent = retry && issues.value.find((i) => i.after === retry.id)
+      if (dependent) {
+        target.unconfirmed = dependent.id
+        target.row = null
+        target.selected = 0
+        if (scan.current()) activeRow.value = null
+      }
+      resolveIssue(retry)
+      if (scan.current()) tip.show(t('wms.common.currentLocationN', { code: hit.location.code }))
+      return
+    }
+    if (hit.type === 'material') return add(hit.material, hit.ratio, hit.unit)
+    if (hit.failed) return unconfirmed(t('wms.common.scanNetwork', { code }))
+    // 必须在前码处理完之后明确点选接收行。换仓、自动定位、先前或无关的物料扫码均不算确认。
+    const selectedSerial = retry && row?.serialEnabled === 1 && target.selected > retry.selection
+    if (retry?.reselect && !selectedSerial) {
+      return unconfirmed(t('wms.common.scanChooseRow', { code }))
+    }
+    // 最初没选序列号行的码应重试商品搜索，不能因为中途扫了别的商品就变成它的序列号。
+    const retryMaterial = retry && !retry.serialItem && !selectedSerial
+    // 前码未确认时，后续未知码既不能沿用上一行，也不能用模糊搜索自动添加其他商品。
+    if (target.unconfirmed && !retryMaterial) {
+      return unconfirmed(t('wms.common.scanUnconfirmed', { code }))
+    }
+    // 不能把原物料的待重扫序列号记到另一行，或退回到模糊搜索。
+    if (retry?.serialItem) {
+      const sameRow = retry.rowKey === row?.key
+      const changed = !sameRow || retry.version !== rowVersion(row)
+      if (retry.serialItem !== row?.materialId || row.serialEnabled !== 1 ||
+          (changed && (!selectedSerial || (!sameRow && rows().some((r) => r.key === retry.rowKey))))) {
+        return unconfirmed(t('wms.common.scanReselect', { name: retry.name, code }))
+      }
+    }
+    if (row?.serialEnabled === 1 && !retryMaterial) {
+      if (!rows().includes(row)) return fail(t('wms.common.scanRowRemoved', { code }))
+      if (rows().some((r) => r.serials.includes(code))) return fail(t('wms.common.serialScanned', { code }))
+      if (row.gift && row.serials.length >= Number(row.qty)) return fail(t('wms.sale.giftSerialFull', { name: row.materialName, code }))
+      row.serials.push(code)
+      if (!row.gift) {
+        row.qty = row.serials.length
+        fillPrices([row])
+      }
+      resolveIssue(retry, row)
+      if (scan.current()) tip.show(t('wms.common.serialAdded', { name: row.materialName, code, n: row.serials.length }))
+      return
+    }
+    const list = await materialOptions(code).catch(() => null)
+    if (staleWarehouse()) return
+    if (!list) return unconfirmed(t('wms.common.scanNetwork', { code }))
+    const exact = list.find((m) => m.code === code)
+    if (exact || list.length === 1) return add(exact || list[0], 1)
+    if (!list.length) return unconfirmed(t('wms.common.unknownCode', { code }))
+    unconfirmed(t('wms.common.scanMultiple', { code }), list.map((m) => m.id))
+  })
+  function onScan(code) {
+    if (saving.value) return
+    // 仅重试入队时已提示的同码。执行时取仍未解决的第一笔，连续补扫同码逐笔消除。
+    const retries = issues.value.filter((i) => i.code === code)
+    pending.value++
+    return enqueue({ code, target: group, version: warehouseVersion, retries }).finally(() => pending.value--)
+  }
+  return { onScan, pending, activateRow, issues, skipScan, chooseScan, acceptChoice, warehouseChanged, resetScans }
 }
 
 /**

@@ -3,7 +3,7 @@
 <mapper namespace="com.lemon.erp.modules.ecom.owh.mapper.EcomOwhTransferMapper">
 
     <sql id="columns">
-        t.*, fw.name AS from_warehouse_name, tw.name AS to_warehouse_name, fm.owh_code AS from_owh_code, tm.owh_code AS to_owh_code,
+        t.*, fw.name AS from_warehouse_name, tw.name AS to_warehouse_name, COALESCE(t.push_owh_code, fm.owh_code) AS from_owh_code, tm.owh_code AS to_owh_code,
         i.inbound_no, i.status AS inbound_status
     </sql>
 
@@ -53,10 +53,26 @@
         SELECT * FROM ecom_owh_transfer WHERE id = #{id} FOR UPDATE
     </select>
 
+    <select id="selectLateOrigins" resultType="com.lemon.erp.modules.ecom.owh.entity.EcomOwhTransfer$LateOrigin">
+        SELECT id, transfer_id, account_id, mapping_id, owh_code, first_push_time, owh_out_no
+        FROM ecom_owh_transfer_late
+        WHERE transfer_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id
+    </select>
+
+    <insert id="insertLateOrigin">
+        INSERT INTO ecom_owh_transfer_late (transfer_id, account_id, mapping_id, owh_code, first_push_time, owh_out_no)
+        VALUES (#{entry.transferId}, #{entry.accountId}, #{entry.mappingId}, #{entry.owhCode}, #{entry.firstPushTime}, #{entry.owhOutNo})
+    </insert>
+
+    <delete id="deleteLateOrigin">
+        DELETE FROM ecom_owh_transfer_late WHERE id = #{id}
+    </delete>
+
     <select id="selectSyncingIds" resultType="long">
         SELECT t.id FROM ecom_owh_transfer t
         LEFT JOIN ecom_owh_warehouse fm ON fm.id = t.from_mapping_id
-        LEFT JOIN ecom_owh_account fa ON fa.id = fm.account_id
+        LEFT JOIN ecom_owh_account fa ON fa.id = COALESCE(t.push_account_id, fm.account_id)
         LEFT JOIN ecom_owh_warehouse tm ON tm.id = t.to_mapping_id
         LEFT JOIN ecom_owh_account ta ON ta.id = tm.account_id
         WHERE (t.status = 'OUT_PUSHED' AND fa.status = 1 AND fa.auto_sync = 1)

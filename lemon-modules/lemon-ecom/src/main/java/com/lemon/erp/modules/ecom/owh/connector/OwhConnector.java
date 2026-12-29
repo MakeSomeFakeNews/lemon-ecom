@@ -92,9 +92,35 @@ public interface OwhConnector {
         return createOutbound(ctx, draft);
     }
 
-    /** 查询调拨出库单（状态、运单号），默认同出库单 */
-    default OwhData.OutboundState queryTransferOut(OwhContext ctx, String owhOrderNo) {
-        return queryOutbound(ctx, owhOrderNo);
+    /** 仅需服务商单号时也必须经过同样的身份与状态核对。 */
+    default String findTransferOut(OwhContext ctx, String refNo, LocalDateTime since, String warehouseCode) {
+        OwhData.TransferOrder order = lookupTransferOut(ctx, refNo, since, warehouseCode);
+        return order == null ? null : order.orderNo();
+    }
+
+    /** 按参考号查找唯一有效调拨单，同时核实详情。只有完整查空或逐单确认已作废才返回 null。 */
+    default OwhData.TransferOrder lookupTransferOut(OwhContext ctx, String refNo, LocalDateTime since, String warehouseCode) {
+        throw new com.lemon.erp.common.exception.BizException("ecom.error.owh.findIncomplete", provider(), refNo);
+    }
+
+    /** 以服务商单号、调拨参考号和原仓码交叉核实。无法确认任意一项都不能绑定或撤单。 */
+    default boolean matchesTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return false;
+    }
+
+    /** 身份和状态必须来自同一次查询的同一条明细，不能先验证一条再读取另一条的状态。 */
+    default OwhData.OutboundState queryTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return queryTransferOut(ctx, orderNo, refNo, warehouseCode, false);
+    }
+
+    /** 撤单或出库待核对时，未知状态不能按普通处理中兜底。 */
+    default OwhData.OutboundState queryTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode, boolean requireKnownStatus) {
+        throw new com.lemon.erp.common.exception.BizException("ecom.error.owh.transferOriginMismatch", refNo);
+    }
+
+    /** 需要通过再次查询判定撤单结果的服务商也必须核实返回的身份。 */
+    default boolean cancelTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return cancelOutbound(ctx, orderNo, null);
     }
 
     /**

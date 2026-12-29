@@ -2,6 +2,45 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lemon.erp.modules.ecom.owh.mapper.EcomOwhAccountMapper">
 
+    <select id="selectOrderEvidence" resultType="com.lemon.erp.modules.ecom.owh.mapper.EcomOwhAccountMapper$OrderEvidence">
+        SELECT t.transfer_no AS ref_no, t.owh_out_no AS order_no, COALESCE(t.push_owh_code, m.owh_code) AS owh_code
+        FROM ecom_owh_transfer t
+        LEFT JOIN ecom_owh_warehouse m ON m.id = t.from_mapping_id AND m.warehouse_id = t.from_warehouse_id
+        WHERE t.transfer_no = #{refNo} AND t.owh_out_no = #{orderNo}
+          AND ((t.push_account_id = #{accountId} AND t.push_owh_code IS NOT NULL)
+            OR (t.push_account_id IS NULL AND t.push_owh_code IS NULL AND m.account_id = #{accountId}))
+        UNION ALL
+        SELECT t.transfer_no, l.owh_out_no, l.owh_code
+        FROM ecom_owh_transfer_late l JOIN ecom_owh_transfer t ON t.id = l.transfer_id
+        WHERE l.account_id = #{accountId} AND t.transfer_no = #{refNo} AND l.owh_out_no = #{orderNo}
+        UNION ALL
+        SELECT p.package_no, o.owh_order_no, m.owh_code
+        FROM ecom_owh_outbound o
+        JOIN ecom_package p ON p.id = o.package_id
+        JOIN ecom_owh_warehouse m ON m.id = o.mapping_id AND m.account_id = o.account_id AND m.warehouse_id = o.warehouse_id
+        WHERE o.account_id = #{accountId} AND p.package_no = #{refNo} AND o.owh_order_no = #{orderNo}
+    </select>
+
+    <select id="hasOpenTransfer" resultType="boolean">
+        SELECT COUNT(*) > 0 FROM ecom_owh_transfer t
+        WHERE (t.pending_push_id IS NOT NULL OR t.late_order_no IS NOT NULL OR t.status = 'OUT_PUSHED'
+            OR (t.status = 'DRAFT' AND (t.push_token IS NOT NULL OR t.first_push_time IS NOT NULL
+                OR t.push_account_id IS NOT NULL OR t.push_time IS NOT NULL OR t.error_msg IS NOT NULL)))
+        <choose>
+            <when test="accountId != null">
+                AND (t.push_account_id = #{accountId}
+                    OR EXISTS (SELECT 1 FROM ecom_owh_transfer_late l WHERE l.transfer_id = t.id AND l.account_id = #{accountId})
+                    OR EXISTS (
+                    SELECT 1 FROM ecom_owh_warehouse w
+                    WHERE w.account_id = #{accountId} AND (w.id = t.from_mapping_id OR w.id = t.to_mapping_id)))
+            </when>
+            <otherwise>
+                AND (t.from_mapping_id = #{mappingId} OR t.to_mapping_id = #{mappingId}
+                    OR EXISTS (SELECT 1 FROM ecom_owh_transfer_late l WHERE l.transfer_id = t.id AND l.mapping_id = #{mappingId}))
+            </otherwise>
+        </choose>
+    </select>
+
     <select id="selectPageList" resultType="com.lemon.erp.modules.ecom.owh.entity.EcomOwhAccount">
         SELECT a.id, a.code, a.name, a.provider, a.sandbox, a.api_base_url, a.currency, a.status, a.auto_sync, a.stock_sync_time, a.fee_sync_time,
                a.last_error, a.remark, a.create_by, a.create_time, a.update_time,

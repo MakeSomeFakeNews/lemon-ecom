@@ -35,6 +35,15 @@
           <text class="pur__location-text">{{ t('wms.common.currentLocationN', { code: currentLocation.code }) }}</text>
           <view class="pur__location-clear" @click="currentLocation = null"><l-icon name="x" :size="30" color="#8893a5" /></view>
         </view>
+        <view v-if="scanIssues.length" class="td-scan__tip td-scan__tip--fail">
+          <view class="td-scan__text">
+            <view>{{ t('wms.common.scanPending', { n: scanIssues.length }) }}</view>
+            <view v-if="scanIssues[0].name">{{ t('wms.common.scanOriginal', { name: scanIssues[0].name }) }}</view>
+            <view>{{ scanIssues[0].text }}</view>
+          </view>
+          <text v-if="scanIssues[0].choices" class="td-scan__action" @click="chooseScan(scanIssues[0])">{{ t('trade.form.pick') }}</text>
+          <text class="td-scan__action" @click="skipScan">{{ t('wms.common.scanSkip') }}</text>
+        </view>
         <view v-if="tip.text" class="td-scan__tip" :class="{ 'td-scan__tip--fail': !tip.ok }">
           <l-icon :name="tip.ok ? 'circle-check' : 'circle-alert'" :size="32" :color="tip.ok ? '#0b7d4f' : '#c62f34'" />
           <text class="td-scan__text">{{ tip.text }}</text>
@@ -55,7 +64,7 @@
           :row="row"
           :active="row === activeRow"
           :locations="locRange"
-          @activate="activeRow = row"
+          @activate="activateRow(row)"
           @remove="removeRow(row)"
           @remove-serial="(s) => removeSerial(row, s)"
           @changed="fillPrices([row])"
@@ -78,7 +87,7 @@
           class="l-btn"
           :class="{ 'l-btn--ghost': m.ghost }"
           :loading="saving === m.mode"
-          :disabled="!!saving || !rows.length"
+          :disabled="!!saving || pendingScans > 0 || scanIssues.length > 0 || !rows.length"
           @click="submit(m.mode)"
         >
           {{ m.mode === 'post' && modes.length === 1 ? t('trade.purchase.submit') : m.label }}
@@ -119,13 +128,13 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
-import { OPTION_PAGE_SIZE, defaultPrices, locationOptions, materialOptions, warehouseOptions } from '@/api/wms'
+import { OPTION_PAGE_SIZE, defaultPrices, locationOptions, warehouseOptions } from '@/api/wms'
 import { supplierOptions } from '@/api/trade'
 import { useTitle } from '@/composables/useTitle'
 import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
-import { fillPutaway, locationRange, qty4, resolveScan, rowKey, useScanQueue, useScanTip } from '../mobile'
+import { fillPutaway, locationRange, qty4, rowKey, useTradeScanQueue, useScanTip } from '../mobile'
 import { addBaseQty, basePrice, baseQty, lineAmount, ratioOf, useUnits } from '../sale/lines'
 import { loadMaterials, partnerItems, useSheet } from '../components/useSheet'
 import { useInvoiceKind } from '../components/useInvoiceKind'
@@ -186,14 +195,28 @@ onLoad(async () => {
   loadLocations()
 })
 
-async function loadLocations() {
-  const id = warehouseId.value
+let locationRequest
+function getLocations() {
+  if (!warehouseId.value) return []
+  if (!locationRequest) {
+    const request = locationOptions(warehouseId.value).then((list) => {
+      if (request === locationRequest) locations.value = list || []
+      return list || []
+    }).catch(() => {
+      if (request === locationRequest) locationRequest = undefined
+      return null
+    })
+    locationRequest = request
+  }
+  return locationRequest
+}
+
+function loadLocations() {
+  locationRequest = undefined
   locations.value = []
   currentLocation.value = null
   rows.value.forEach((r) => (r.locationId = null))
-  const list = id ? (await locationOptions(id).catch(() => [])) || [] : []
-  // 连续切换仓库时只采用当前仓库的库位
-  if (id === warehouseId.value) locations.value = list
+  getLocations()
 }
 
 function changeWarehouse(e) {
@@ -223,7 +246,9 @@ const pickedCounts = computed(() => Object.fromEntries(rows.value.map((r) => [r.
 /** 选择商品后弹层不关闭，可连续添加（序列号物料关闭，接着扫描序列号） */
 function selectSheet(item) {
   if (sheet.type === 'material') {
+    if (sheet.initial && sheet.loading) return
     addMaterial(item.raw, 1)
+    acceptChoice(item.raw)
     if (item.raw.serialEnabled === 1) sheet.close()
     return
   }
@@ -233,39 +258,12 @@ function selectSheet(item) {
 }
 
 // ---------------------------------------------------------------- 明细
-/** 扫码：库位条码（设为当前库位）→ 物料条码 / 包装条码 → 当前序列号物料的序列号 → 按编码、名称搜索 */
-const onScan = useScanQueue(async (code) => {
-  const scanRow = activeRow.value
-  const wh = warehouseId.value
-  const hit = await resolveScan(code, locations.value)
-  if (hit.type === 'location') {
-    // 查询期间换了仓库
-    if (warehouseId.value !== wh) return
-    currentLocation.value = hit.location
-    if (activeRow.value && !activeRow.value.locationId) activeRow.value.locationId = hit.location.id
-    return tip.show(t('wms.common.currentLocationN', { code: hit.location.code }))
-  }
-  if (hit.type === 'material') return addMaterial(hit.material, hit.ratio, hit.unit)
-  // 查询条码失败（断网等）时不能当作序列号录入
-  if (hit.failed) return tip.show(t('wms.common.scanNetwork', { code }), false)
-  // 查询期间选中了其他行：序列号仍属于扫码时的行
-  const row = scanRow && rows.value.includes(scanRow) ? scanRow : activeRow.value
-  if (row?.serialEnabled === 1) {
-    if (rows.value.some((r) => r.serials.includes(code))) return tip.show(t('wms.common.serialScanned', { code }), false)
-    row.serials.push(code)
-    row.qty = row.serials.length
-    fillPrices([row])
-    return tip.show(t('wms.common.serialAdded', { name: row.materialName, code, n: row.serials.length }))
-  }
-  const list = (await materialOptions(code).catch(() => [])) || []
-  const exact = list.find((m) => m.code === code)
-  if (exact || list.length === 1) return addMaterial(exact || list[0], 1)
-  if (!list.length) return tip.show(t('wms.common.unknownCode', { code }), false)
-  sheet.open('material', code)
+const { onScan, pending: pendingScans, activateRow, issues: scanIssues, skipScan, chooseScan, acceptChoice, resetScans } = useTradeScanQueue({
+  activeRow, saving, tip, sheet, warehouseId, addMaterial, fillPrices, rows: () => rows.value, getLocations, currentLocation
 })
 
 /** 加入商品：已有该商品（且未分批次）时累加数量；扫包装条码新增的行默认按该包装单位录入 */
-function addMaterial(m, ratio = 1, packUnit) {
+function addMaterial(m, ratio = 1, packUnit, scan) {
   let row = rows.value.find((r) => r.materialId === m.id)
   if (row) {
     if (m.serialEnabled !== 1) addBaseQty(row, ratio)
@@ -282,8 +280,10 @@ function addMaterial(m, ratio = 1, packUnit) {
     row = rows.value[rows.value.length - 1]
     units.attach(row)
   }
-  activeRow.value = row
+  if (scan) scan.select(row)
+  else activateRow(row)
   fillPrices([row])
+  if (scan && !scan.current()) return
   if (m.serialEnabled === 1) return tip.show(t('wms.common.scanSerial', { name: m.name }))
   const added = `${qty(ratio)} ${m.unit || ''}${ratio !== 1 && packUnit ? ` (1 ${packUnit})` : ''}`
   tip.show(t('wms.sale.added', { name: row.materialName, qty: added, total: `${qty(row.qty)} ${row.unitName || row.unit || ''}` }))
@@ -335,6 +335,7 @@ function toast(title) {
 
 /** mode：draft 存草稿 / post 保存并审核（见 tradeSave.js） */
 async function submit(mode) {
+  if (saving.value || pendingScans.value || scanIssues.value.length) return
   /** 提示并选中有问题的行 */
   const failRow = (r, title) => {
     activeRow.value = r
@@ -398,9 +399,8 @@ async function submit(mode) {
 /** 保存后清空明细，保留供应商、仓库，便于连续开单 */
 function reset() {
   rows.value = []
-  activeRow.value = null
+  resetScans()
   remark.value = ''
-  tip.text = ''
 }
 </script>
 

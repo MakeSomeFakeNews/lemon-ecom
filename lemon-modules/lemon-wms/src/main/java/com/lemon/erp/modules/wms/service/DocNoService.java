@@ -3,7 +3,6 @@ package com.lemon.erp.modules.wms.service;
 import com.lemon.erp.modules.wms.mapper.WmsDocSequenceMapper;
 import com.lemon.erp.modules.wms.model.StockBizType;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,14 +35,8 @@ public class DocNoService {
         CodeRuleService.Rule rule = ruleService.rule(ruleKey);
         LocalDate today = LocalDate.now();
         String key = rule.sequenceKey(today);
-        if (sequenceMapper.increment(key) == 0) {
-            try {
-                sequenceMapper.insertFirst(key);
-            } catch (DuplicateKeyException e) {
-                // 并发时另一个事务先插入了本周期的第一条
-                sequenceMapper.increment(key);
-            }
-        }
+        // 首次分配也只执行一次写入，避免两个事务都持有空区间的间隙锁再尝试插入。
+        sequenceMapper.lock(key);
         return rule.format(today, sequenceMapper.selectValue(key));
     }
 }

@@ -12,6 +12,9 @@ const EXPORT_MAX_PAGES = 20
 /**
  * 通用分页表格：fetcher 接收 { current, size, ...query }，返回 { records, total }
  * options.params：自定义请求参数（如时间范围拆分为 beginTime/endTime）
+ * options.onLoad(params)：用同一份参数刷新页签等附属数据，包含空页回退，不含导出
+ * options.onLoadError：当前请求失败时作废相关附属数据，不处理已经过期的请求
+ * options.clearOnError：页面通过 loadFailed 展示失败和重试入口，清空失效行及选择，不向调用方抛出列表读取错误
  * options.keepSelection：换页、改查询条件后保留勾选（跨页多选且列出已选内容的选择器用）；默认清空，避免批量操作提交已看不到的行；
  *   条件不变的刷新只保留仍在当前页的勾选（数据变化后排序改变，勾选的行可能已移到其他页）
  * options.rowKey：行标识，与表格的 row-key 一致（字段名或 (record) => 值），默认 id
@@ -27,6 +30,7 @@ export function useTable(fetcher, query = {}, options = {}) {
   const route = useRoute()
   const list = ref([])
   const loading = ref(false)
+  const loadFailed = ref(false)
   const size = ref('middle')
   const selectedKeys = ref([])
   const pagination = reactive({
@@ -42,29 +46,43 @@ export function useTable(fetcher, query = {}, options = {}) {
   let requestSeq = 0
   let lastParams
 
-  async function load() {
+  function load() {
+    return loadPage(options.params ? options.params({ ...query }) : { ...query })
+  }
+
+  async function loadPage(filters) {
     const seq = ++requestSeq
     loading.value = true
+    loadFailed.value = false
     try {
-      const params = { current: pagination.current, size: pagination.pageSize, ...(options.params ? options.params({ ...query }) : query) }
+      const params = { current: pagination.current, size: pagination.pageSize, ...filters }
       // 条件或页码变化后，之前勾选的行已不在列表中；条件不变的刷新在读取后去掉已不在当前页的
       const key = JSON.stringify(params)
       if (lastParams !== undefined && key !== lastParams && !options.keepSelection && selectedKeys.value.length) selectedKeys.value = []
       lastParams = key
+      options.onLoad?.(params)
       const res = await fetcher(params)
       if (seq !== requestSeq) return
       list.value = res.records
       pagination.total = res.total
-      // 删除最后一页的全部数据后回到上一页
+      // 删除最后一页的全部数据后回到上一页，沿用已提交的条件，避免读到尚未提交的输入。
       if (!res.records.length && pagination.current > 1) {
         pagination.current -= 1
-        return load()
+        return loadPage(filters)
       }
       if (!options.keepSelection && selectedKeys.value.length) {
         const keys = new Set(res.records.map(keyOf))
         const kept = selectedKeys.value.filter((k) => keys.has(k))
         if (kept.length !== selectedKeys.value.length) selectedKeys.value = kept
       }
+    } catch (error) {
+      if (seq === requestSeq) options.onLoadError?.()
+      if (!options.clearOnError) throw error
+      if (seq !== requestSeq) return
+      list.value = []
+      pagination.total = 0
+      selectedKeys.value = []
+      loadFailed.value = true
     } finally {
       if (seq === requestSeq) loading.value = false
     }
@@ -120,5 +138,5 @@ export function useTable(fetcher, query = {}, options = {}) {
     )
   }
 
-  return { list, loading, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll }
+  return { list, loading, loadFailed, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll }
 }

@@ -442,10 +442,19 @@ public class WmsMaterialService {
     }
 
     /** 保存辅助单位（整体替换）。库存、成本都按基本单位，辅助单位只用于单据录入换算 */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public void saveUnits(Long materialId, List<WmsMaterialUnit> units) {
+        saveUnits(materialId, units, null);
+    }
+
+    @Transactional
+    public void saveUnits(Long materialId, List<WmsMaterialUnit> units, Long expectedLastId) {
         lockScanCodes();
         WmsMaterial material = lockMaterial(materialId);
+        // 每次整体删除再插入，明细不复用 ID。空组用 0 表示，旧客户端未传时兼容原接口。
+        if (expectedLastId != null && !expectedLastId.equals(Objects.requireNonNullElse(unitMapper.lockLastId(materialId), 0L))) {
+            throw new BizException("wms.error.materialUnitsChanged");
+        }
         java.util.Set<String> names = new java.util.HashSet<>();
         for (WmsMaterialUnit u : units) {
             if (!StringUtils.hasText(u.getUnit()) || u.getUnit().trim().length() > 16) {

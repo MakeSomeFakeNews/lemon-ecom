@@ -14,10 +14,10 @@
     <a-card :bordered="false" class="page-card table-card">
       <a-tabs v-model:active-key="tab" size="small" class="status-tabs" @change="onTab">
         <a-tab-pane v-for="tb in TABS" :key="tb.key">
-          <template #tab>{{ tb.label }}<span class="tab-count">{{ tb.key === 'all' ? allCount : counts[tb.key] || 0 }}</span></template>
+          <template #tab>{{ tb.label }}<span class="tab-count">{{ counts ? (tb.key === 'all' ? allCount : counts[tb.key] || 0) : '—' }}</span></template>
         </a-tab-pane>
       </a-tabs>
-      <TableToolbar :exporter="exportAll" v-model:size="size" v-model:checked="checked" v-model:show-search="showSearch" :columns="columns" @refresh="reload">
+      <TableToolbar :exporter="exportAll" v-model:size="size" v-model:checked="checked" v-model:show-search="showSearch" :columns="columns" @refresh="load">
         <a-button v-perm="'ecom:owhTransfer:add'" type="primary" @click="formRef.openCreate()">
           <template #icon><PlusOutlined /></template>{{ $t('ecomOwh.tr.add') }}
         </a-button>
@@ -52,6 +52,12 @@
           <template v-else-if="column.key === 'totalQty'">{{ qty(record.totalQty) }}</template>
           <template v-else-if="column.key === 'status'">
             <DictTag type="ecom_owh_transfer_status" :value="record.status" />
+            <a-tooltip v-if="record.lateOrderNo" :title="$t('ecomOwh.tr.lateTip', { no: record.lateOrderNo })">
+              <a-tag color="orange">{{ $t('ecomOwh.tr.late') }}</a-tag>
+            </a-tooltip>
+            <a-tooltip v-else-if="record.pendingPushId" :title="$t('ecomOwh.tr.pendingTip', { no: record.transferNo })">
+              <a-tag color="orange">{{ $t('ecomOwh.tr.late') }}</a-tag>
+            </a-tooltip>
             <a-tooltip v-if="record.errorMsg" :title="record.errorMsg"><ExclamationCircleOutlined class="error-icon" /></a-tooltip>
           </template>
           <template v-else-if="column.key === 'inbound'">
@@ -77,13 +83,16 @@
       @sync="(d) => syncIds([d.id])"
       @receive="(d) => receive(d)"
       @cancel="(d) => cancelOne(d)"
+      @confirm-late="confirmLate"
+      @confirm-not-accepted="confirmNotAccepted"
+      @origin-changed="load"
     />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { CheckOutlined, CloseCircleOutlined, ExclamationCircleOutlined, PlusOutlined, SendOutlined, SyncOutlined } from '@ant-design/icons-vue'
 import SearchForm from '@/components/SearchForm.vue'
@@ -95,10 +104,11 @@ import { actionColumn } from '@/components/common/tableActions'
 import TransferForm from './TransferForm.vue'
 import TransferDetail from './TransferDetail.vue'
 import ReceiveModal from './ReceiveModal.vue'
-import { cancelOwhTransfer, owhTransferStatusCounts, pageOwhTransfer, submitOwhTransfer, syncOwhTransfer } from '@/api/ecom/owh'
+import { cancelOwhTransfer, confirmLateOwhTransfer, confirmNotAcceptedOwhTransfer, owhTransferStatusCounts, pageOwhTransfer, submitOwhTransfer, syncOwhTransfer } from '@/api/ecom/owh'
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useRouteOpen } from '@/composables/useRouteOpen'
 import { useTable } from '@/composables/useTable'
 import { OwhTransferStatus } from '@/constants/enums'
@@ -138,51 +148,90 @@ const showSearch = ref(true)
 const emptyQuery = () => ({ keyword: undefined, warehouseId: undefined })
 const query = reactive(emptyQuery())
 const tab = ref('all')
-const { list, loading, size, pagination, selectedKeys, rowSelection, load, search: doSearch, onTableChange, exportAll } = useTable(pageOwhTransfer, query, {
-  params: (q) => ({ ...q, status: tab.value === 'all' ? undefined : tab.value })
+const { list, loading, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll } = useTable(pageOwhTransfer, query, {
+  params: (q) => ({ ...q, status: tab.value === 'all' ? undefined : tab.value }),
+  onLoad: loadCounts,
+  onLoadError: () => {
+    // 主表失败时计数即使已成功返回，也不能和上一轮筛选的旧列表一起显示。
+    latestCounts.cancel()
+    counts.value = undefined
+    list.value = []
+    pagination.total = 0
+    selectedKeys.value = []
+  }
 })
-const counts = ref({})
-const allCount = computed(() => STATUS_TABS.reduce((n, s) => n + Number(counts.value[s] || 0), 0))
-async function loadCounts() {
-  counts.value = (await owhTransferStatusCounts({ ...query })) || {}
-}
-function reload() {
-  load()
-  loadCounts()
-}
-function search() {
-  doSearch()
-  loadCounts()
+const counts = ref()
+const latestCounts = useLatest()
+const allCount = computed(() => STATUS_TABS.reduce((n, s) => n + Number(counts.value?.[s] || 0), 0))
+async function loadCounts({ keyword, warehouseId }) {
+  const isCurrent = latestCounts.begin()
+  counts.value = undefined
+  const res = await owhTransferStatusCounts({ keyword, warehouseId }).catch(() => null)
+  if (isCurrent()) counts.value = res
 }
 function onTab() {
   selectedKeys.value = []
-  doSearch()
+  search()
 }
 function resetQuery() {
   Object.assign(query, emptyQuery())
   search()
 }
 useRouteOpen({ id: (id) => detailRef.value.open(id), keyword: (kw) => (query.keyword = kw), reload: () => search() })
-onMounted(reload)
+onMounted(load)
 
 const formRef = ref()
 const detailRef = ref()
 function afterChange() {
   selectedKeys.value = []
-  reload()
+  load()
   detailRef.value?.reload()
 }
-const submit = useAction((d) => submitOwhTransfer(d.id), {
-  confirm: (d) => ({ title: t('ecomOwh.tr.submitConfirm', { no: d.transferNo }) }),
-  successKey: 'ecomOwh.tr.submitted',
-  reload: () => afterChange()
-})
+function confirmPush(title, action, successKey, okType = 'primary') {
+  Modal.confirm({
+    title,
+    okType,
+    async onOk() {
+      try {
+        await action()
+        message.success(t(successKey))
+      } catch {
+        // 请求拦截器已提示。超时后服务端可能已处理，关闭旧确认框并刷新待核对标记。
+      } finally {
+        afterChange()
+      }
+    }
+  })
+}
+function submit({ id, transferNo, pendingPushId }) {
+  confirmPush(
+    t(pendingPushId ? 'ecomOwh.tr.lookupConfirm' : 'ecomOwh.tr.submitConfirm', { no: transferNo }),
+    () => submitOwhTransfer(id, pendingPushId),
+    pendingPushId ? 'ecomOwh.tr.linked' : 'ecomOwh.tr.submitted'
+  )
+}
+function confirmNotAccepted(id, pendingPushId, no) {
+  confirmPush(t('ecomOwh.tr.notAcceptedConfirm', { no }), () => confirmNotAcceptedOwhTransfer(id, pendingPushId), 'ecomOwh.tr.notAcceptedDone', 'danger')
+}
 const receiveRef = ref()
 const receive = (d) => receiveRef.value.open(d)
+const confirmLate = useAction((id, no, entries = []) => confirmLateOwhTransfer(id, no, (entries || []).map((e) => e.id).join(',')), {
+  confirm: (id, no, entries = []) => ({
+    title: t('ecomOwh.tr.lateConfirm', { no }),
+    content: (entries || []).map((entry) => t('ecomOwh.tr.lateOrigin', entry)).join(' · '),
+    okType: 'danger'
+  }),
+  successKey: 'ecomOwh.cancel.lateDone',
+  reload: () => afterChange()
+})
 async function cancelOne(d) {
-  const st = await cancelOwhTransfer(d.id)
-  message.success(st === OwhTransferStatus.CANCELLED ? t('ecomOwh.tr.cancelled') : t('ecomOwh.tr.intercepting'))
-  afterChange()
+  try {
+    const st = await cancelOwhTransfer(d.id)
+    message.success(st === OwhTransferStatus.CANCELLED ? t('ecomOwh.tr.cancelled') : t('ecomOwh.tr.intercepting'))
+  } finally {
+    // 请求结果不确定时也要刷新，避免继续展示旧的撤单入口。
+    afterChange()
+  }
 }
 const syncing = ref(false)
 async function syncIds(ids) {
@@ -199,7 +248,9 @@ async function syncIds(ids) {
 
 const rowActions = (record) => [
   { type: 'view', onClick: () => detailRef.value.open(record.id) },
-  { key: 'submit', label: t('ecomOwh.tr.submit'), icon: SendOutlined, perm: 'ecom:owhTransfer:push', show: record.status === OwhTransferStatus.DRAFT, onClick: () => submit(record) },
+  { key: 'confirmLate', label: t('ecomOwh.tr.confirmLate'), icon: ExclamationCircleOutlined, perm: 'ecom:owhTransfer:cancel', show: !!record.lateOrderNo, danger: true, onClick: () => confirmLate(record.id, record.lateOrderNo, record.lateOrigins) },
+  { key: 'submit', label: t(record.pendingPushId ? 'ecomOwh.tr.lookup' : 'ecomOwh.tr.submit'), icon: record.pendingPushId ? SyncOutlined : SendOutlined, perm: 'ecom:owhTransfer:push', show: record.status === OwhTransferStatus.DRAFT && !record.lateOrderNo, onClick: () => submit(record) },
+  { key: 'confirmNotAccepted', label: t('ecomOwh.tr.notAccepted'), icon: ExclamationCircleOutlined, perm: 'ecom:owhTransfer:cancel', show: !!record.pendingPushId && !record.lateOrderNo, danger: true, onClick: () => confirmNotAccepted(record.id, record.pendingPushId, record.transferNo) },
   { key: 'sync', label: t('ecomOwh.tr.sync'), icon: SyncOutlined, perm: 'ecom:owhTransfer:sync', show: canSyncTransfer(record), onClick: () => syncIds([record.id]) },
   { key: 'receive', label: t('ecomOwh.tr.receive'), icon: CheckOutlined, perm: 'ecom:owhTransfer:receive', show: canReceiveTransfer(record), onClick: () => receive(record) },
   {
@@ -207,7 +258,7 @@ const rowActions = (record) => [
     label: t('ecomOwh.tr.cancel'),
     icon: CloseCircleOutlined,
     perm: 'ecom:owhTransfer:cancel',
-    show: canCancelTransfer(record),
+    show: canCancelTransfer(record) && !record.lateOrderNo && !record.pendingPushId,
     more: true,
     danger: true,
     confirm: { title: t('ecomOwh.tr.cancelConfirm', { no: record.transferNo }), okType: 'danger' },

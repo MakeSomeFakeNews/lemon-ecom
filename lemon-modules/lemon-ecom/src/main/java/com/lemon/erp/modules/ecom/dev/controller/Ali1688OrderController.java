@@ -77,7 +77,7 @@ public class Ali1688OrderController {
     @PreAuthorize("@ss.hasPerm('ecom:ali1688Order:create')")
     @OperLog(title = TITLE, type = OperType.INSERT)
     public R<CreateResult> create(@Validated @RequestBody Ali1688OrderRequest req) {
-        return R.ok(orderService.createFromPo(req.scmOrderId(), req.accountId(), req.message()));
+        return R.ok(orderService.createFromPo(req.scmOrderId(), req.accountId(), req.message(), req.previewKey()));
     }
 
     @PostMapping("/{id}/sync")

@@ -108,6 +108,10 @@ public final class OwhData {
     public record OutboundState(OwhOutboundStatus status, String rawStatus, String trackingNo, String carrier, LocalDateTime shipTime) {
     }
 
+    /** 参考号查询与单号详情已交叉核实的有效调拨出库单。 */
+    public record TransferOrder(String orderNo, OutboundState state) {
+    }
+
     /**
      * 一条费用
      *

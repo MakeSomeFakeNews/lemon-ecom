@@ -1,6 +1,7 @@
 package com.lemon.erp.modules.scm.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.lemon.erp.common.exception.BizException;
 import com.lemon.erp.framework.ref.MergeImpact;
 import com.lemon.erp.framework.ref.PartnerMergeHandler;
 import com.lemon.erp.framework.ref.PartnerType;
@@ -78,6 +79,9 @@ public class ScmPartnerMergeHandler implements PartnerMergeHandler {
     @Override
     public void merge(PartnerType type, List<Long> sourceIds, Long targetId, String targetName) {
         boolean customer = type == PartnerType.CUSTOMER;
+        if (mergeMapper.selectPendingOrderChange(customer ? OrderKind.SALES : OrderKind.PURCHASE, sourceIds) != null) {
+            throw new BizException("scm.error.orderHasChangeRequestPendingApproval");
+        }
         (customer ? CUSTOMER_REFS : SUPPLIER_REFS).forEach(ref -> mergeMapper.mergeRef(ref, sourceIds, targetId));
         if (customer) {
             mergeCustomerPrices(sourceIds, targetId);
@@ -134,9 +138,11 @@ public class ScmPartnerMergeHandler implements PartnerMergeHandler {
         }
         if (!makeDefault.isEmpty()) {
             supplierPriceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate().set(ScmSupplierPrice::getIsDefault, YES)
+                    .setIncrBy(ScmSupplierPrice::getRevision, 1)
                     .in(ScmSupplierPrice::getId, makeDefault));
         }
         supplierPriceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate().set(ScmSupplierPrice::getSupplierId, targetId)
+                .setIncrBy(ScmSupplierPrice::getRevision, 1)
                 .in(ScmSupplierPrice::getSupplierId, sourceIds));
     }
 

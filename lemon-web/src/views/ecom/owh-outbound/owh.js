@@ -65,7 +65,7 @@ export const isReturnPushed = (r) => r?.status === OwhReturnStatus.PUSHED
 export const canSyncTransfer = (r) => r?.status === OwhTransferStatus.OUT_PUSHED || (r?.status === OwhTransferStatus.IN_TRANSIT && !!r?.toMappingId)
 /** 调入本地仓的在途单可以确认收货 */
 export const canReceiveTransfer = (r) => r?.status === OwhTransferStatus.IN_TRANSIT && !r?.toMappingId
-export const canCancelTransfer = (r) => [OwhTransferStatus.DRAFT, OwhTransferStatus.OUT_PUSHED].includes(r?.status)
+export const canCancelTransfer = (r) => !r?.cancelPending && [OwhTransferStatus.DRAFT, OwhTransferStatus.OUT_PUSHED].includes(r?.status)
 
 /**
  * 流程进度（OwhFlowSteps 使用）：steps 为 [{ title, time }]，at 为当前所在步骤；done 时全部完成。

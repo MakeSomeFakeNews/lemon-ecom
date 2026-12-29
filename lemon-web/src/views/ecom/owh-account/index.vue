@@ -151,6 +151,14 @@ const rowActions = (record) => [
   { type: 'edit', perm: 'ecom:owhAccount:edit', onClick: () => formRef.value.openEdit(record) },
   { key: 'mapping', label: t('ecomOwh.account.mappings'), icon: ClusterOutlined, perm: 'ecom:owhAccount:list', onClick: () => panelRef.value.open(record) },
   { key: 'test', label: t('ecomOwh.account.test'), icon: ApiOutlined, perm: 'ecom:owhAccount:edit', more: true, onClick: () => test(record) },
+  {
+    type: 'password',
+    label: t('ecomOwh.account.recover'),
+    perm: 'ecom:owhAccount:edit',
+    show: userStore.hasPerm('ecom:owhAccount:mapping') && userStore.hasPerm('ecom:owhTransfer:cancel'),
+    more: true,
+    onClick: () => formRef.value.openEdit({ id: record.id, recovery: true })
+  },
   { type: 'delete', perm: 'ecom:owhAccount:remove', more: true, confirm: t('ecomOwh.account.confirmDelete', { name: record.name }), onClick: () => remove(record.id) }
 ]
 </script>

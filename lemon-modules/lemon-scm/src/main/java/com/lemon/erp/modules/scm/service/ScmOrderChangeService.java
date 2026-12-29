@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -84,16 +85,23 @@ public class ScmOrderChangeService {
      */
     @Transactional
     public Long create(OrderKind kind, Long orderId, OrderChangeRequest req) {
-        ScmOrder order = orderService.getAccessible(kind, orderId);
+        ScmOrder order = orderService.lockAccessible(kind, orderId);
         ScmOrderService.checkNotDirect(order);
+        int version = order.getVersion() == null ? 1 : order.getVersion();
+        // 原接口允许省略版本。只有从 V1 起每次升版均有已生效变更单的订单才可继续兼容；
+        // 草稿重编或合并往来单位会单独升版，此后即使原行 ID 仍在也必须校验版本。
+        if (req.expectedVersion() != null ? req.expectedVersion() != version
+                : version > 1 && changeMapper.selectCount(Wrappers.<ScmOrderChange>lambdaQuery()
+                    .eq(ScmOrderChange::getOrderId, orderId)
+                    .eq(ScmOrderChange::getStatus, OrderChangeStatus.APPROVED)) != version - 1) {
+            throw new BizException("scm.error.orderStatusHasChangedRefresh");
+        }
         if (!order.getStatus().isExecutable()) {
             throw new BizException("scm.error.onlyApprovedPartiallyCompletedOrdersChanged");
         }
-        if (changeMapper.exists(Wrappers.<ScmOrderChange>lambdaQuery().eq(ScmOrderChange::getOrderId, orderId)
-                .eq(ScmOrderChange::getStatus, OrderChangeStatus.APPROVING))) {
-            throw new BizException("scm.error.orderHasChangeRequestPendingApproval");
-        }
-        Map<Long, ScmOrderItem> items = orderItemMapper.selectByOrderId(orderId).stream()
+        // 表头 → 变更流水 → 明细。相邻订单的明细范围锁可能阻塞新增行，不能持有它再等待流水。
+        String changeNo = docNoService.next(ScmDocNos.ORDER_CHANGE);
+        Map<Long, ScmOrderItem> items = orderService.lockItems(orderId).stream()
                 .collect(Collectors.toMap(ScmOrderItem::getId, Function.identity()));
         List<ScmOrderChangeItem> lines = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
@@ -140,7 +148,11 @@ public class ScmOrderChangeService {
                     checkWhole(materialService.get(item.getMaterialId()), qty);
                     ci.setNewQty(qty);
                     ci.setNewPrice(l.price() == null ? ci.getOldPrice() : l.price());
-                    ci.setNewDeliveryDate(l.deliveryDate() == null ? item.getDeliveryDate() : l.deliveryDate());
+                    ci.setNewDeliveryDate(Boolean.TRUE.equals(l.clearDeliveryDate()) ? order.getDeliveryDate()
+                            : l.deliveryDate() == null ? item.getDeliveryDate() : l.deliveryDate());
+                    if (unchanged(ci, item) && Objects.equals(ci.getNewDeliveryDate(), item.getDeliveryDate())) {
+                        continue;
+                    }
                 }
             }
             lines.add(ci);
@@ -153,9 +165,10 @@ public class ScmOrderChangeService {
         // 变更后的金额（按当前的出入库情况试算，生效时按届时的情况重新计算）
         BigDecimal newAmount = Decimals.sum(plan(items.values(), lines, oldDiscount, newDiscount), p -> p.result().amount());
         ScmOrderChange c = new ScmOrderChange();
-        c.setChangeNo(docNoService.next(ScmDocNos.ORDER_CHANGE));
+        c.setChangeNo(changeNo);
         c.setOrderId(orderId);
-        c.setVersion((order.getVersion() == null ? 1 : order.getVersion()) + 1);
+        c.setBasisPartnerId(order.getPartnerId());
+        c.setVersion(version + 1);
         c.setReason(req.reason());
         c.setStatus(OrderChangeStatus.APPROVING);
         c.setOldAmount(order.getTotalAmount());
@@ -163,6 +176,14 @@ public class ScmOrderChangeService {
         c.setOldWholeDiscount(oldDiscount);
         c.setNewWholeDiscount(newDiscount);
         changeMapper.insert(c);
+        // 头锁串行化同一订单的变更。先插入再做当前读，既能看见等待期间提交的变更单，
+        // 又不会让不同订单在空区间上先互持间隙锁再插入。冲突回滚本次变更，不发起审批。
+        List<ScmOrderChange> pending = changeMapper.selectList(Wrappers.<ScmOrderChange>lambdaQuery()
+                .select(ScmOrderChange::getId).eq(ScmOrderChange::getOrderId, orderId)
+                .eq(ScmOrderChange::getStatus, OrderChangeStatus.APPROVING).last("FOR UPDATE"));
+        if (pending.size() != 1 || !c.getId().equals(pending.get(0).getId())) {
+            throw new BizException("scm.error.orderHasChangeRequestPendingApproval");
+        }
         lines.forEach(ci -> {
             ci.setChangeId(c.getId());
             changeItemMapper.insert(ci);
@@ -192,22 +213,35 @@ public class ScmOrderChangeService {
     /** 生效：写入订单明细，重算合计，升版本 */
     private void apply(Long changeId) {
         ScmOrderChange c = changeMapper.selectById(changeId);
-        if (c == null || !StatusTransitions.tryChange(changeMapper, ScmOrderChange::getId, changeId, ScmOrderChange::getStatus,
+        if (c == null) {
+            return;
+        }
+        // 审批可能在另一个事务中生效。顺序与提交一致，先锁表头，再锁变更单和明细。
+        ScmOrder order = orderMapper.selectForUpdate(c.getOrderId());
+        if (!StatusTransitions.tryChange(changeMapper, ScmOrderChange::getId, changeId, ScmOrderChange::getStatus,
                 OrderChangeStatus.APPROVING, OrderChangeStatus.APPROVED, w -> w.set(ScmOrderChange::getApproveTime, LocalDateTime.now()))) {
             return;
         }
-        // 先锁定订单：与出入库、关闭串行，按最新的已出入库数量、金额重新计算
-        orderMapper.selectStatusForUpdate(c.getOrderId());
-        ScmOrder order = orderMapper.selectById(c.getOrderId());
+        if (order == null || c.getVersion() != (order.getVersion() == null ? 1 : order.getVersion()) + 1
+                || c.getOldAmount().compareTo(order.getTotalAmount()) != 0
+                || c.getOldWholeDiscount() != null && c.getOldWholeDiscount().compareTo(Decimals.nz(order.getWholeDiscount())) != 0) {
+            throw new BizException("scm.error.orderStatusHasChangedRefresh");
+        }
         if (!order.getStatus().isExecutable() && order.getStatus() != OrderStatus.COMPLETED) {
             throw new BizException("scm.error.orderClosedChangeCannotTakeEffect", order.getOrderNo());
         }
         boolean sales = order.getKind() == OrderKind.SALES;
         List<ScmOrderChangeItem> changes = changeItemMapper.selectList(Wrappers.<ScmOrderChangeItem>lambdaQuery()
                 .eq(ScmOrderChangeItem::getChangeId, changeId).orderByAsc(ScmOrderChangeItem::getId));
+        // 升级前的申请没有往来单位快照。若只新增行或只调优惠，也没有旧行可核对，需驳回重提。
+        if (c.getBasisPartnerId() == null
+                ? changes.stream().allMatch(line -> line.getAction() == OrderChangeAction.ADD)
+                : !c.getBasisPartnerId().equals(order.getPartnerId())) {
+            throw new BizException("scm.error.orderStatusHasChangedRefresh");
+        }
         BigDecimal oldDiscount = Decimals.money(order.getWholeDiscount());
         BigDecimal newDiscount = c.getNewWholeDiscount() == null ? oldDiscount : c.getNewWholeDiscount();
-        List<ScmOrderItem> current = orderItemMapper.selectByOrderId(order.getId());
+        List<ScmOrderItem> current = orderService.lockItems(order.getId());
         for (ScmOrderChangeItem ci : changes) {
             if (ci.getAction() == OrderChangeAction.REMOVE) {
                 if (orderItemMapper.delete(Wrappers.<ScmOrderItem>lambdaQuery().eq(ScmOrderItem::getId, ci.getOrderItemId())
@@ -225,7 +259,8 @@ public class ScmOrderChangeService {
                 }
             }
         }
-        for (Planned p : plan(current, changes, oldDiscount, newDiscount)) {
+        List<Planned> planned = plan(current, changes, oldDiscount, newDiscount);
+        for (Planned p : planned) {
             ScmOrderChangeItem ci = p.change();
             OrderLineAmounts.LineResult r = p.result();
             if (p.item() == null) {
@@ -234,6 +269,7 @@ public class ScmOrderChangeService {
                 item.setMaterialId(ci.getMaterialId());
                 item.setQty(ci.getNewQty());
                 item.setPrice(r.price());
+                item.setGrossUnitPrice(ci.getNewPrice());
                 item.setTaxRate(ci.getTaxRate());
                 item.setAmount(r.amount());
                 item.setTaxAmount(tax(item.getAmount(), item.getTaxRate()));
@@ -252,12 +288,41 @@ public class ScmOrderChangeService {
             }
             ScmOrderItem item = p.item();
             BigDecimal qty = ci == null ? item.getQty() : ci.getNewQty();
-            if (r.price() == null && ci == null) {
+            if (r.price() == null || ((ci == null || unchanged(ci, item)) && r.amount().compareTo(item.getAmount()) == 0
+                    && r.share().compareTo(Decimals.nz(item.getDiscountShare())) == 0)) {
+                // 其他行参与重分摊，本行金额、数量和单价均未改变时保留本行的结算起点。
+                if (ci != null) {
+                    orderItemMapper.update(Wrappers.<ScmOrderItem>lambdaUpdate()
+                            .set(ScmOrderItem::getDeliveryDate, ci.getNewDeliveryDate())
+                            .set(ScmOrderItem::getUpdateTime, LocalDateTime.now())
+                            .eq(ScmOrderItem::getId, item.getId()));
+                }
                 continue;
             }
+            OrderLineAmounts.Pending pending = OrderLineAmounts.Pending.of(item).take(OrderLineAmounts.openQty(item, qty));
+            BigDecimal grossPrice = ci == null ? OrderLineAmounts.grossPrice(item) : ci.getNewPrice();
+            BigDecimal fixedQty = OrderLineAmounts.shippedQty(item).add(pending.qty());
+            BigDecimal fixedAmount = item.getDoneAmount().add(pending.amount());
+            // 同价段缩量再扩回时仍应从原起点累计舍入，不能把缩量时的半分尾差冻结下来。
+            // 纳入另计的折后超发、跨越原起点或取消不同价的待补时，按剩余固定数量和金额重新起算。
+            boolean cutPending = pending.qty().compareTo(Decimals.nz(item.getPendingReplenishQty())) < 0;
+            boolean reset = grossPrice.compareTo(OrderLineAmounts.grossPrice(item)) != 0
+                    || OrderLineAmounts.hasDiscountedExcess(item)
+                    || qty.compareTo(Decimals.nz(item.getPriceStartQty())) < 0
+                    || (cutPending && (pending.price() == null || pending.price().compareTo(grossPrice) != 0));
             orderItemMapper.update(Wrappers.<ScmOrderItem>lambdaUpdate()
                     .set(ScmOrderItem::getQty, qty)
-                    .set(r.price() != null, ScmOrderItem::getPrice, r.price())
+                    .set(ScmOrderItem::getPendingReplenishQty, pending.qty())
+                    .set(ScmOrderItem::getPendingReplenishAmount, pending.amount())
+                    .set(ScmOrderItem::getPendingReplenishShare, pending.share())
+                    .set(pending.qty().signum() == 0, ScmOrderItem::getPendingGrossPrice, null)
+                    .set(reset, ScmOrderItem::getPriceStartQty, fixedQty)
+                    .set(reset, ScmOrderItem::getPriceStartAmount, fixedAmount.add(item.getDoneShare()).add(pending.share()))
+                    .set(ScmOrderItem::getSettlementStartQty, fixedQty)
+                    .set(ScmOrderItem::getSettlementStartAmount, fixedAmount)
+                    .set(ScmOrderItem::getExecutedGrossPrice, OrderLineAmounts.absorbedPrice(item))
+                    .set(ScmOrderItem::getPrice, r.price())
+                    .set(ScmOrderItem::getGrossUnitPrice, grossPrice)
                     .set(ScmOrderItem::getAmount, r.amount())
                     .set(ScmOrderItem::getTaxAmount, tax(r.amount(), item.getTaxRate()))
                     .set(ScmOrderItem::getDiscountShare, r.share())
@@ -268,19 +333,24 @@ public class ScmOrderChangeService {
                 reservationService.releaseItem(ScmReservationService.SOURCE_SALES, item.getId());
             }
         }
-        List<ScmOrderItem> items = orderItemMapper.selectList(Wrappers.<ScmOrderItem>lambdaQuery().eq(ScmOrderItem::getOrderId, order.getId()));
+        var update = Wrappers.<ScmOrder>lambdaUpdate()
+                .set(ScmOrder::getVersion, c.getVersion())
+                .set(ScmOrder::getUpdateTime, LocalDateTime.now())
+                .eq(ScmOrder::getId, order.getId());
+        if (planned.size() == current.size() && planned.stream().allMatch(p -> p.result().price() == null)) {
+            // 只改交期不用重写表头金额、执行状态或待补余额。
+            orderMapper.update(update);
+            return;
+        }
+        List<ScmOrderItem> items = orderItemMapper.selectForUpdate(order.getId());
         if (items.isEmpty()) {
             throw new BizException("scm.error.orderMustHaveLeastOneLine");
         }
-        orderMapper.update(Wrappers.<ScmOrder>lambdaUpdate()
-                .set(ScmOrder::getTotalQty, Decimals.sum(items, ScmOrderItem::getQty))
+        orderMapper.update(update.set(ScmOrder::getTotalQty, Decimals.sum(items, ScmOrderItem::getQty))
                 .set(ScmOrder::getTotalAmount, Decimals.sum(items, ScmOrderItem::getAmount))
                 .set(ScmOrder::getTaxAmount, Decimals.sum(items, ScmOrderItem::getTaxAmount))
-                .set(ScmOrder::getWholeDiscount, newDiscount)
-                .set(ScmOrder::getVersion, c.getVersion())
-                .set(ScmOrder::getUpdateTime, LocalDateTime.now())
-                .eq(ScmOrder::getId, order.getId()));
-        orderService.refreshStatus(order.getId());
+                .set(ScmOrder::getWholeDiscount, newDiscount));
+        orderService.refreshStatus(order.getId(), items);
     }
 
     /**
@@ -316,11 +386,15 @@ public class ScmOrderChangeService {
             BigDecimal qty = ci == null ? item.getQty() : ci.getNewQty();
             BigDecimal price = ci == null ? OrderLineAmounts.grossPrice(item) : ci.getNewPrice();
             BigDecimal open = OrderLineAmounts.openQty(item, qty);
+            // 数量减少时先取消普通未执行部分，若仍需减少则按比例保留待补余额。待补部分沿用原成交金额及优惠。
+            OrderLineAmounts.Pending pending = OrderLineAmounts.Pending.of(item).take(open);
+            BigDecimal regular = open.subtract(pending.qty());
             boolean same = ci == null || unchanged(ci, item);
-            boolean keep = !affecting || (discounted ? same && open.signum() == 0 : same);
+            boolean keep = !affecting || (discounted ? same && regular.signum() == 0 : same);
             lines.add(keep ? OrderLineAmounts.ChangeLine.kept(item.getAmount(), item.getDiscountShare())
-                    : new OrderLineAmounts.ChangeLine(qty, price, open, Decimals.nz(item.getDoneAmount()),
-                    discounted ? OrderLineAmounts.consumedShare(item) : BigDecimal.ZERO, false, null, null));
+                    : new OrderLineAmounts.ChangeLine(qty, price, regular, Decimals.nz(item.getDoneAmount()).add(pending.amount()),
+                    discounted ? OrderLineAmounts.consumedShare(item).add(pending.share()) : BigDecimal.ZERO, false, null, null,
+                    OrderLineAmounts.openGross(item, regular, price)));
             kept.add(item);
             keptChanges.add(ci);
         }

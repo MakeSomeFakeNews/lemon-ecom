@@ -2,6 +2,7 @@ package com.lemon.erp.modules.wms.mapper;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lemon.erp.modules.wms.dto.FlowQuery;
+import com.lemon.erp.modules.wms.dto.StockDocBalance;
 import com.lemon.erp.modules.wms.dto.StockFlow;
 import com.lemon.erp.modules.wms.dto.StockFlowView;
 import com.lemon.erp.modules.wms.dto.StockHistoryQuery;
@@ -35,6 +36,9 @@ public interface WmsStockFlowMapper {
      * @return [{materialId, qty, amount}]
      */
     List<Map<String, Object>> selectDocCosts(@Param("kind") StockBizType kind, @Param("docIds") Collection<Long> docIds);
+
+    /** 锁定读取一组出入库单的已计价流水，按物料、方向汇总数量和金额。 */
+    List<StockDocBalance> selectDocBalances(@Param("docIds") Collection<Long> docIds);
 
     /**
      * 按来源单号汇总某类出入库单各物料的成本金额、数量合计（只含已计价的流水）

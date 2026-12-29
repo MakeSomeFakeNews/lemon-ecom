@@ -7,6 +7,7 @@ import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.common.result.PageResult;
 import com.lemon.erp.common.util.Decimals;
 import com.lemon.erp.modules.ecom.connector.ConnectorSigns;
+import com.lemon.erp.modules.ecom.connector.HttpJson;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Client;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Context;
 import com.lemon.erp.modules.ecom.dev.ali1688.Ali1688Models;
@@ -24,9 +25,11 @@ import com.lemon.erp.modules.ecom.dev.entity.Ecom1688OrderItem;
 import com.lemon.erp.modules.ecom.dev.mapper.Ecom1688OrderItemMapper;
 import com.lemon.erp.modules.ecom.dev.mapper.Ecom1688OrderMapper;
 import com.lemon.erp.modules.ecom.dev.model.Ali1688OrderStatus;
+import com.lemon.erp.modules.ecom.service.EcomTokenLock;
 import com.lemon.erp.modules.scm.entity.ScmOrder;
 import com.lemon.erp.modules.scm.entity.ScmOrderItem;
 import com.lemon.erp.modules.scm.model.OrderKind;
+import com.lemon.erp.modules.scm.model.OrderStatus;
 import com.lemon.erp.modules.scm.service.ScmOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +44,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +75,7 @@ public class Ali1688OrderService {
     private final ScmOrderService scmOrderService;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final EcomTokenLock orderLock;
 
     public PageResult<Ecom1688Order> page(long current, long size, Ali1688OrderStatus status, String keyword, Long scmOrderId) {
         Page<Ecom1688Order> page = Page.of(current, size);
@@ -110,18 +113,27 @@ public class Ali1688OrderService {
 
     // ---------------------------------------------------------------- 一键下单
 
+    /** 由服务端的同一份预览生成，包含货源主键、版本和实际下单参数。历史单 ID 区分取消后再次下单。 */
+    private record PreviewState(Long orderId, String orderNo, Integer version, OrderStatus status, Long partnerId,
+                                List<PreviewGroup> groups, List<Long> previousOrders) {
+    }
+
     /** 下单预览：可下单的明细按卖家分组，列出没有货源或已下过单的明细 */
     public OrderPreview preview(Long scmOrderId) {
         ScmOrder po = scmOrderService.detail(OrderKind.PURCHASE, scmOrderId);
         List<ScmOrderItem> items = po.getItems() == null ? List.of() : po.getItems();
         Map<Long, Ecom1688Offer> offers = offerService.byMaterials(items.stream().map(ScmOrderItem::getMaterialId).collect(Collectors.toSet()));
-        Set<Long> ordered = orderedItemIds(scmOrderId);
+        // 预览和卖家级下单次数使用同一批历史单，避免相同预览在并发落库后取得不同的外部单号。
+        List<Ecom1688Order> existing = orderMapper.selectByScmOrder(scmOrderId);
+        Set<Long> active = existing.stream().filter(o -> o.getStatus() != Ali1688OrderStatus.CANCEL
+                && o.getStatus() != Ali1688OrderStatus.TERMINATED).map(Ecom1688Order::getId).collect(Collectors.toSet());
+        Map<Long, Set<Long>> history = orderHistory(existing);
         Map<String, List<PreviewLine>> groups = new LinkedHashMap<>();
         Map<String, String> sellerNames = new LinkedHashMap<>();
         List<SkippedLine> skipped = new ArrayList<>();
         for (ScmOrderItem it : items) {
             BigDecimal open = Decimals.nz(it.getQty()).subtract(Decimals.nz(it.getDoneQty()));
-            if (ordered.contains(it.getId())) {
+            if (history.getOrDefault(it.getId(), Set.of()).stream().anyMatch(active::contains)) {
                 skipped.add(new SkippedLine(it.getId(), it.getMaterialCode(), it.getMaterialName(), it.getQty(), Messages.get("ecom.text.dev.lineOrdered")));
                 continue;
             }
@@ -141,38 +153,55 @@ public class Ali1688OrderService {
             sellerNames.putIfAbsent(seller, o.getSellerName());
             groups.computeIfAbsent(seller, k -> new ArrayList<>()).add(new PreviewLine(it.getId(), it.getMaterialId(), it.getMaterialCode(),
                     it.getMaterialName(), open, o.getOfferId(), o.getSpecId(), o.getTitle(), o.getSpecText(), o.getImageUrl(), ratio, aliQty,
-                    o.getMinOrderQty(), o.getPrice(), amount, o.getMinOrderQty() != null && aliQty < o.getMinOrderQty()));
+                    o.getMinOrderQty(), o.getPrice(), amount, o.getMinOrderQty() != null && aliQty < o.getMinOrderQty(),
+                    o.getId(), o.getRevision()));
         }
         List<PreviewGroup> list = new ArrayList<>();
-        groups.forEach((seller, lines) -> list.add(new PreviewGroup(seller.isEmpty() ? null : seller, sellerNames.get(seller), lines,
-                Decimals.money(Decimals.sum(lines, PreviewLine::amount)))));
+        groups.forEach((seller, lines) -> {
+            long previous = lines.stream().flatMap(l -> history.getOrDefault(l.scmOrderItemId(), Set.of()).stream()).distinct().count();
+            list.add(new PreviewGroup(seller.isEmpty() ? null : seller, sellerNames.get(seller), lines,
+                    Decimals.money(Decimals.sum(lines, PreviewLine::amount)), previous + 1));
+        });
         boolean canOrder = po.getStatus().isExecutable() && !list.isEmpty();
-        return new OrderPreview(po.getId(), po.getOrderNo(), po.getStatus(), po.getPartnerName(), canOrder, list, skipped,
-                orderMapper.selectByScmOrder(scmOrderId));
+        PreviewState state = new PreviewState(po.getId(), po.getOrderNo(), po.getVersion(), po.getStatus(), po.getPartnerId(),
+                list, existing.stream().map(Ecom1688Order::getId).toList());
+        String previewKey = ConnectorSigns.sha256Hex(objectMapper.writeValueAsString(state));
+        return new OrderPreview(po.getId(), po.getOrderNo(), po.getStatus(), po.getPartnerName(), canOrder, list, skipped, existing, previewKey);
     }
 
-    /** 采购订单中已经下过 1688 单（未取消 / 终止）的明细 */
-    private Set<Long> orderedItemIds(Long scmOrderId) {
-        List<Ecom1688Order> orders = orderMapper.selectList(Wrappers.<Ecom1688Order>lambdaQuery().eq(Ecom1688Order::getScmOrderId, scmOrderId)
-                .notIn(Ecom1688Order::getStatus, Ali1688OrderStatus.CANCEL, Ali1688OrderStatus.TERMINATED));
+    /** 采购明细对应的全部历史单，取消的订单也计入该组的下单次数。 */
+    private Map<Long, Set<Long>> orderHistory(List<Ecom1688Order> orders) {
         if (orders.isEmpty()) {
-            return Set.of();
+            return Map.of();
         }
         return itemMapper.selectList(Wrappers.<Ecom1688OrderItem>lambdaQuery()
+                        .select(Ecom1688OrderItem::getScmOrderItemId, Ecom1688OrderItem::getOrderId)
                         .in(Ecom1688OrderItem::getOrderId, orders.stream().map(Ecom1688Order::getId).toList()))
-                .stream().map(Ecom1688OrderItem::getScmOrderItemId).filter(Objects::nonNull).collect(Collectors.toCollection(HashSet::new));
+                .stream().filter(i -> i.getScmOrderItemId() != null)
+                .collect(Collectors.groupingBy(Ecom1688OrderItem::getScmOrderItemId,
+                        Collectors.mapping(Ecom1688OrderItem::getOrderId, Collectors.toSet())));
     }
 
     /**
      * 一键下单：采购订单须已审核（可入库），按卖家拆单逐个调用 1688 快速下单；成功的保存并回写外部单号，失败的列出原因
      */
-    public CreateResult createFromPo(Long scmOrderId, Long accountId, String message) {
+    public CreateResult createFromPo(Long scmOrderId, Long accountId, String message, String previewKey) {
+        try (EcomTokenLock.Lease lease = orderLock.claimOnce("ALI1688_ORDER:" + scmOrderId, "ecom.error.dev.orderCreating")) {
+            return createConfirmed(scmOrderId, accountId, message, previewKey, lease);
+        }
+    }
+
+    private CreateResult createConfirmed(Long scmOrderId, Long accountId, String message, String previewKey, EcomTokenLock.Lease lease) {
         OrderPreview preview = preview(scmOrderId);
         if (!preview.scmOrderStatus().isExecutable()) {
             throw new BizException("ecom.error.dev.poNotApproved", preview.scmOrderNo());
         }
         if (preview.groups().isEmpty()) {
             throw new BizException("ecom.error.dev.poNothingToOrder", preview.scmOrderNo());
+        }
+        // 校验整批后再发出第一笔请求；后续各卖家只使用这份已核实的明细。
+        if (!preview.previewKey().equals(previewKey)) {
+            throw new BizException("ecom.error.dev.orderPreviewChanged", preview.scmOrderNo());
         }
         Long account = accountId == null ? accountService.defaultAccountId() : accountId;
         Ecom1688Account acc = accountService.get(account);
@@ -183,9 +212,17 @@ public class Ali1688OrderService {
         for (PreviewGroup g : preview.groups()) {
             List<Ali1688Models.Cargo> cargos = cargos(g.lines());
             String seller = g.sellerName() != null ? g.sellerName() : g.sellerLoginId() != null ? g.sellerLoginId() : "-";
+            // 逐个卖家续期，涵盖 HTTP 重试和回写。若已被接管，不能继续使用曾经通过校验的预览。
+            if (!lease.renew(Math.toIntExact(HttpJson.requestWindow().plusSeconds(30).toSeconds()))) {
+                if (created.isEmpty()) {
+                    throw new BizException("ecom.error.dev.orderPreviewChanged", preview.scmOrderNo());
+                }
+                failures.add(Messages.get("ecom.error.dev.orderPreviewChanged", preview.scmOrderNo()));
+                break;
+            }
             Ali1688Models.CreatedOrder r;
             try {
-                r = client.createOrder(ctx, address, cargos, message, outOrderId(preview.scmOrderNo(), g.lines(), cargos));
+                r = client.createOrder(ctx, address, cargos, message, outOrderId(preview.scmOrderNo(), g.attempt(), cargos));
             } catch (BizException e) {
                 log.warn("1688 order failed for PO {} seller {}: {}", preview.scmOrderNo(), seller, e.getMessage());
                 accountService.recordError(account, e.getMessage());
@@ -224,13 +261,10 @@ public class Ali1688OrderService {
      * 外部订单号（1688 用它做幂等）：采购订单号 + 商品内容摘要 + 第几次下单。没有收到响应而重试时不变，不会重复下单；
      * 其他卖家的订单、取消后重新下单时不同
      */
-    private String outOrderId(String scmOrderNo, List<PreviewLine> lines, List<Ali1688Models.Cargo> cargos) {
-        long times = itemMapper.selectList(Wrappers.<Ecom1688OrderItem>lambdaQuery()
-                        .in(Ecom1688OrderItem::getScmOrderItemId, lines.stream().map(PreviewLine::scmOrderItemId).toList()))
-                .stream().map(Ecom1688OrderItem::getOrderId).distinct().count();
+    private String outOrderId(String scmOrderNo, long attempt, List<Ali1688Models.Cargo> cargos) {
         String content = cargos.stream().map(c -> c.offerId() + "/" + Objects.toString(c.specId(), "") + "x" + c.quantity()).sorted()
                 .collect(Collectors.joining(","));
-        return scmOrderNo + "-" + ConnectorSigns.sha256Hex(content).substring(0, 8) + "-" + (times + 1);
+        return scmOrderNo + "-" + ConnectorSigns.sha256Hex(content).substring(0, 8) + "-" + attempt;
     }
 
     private static Ali1688Models.Address address(Ecom1688Account a) {

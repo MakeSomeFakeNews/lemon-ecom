@@ -754,6 +754,7 @@ export default {
   },
   advance: {
     keywordPh: 'No. or remark',
+    sourceSettlement: 'From receipt or payment {no}',
     onlyOpen: 'With balance only',
     tipReceipt: 'Register prepayments received from customers as advance receipts (Dr Bank Deposits / Cr Advances from Customers); after receivables are issued, offset them here (Dr Advances from Customers / Cr Accounts Receivable).',
     tipPayment: 'Register prepayments made to suppliers as advance payments (Dr Prepayments / Cr Bank Deposits); after payables are received, offset them here (Dr Accounts Payable / Cr Prepayments).',

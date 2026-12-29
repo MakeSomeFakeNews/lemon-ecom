@@ -18,24 +18,40 @@
 
     <insert id="insertBatch">
         INSERT INTO scm_trade_doc_item (doc_id, order_item_id, material_id, warehouse_id, location_id, batch_no, production_date,
-                                        expiry_date, qty, price, tax_rate, amount, tax_amount, gross_price, discount_share,
-                                        freight_share, serial_nos, remark,
+                                        expiry_date, qty, price, tax_rate, amount, tax_amount, gross_price, discount_share, discount_share_net,
+                                        freight_share, stock_cost_amount, serial_nos, remark,
                                         create_time, update_time) VALUES
         <foreach collection="list" item="i" separator=",">
             (#{i.docId}, #{i.orderItemId}, #{i.materialId}, #{i.warehouseId}, #{i.locationId}, #{i.batchNo}, #{i.productionDate},
              #{i.expiryDate}, #{i.qty}, #{i.price}, #{i.taxRate}, #{i.amount}, #{i.taxAmount}, #{i.grossPrice},
-             COALESCE(CAST(#{i.discountShare} AS DECIMAL(18, 2)), 0), COALESCE(CAST(#{i.freightShare} AS DECIMAL(18, 2)), 0), #{i.serialNos},
+             COALESCE(CAST(#{i.discountShare} AS DECIMAL(18, 2)), 0), #{i.discountShareNet},
+             COALESCE(CAST(#{i.freightShare} AS DECIMAL(18, 2)), 0), #{i.stockCostAmount}, #{i.serialNos},
              #{i.remark}, NOW(), NOW())
         </foreach>
     </insert>
 
-    <select id="selectLastWmsDocs" resultType="java.util.Map">
-        SELECT i.order_item_id AS "orderItemId", MAX(d.wms_doc_id) AS "wmsDocId"
+    <select id="selectMovements" resultType="com.lemon.erp.modules.scm.mapper.ScmTradeDocItemMapper$Movement" flushCache="true">
+        SELECT h.order_item_id, h.kind, h.exchange_rate, SUM(h.qty) AS qty, SUM(h.amount) AS amount,
+               SUM(h.tax_amount) AS tax_amount, SUM(h.discount_share) AS discount_share, SUM(h.discount_share_net) AS discount_share_net
+        FROM (
+            SELECT i.order_item_id, d.kind, d.exchange_rate, i.qty, i.amount, i.tax_amount, i.discount_share,
+                   COALESCE(i.discount_share_net, ROUND(i.discount_share * 100 / (100 + i.tax_rate), 2)) AS discount_share_net
+            FROM scm_trade_doc_item i
+            JOIN scm_trade_doc d ON d.id = i.doc_id
+            WHERE i.order_item_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            <if test="lock">FOR UPDATE</if>
+        ) h
+        GROUP BY h.order_item_id, h.kind, h.exchange_rate
+    </select>
+
+    <select id="selectWmsDocsNewestFirst" resultType="java.util.Map">
+        SELECT i.order_item_id AS "orderItemId", d.wms_doc_id AS "wmsDocId"
         FROM scm_trade_doc_item i
         JOIN scm_trade_doc d ON d.id = i.doc_id
         WHERE d.kind = #{kind} AND d.wms_doc_id IS NOT NULL
           AND i.order_item_id IN <foreach collection="orderItemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-        GROUP BY i.order_item_id
+        GROUP BY i.order_item_id, d.wms_doc_id
+        ORDER BY d.wms_doc_id DESC, i.order_item_id
     </select>
 
     <select id="sumQtyByDocNo" resultType="java.math.BigDecimal">

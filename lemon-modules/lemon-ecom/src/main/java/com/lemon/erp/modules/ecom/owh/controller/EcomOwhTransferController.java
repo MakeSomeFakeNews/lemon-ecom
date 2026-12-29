@@ -7,6 +7,7 @@ import com.lemon.erp.framework.log.OperLog;
 import com.lemon.erp.framework.log.OperType;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.IdsRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.ReceiveRequest;
+import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.TransferOriginRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.TransferRequest;
 import com.lemon.erp.modules.ecom.owh.entity.EcomOwhTransfer;
 import com.lemon.erp.modules.ecom.owh.model.OwhTransferStatus;
@@ -74,8 +75,25 @@ public class EcomOwhTransferController {
     @PostMapping("/{id}/submit")
     @PreAuthorize("@ss.hasPerm('ecom:owhTransfer:push')")
     @OperLog(title = "海外仓调拨单提交", type = OperType.OTHER) // i18n-ignore 操作日志标题存库
-    public R<OwhTransferStatus> submit(@PathVariable Long id) {
-        return R.ok(transferService.submit(id));
+    public R<OwhTransferStatus> submit(@PathVariable Long id, @RequestParam(required = false) String expectedPendingPushId) {
+        return R.ok(transferService.submit(id, expectedPendingPushId));
+    }
+
+    /** 在服务商后台核实请求已结束且未受理，再次查单后解除这一次待核对标记 */
+    @PostMapping("/{id}/confirm-not-accepted")
+    @PreAuthorize("@ss.hasPerm('ecom:owhTransfer:cancel')")
+    @OperLog(title = "确认海外仓调拨未受理", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
+    public R<Void> confirmNotAccepted(@PathVariable Long id, @RequestParam String expectedPendingPushId) {
+        transferService.confirmNotAccepted(id, expectedPendingPushId);
+        return R.ok();
+    }
+
+    @PostMapping("/{id}/restore-origin")
+    @PreAuthorize("@ss.hasPerm('ecom:owhTransfer:cancel') and @ss.hasPerm('ecom:owhAccount:mapping')")
+    @OperLog(title = "核实海外仓调拨原推送信息", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
+    public R<Void> restoreOrigin(@PathVariable Long id, @Validated @RequestBody TransferOriginRequest req) {
+        transferService.restoreOrigin(id, req);
+        return R.ok();
     }
 
     /** 同步（批量），返回 调拨单 ID → 失败原因 */
@@ -113,5 +131,15 @@ public class EcomOwhTransferController {
     @OperLog(title = "海外仓调拨单", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
     public R<OwhTransferStatus> cancel(@PathVariable Long id) {
         return R.ok(transferService.cancel(id));
+    }
+
+    /** 已在服务商后台核实并处理弹窗所列的迟到受理单 */
+    @PostMapping("/{id}/confirm-late")
+    @PreAuthorize("@ss.hasPerm('ecom:owhTransfer:cancel')")
+    @OperLog(title = "核对海外仓调拨受理单", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
+    public R<Void> confirmLate(@PathVariable Long id, @RequestParam String expectedLateOrderNo,
+                               @RequestParam(defaultValue = "") String expectedLateOriginIds) {
+        transferService.confirmLate(id, expectedLateOrderNo, expectedLateOriginIds);
+        return R.ok();
     }
 }

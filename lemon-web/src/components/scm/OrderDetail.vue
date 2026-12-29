@@ -14,6 +14,9 @@
     </template>
 
     <a-spin :spinning="loading">
+      <a-alert v-if="stale && !loading && !changeOpen" type="warning" show-icon class="doc-desc" :message="$t('scm.orderChange.reloadFailed')">
+        <template #action><a @click="load">{{ $t('common.action.refresh') }}</a></template>
+      </a-alert>
       <template v-if="detail">
         <a-alert v-if="detail.source === OrderSource.DIRECT" type="info" show-icon class="direct-alert" :message="$t('scm.order.directHint')" />
         <a-descriptions :column="{ xs: 1, sm: 2, lg: 3 }" size="small" class="doc-desc">
@@ -126,13 +129,20 @@
 
     <template v-if="detail && actions.length" #footer>
       <div class="drawer-footer">
-        <a-button v-for="a in actions" :key="a.key" :type="a.primary ? 'primary' : 'default'" :danger="a.danger" @click="a.run">
+        <a-button v-for="a in actions" :key="a.key" :type="a.primary ? 'primary' : 'default'" :danger="a.danger" :disabled="stale" @click="runAction(a)">
           <template #icon><component :is="a.icon" /></template>{{ a.label }}
         </a-button>
       </div>
     </template>
-    <OrderChangeDrawer v-model:open="changeOpen" :kind="kind" :order="detail" @success="onChanged" />
   </SubPage>
+  <OrderChangeDrawer
+    v-model:open="changeOpen"
+    :kind="kind"
+    :order="changeTarget"
+    :stale="stale || changeTarget !== detail"
+    @success="onChanged"
+    @stale="invalidate"
+  />
 </template>
 
 <script setup>
@@ -155,6 +165,7 @@ import DictTag from '@/components/DictTag.vue'
 import { useDict } from '@/composables/useDict'
 import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
+import { isHandledError } from '@/utils/request'
 import AttachmentPanel from '@/components/AttachmentPanel.vue'
 import ChangeLogPanel from '@/components/ChangeLogPanel.vue'
 import Ali1688PoPanel from '@/components/ecom/dev/Ali1688PoPanel.vue'
@@ -181,7 +192,14 @@ const props = defineProps({
   kind: { type: String, required: true },
   orderId: Number
 })
-const emit = defineEmits(['update:open', 'edit', 'trade', 'changed'])
+const emit = defineEmits(['update:open', 'edit', 'trade', 'changed', 'beforeAction'])
+
+function runAction(action) {
+  if (stale.value) return
+  // 改单、关闭等入口也要作废前一次尚未返回的入库 / 出库请求。
+  emit('beforeAction')
+  action.run()
+}
 
 const { t } = useI18n()
 const userStore = useUserStore()
@@ -252,12 +270,29 @@ const symbol = computed(() => currencySymbol(detail.value?.currency))
 
 // 订单变更
 const changeOpen = ref(false)
+// 打开时固定编辑基准，详情刷新不能替换进行中的编辑。
+const changeTarget = ref()
 const changeSeq = ref(0)
-async function onChanged() {
-  changeSeq.value++
-  tab.value = 'changes'
-  await load()
+const stale = ref(false)
+const sameOrder = ({ kind, orderId }) => props.open && props.kind === kind && props.orderId === orderId
+
+// 表单已重开时，保留编辑基准和新输入，提交前核对版本，返回详情时再重读。
+function invalidate(target) {
+  if (!sameOrder(target)) return
+  stale.value = true
+  if (!changeOpen.value) return load()
+  latestLoad.cancel()
+  loading.value = false
+}
+watch(changeOpen, (open) => {
+  if (!open && props.open && stale.value && !loading.value) return load()
+})
+function onChanged(target) {
   emit('changed')
+  if (!sameOrder(target)) return
+  changeSeq.value++
+  if (target.refreshDetail) tab.value = 'changes'
+  return invalidate(target)
 }
 const trades = reactive({})
 
@@ -283,40 +318,62 @@ async function saveSalesman() {
 const latestLoad = useLatest()
 async function load() {
   const isCurrent = latestLoad.begin()
+  const orderId = props.orderId
   loading.value = true
   try {
-    const res = await getOrder(props.kind, props.orderId)
+    const res = await getOrder(props.kind, orderId)
     if (!isCurrent()) return
+    if (res?.id !== orderId || !Array.isArray(res.items) || res.items.some((i) => i?.id == null)) {
+      stale.value = true
+      return
+    }
     detail.value = res
+    stale.value = false
     await Promise.all(
       conf.value.trades.map(async (t) => {
-        trades[t] = can(`${t}:list`) ? (await pageTrade(t, { orderId: props.orderId, current: 1, size: 100 })).records : []
+        const records = can(`${t}:list`) ? (await pageTrade(t, { orderId, current: 1, size: 100 })).records : []
+        if (isCurrent()) trades[t] = records
       })
     )
-    if (!isCurrent()) return
   } finally {
     if (isCurrent()) loading.value = false
   }
 }
 
 watch(
-  () => props.open && props.orderId,
-  (v) => {
+  [() => props.open && props.orderId, () => props.kind],
+  ([v]) => {
+    latestLoad.cancel()
+    loading.value = false
+    stale.value = false
+    changeOpen.value = false
+    changeTarget.value = undefined
+    salesmanEditing.value = false
+    conf.value.trades.forEach((t) => { trades[t] = [] })
     detail.value = undefined
     tab.value = 'items'
-    if (v) load()
+    if (v) return load()
   }
 )
 
 function confirmAction(title, content, api, success) {
+  const target = { kind: props.kind, orderId: props.orderId }
+  const snapshot = detail.value
   Modal.confirm({
     title,
     content,
     async onOk() {
-      const res = await api(props.kind, props.orderId)
+      // 等待确认期间，迟到的变更可能已使详情过期，或已替换为新版本。
+      if (!sameOrder(target) || stale.value || detail.value !== snapshot) return
+      const res = await api(target.kind, target.orderId)
       message.success(typeof success === 'function' ? success(res) : success)
-      await load()
       emit('changed')
+      // 操作已成功。详情读取失败时只重试读取，不能让确认框再次提交。
+      try {
+        await invalidate(target)
+      } catch (error) {
+        if (!isHandledError(error)) throw error
+      }
     }
   })
 }
@@ -374,7 +431,13 @@ const actions = computed(() => {
     })
   }
   if (!direct && [OrderStatus.APPROVED, OrderStatus.PARTIAL].includes(d.status) && can(`${k}:change`)) {
-    list.push({ key: 'change', label: t('scm.order.change'), icon: DiffOutlined, run: () => (changeOpen.value = true) })
+    list.push({
+      key: 'change', label: t('scm.order.change'), icon: DiffOutlined,
+      run: () => {
+        changeTarget.value = d
+        changeOpen.value = true
+      }
+    })
   }
   if ([OrderStatus.PARTIAL, OrderStatus.COMPLETED, OrderStatus.CLOSED].includes(d.status) && can(`${returnTrade}:add`)) {
     list.push({ key: 'return', label: TRADE_KINDS[returnTrade].label, icon: RollbackOutlined, run: () => emit('trade', returnTrade, d) })

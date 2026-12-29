@@ -1,6 +1,7 @@
 package com.lemon.erp.modules.scm.mapper;
 
 import com.lemon.erp.framework.ref.MergeImpact;
+import com.lemon.erp.modules.scm.model.OrderKind;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -17,6 +18,9 @@ public interface ScmMergeMapper {
     List<MergeImpact> customerImpacts(@Param("ids") List<Long> sourceIds);
 
     List<MergeImpact> supplierImpacts(@Param("ids") List<Long> sourceIds);
+
+    /** 合并不得把未决的订单变更带到另一个往来单位。 */
+    Long selectPendingOrderChange(@Param("kind") OrderKind kind, @Param("ids") List<Long> sourceIds);
 
     /**
      * 迁移一类引用

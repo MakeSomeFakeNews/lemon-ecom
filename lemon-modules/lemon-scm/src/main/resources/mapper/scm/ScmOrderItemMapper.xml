@@ -12,11 +12,24 @@
         ORDER BY i.id
     </select>
 
+    <select id="selectDraftSources" resultType="com.lemon.erp.modules.scm.entity.ScmOrderItem">
+        SELECT i.id, i.order_id, i.qty, i.price, i.amount, i.done_qty, i.return_qty, i.replenish_qty,
+               i.close_adjust, i.close_adjust_net, i.tax_rate,
+               i.pending_replenish_qty, i.pending_replenish_amount, i.pending_replenish_share,
+               i.gross_unit_price, i.executed_gross_price, i.pending_gross_price,
+               i.price_start_qty, i.price_start_amount, i.settlement_start_qty, i.settlement_start_amount,
+               i.refund_order_amount, i.refund_order_share, i.discount_share, i.done_share,
+               i.done_amount, i.receipt_adjust, i.return_amount
+        FROM scm_order_item i
+        WHERE i.id IN (SELECT di.order_item_id FROM scm_trade_draft_item di WHERE di.draft_id IN
+            <foreach collection="draftIds" item="id" open="(" separator="," close=")">#{id}</foreach>)
+    </select>
+
     <insert id="insertBatch">
-        INSERT INTO scm_order_item (order_id, material_id, qty, unit_name, unit_ratio, price, tax_rate, amount, tax_amount, done_qty,
+        INSERT INTO scm_order_item (order_id, material_id, qty, unit_name, unit_ratio, price, gross_unit_price, tax_rate, amount, tax_amount, done_qty,
                                     return_qty, delivery_date, remark, orig_price, promotion_id, gift, discount_share, create_time, update_time) VALUES
         <foreach collection="list" item="i" separator=",">
-            (#{i.orderId}, #{i.materialId}, #{i.qty}, #{i.unitName}, #{i.unitRatio}, #{i.price}, #{i.taxRate}, #{i.amount}, #{i.taxAmount}, 0,
+            (#{i.orderId}, #{i.materialId}, #{i.qty}, #{i.unitName}, #{i.unitRatio}, #{i.price}, #{i.grossUnitPrice}, #{i.taxRate}, #{i.amount}, #{i.taxAmount}, 0,
              0, #{i.deliveryDate}, #{i.remark}, #{i.origPrice}, #{i.promotionId}, COALESCE(#{i.gift}, 0), COALESCE(CAST(#{i.discountShare} AS DECIMAL(18, 2)), 0), NOW(), NOW())
         </foreach>
     </insert>
@@ -34,9 +47,13 @@
         WHERE id = #{id} AND done_qty - return_qty &gt;= #{qty}
     </update>
 
-    <update id="addAmounts">
-        UPDATE scm_order_item SET done_amount = done_amount + #{doneAmount}, return_amount = return_amount + #{returnAmount},
-                                  done_share = done_share + #{doneShare}, update_time = NOW()
+    <update id="saveAmounts">
+        UPDATE scm_order_item SET done_amount = #{doneAmount}, return_amount = #{returnAmount}, done_share = #{doneShare},
+               receipt_adjust = #{receiptAdjust}, pending_replenish_qty = #{pendingReplenishQty},
+               executed_gross_price = #{executedGrossPrice}, pending_gross_price = #{pendingGrossPrice},
+               refund_order_amount = #{refundOrderAmount}, refund_order_share = #{refundOrderShare},
+               pending_replenish_amount = #{pendingReplenishAmount}, pending_replenish_share = #{pendingReplenishShare},
+               update_time = NOW()
         WHERE id = #{id}
     </update>
 
@@ -44,7 +61,7 @@
         UPDATE scm_order_item SET receipt_adjust = receipt_adjust + #{amount}, update_time = NOW() WHERE id = #{id}
     </update>
 
-    <select id="selectForClose" resultType="com.lemon.erp.modules.scm.entity.ScmOrderItem">
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.scm.entity.ScmOrderItem">
         SELECT * FROM scm_order_item WHERE order_id = #{orderId} ORDER BY id FOR UPDATE
     </select>
 

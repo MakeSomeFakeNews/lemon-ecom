@@ -67,20 +67,29 @@ public class ScmSupplierPriceService {
     /** 供应商和物料不能修改 */
     @Transactional
     public void update(Long id, SupplierPriceRequest req) {
+        update(id, req, null);
+    }
+
+    @Transactional
+    public void update(Long id, SupplierPriceRequest req, Long expectedRevision) {
         ScmSupplierPrice old = get(id);
         ScmSupplierPrice price = toEntity(req);
-        price.setId(id);
-        price.setSupplierId(old.getSupplierId());
-        price.setMaterialId(old.getMaterialId());
-        priceMapper.updateById(price);
-        priceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate().set(ScmSupplierPrice::getValidFrom, req.validFrom())
-                .set(ScmSupplierPrice::getValidTo, req.validTo()).eq(ScmSupplierPrice::getId, id));
-        saveTiers(id, req);
-        if (req.minQty() == null && old.getMinQty() != null) {
-            priceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate().set(ScmSupplierPrice::getMinQty, null).eq(ScmSupplierPrice::getId, id));
+        price.setSupplierId(null);
+        price.setMaterialId(null);
+        // 先以版本为条件更新表头，未命中时不得替换阶梯。旧客户端省略版本也会递增版本。
+        int updated = priceMapper.update(price, Wrappers.<ScmSupplierPrice>lambdaUpdate()
+                .eq(ScmSupplierPrice::getId, id)
+                .eq(expectedRevision != null, ScmSupplierPrice::getRevision, expectedRevision)
+                .setIncrBy(ScmSupplierPrice::getRevision, 1)
+                .set(req.minQty() == null, ScmSupplierPrice::getMinQty, null)
+                .set(req.validFrom() == null, ScmSupplierPrice::getValidFrom, null)
+                .set(req.validTo() == null, ScmSupplierPrice::getValidTo, null));
+        if (updated != 1) {
+            throw new BizException("scm.error.supplierPriceChanged");
         }
+        saveTiers(id, req);
         if (Integer.valueOf(1).equals(price.getIsDefault())) {
-            clearOtherDefaults(price);
+            clearOtherDefaults(old);
         }
     }
 
@@ -112,6 +121,7 @@ public class ScmSupplierPriceService {
             return;
         }
         priceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate().set(ScmSupplierPrice::getPrice, price)
+                .setIncrBy(ScmSupplierPrice::getRevision, 1)
                 .set(taxRate != null, ScmSupplierPrice::getTaxRate, taxRate)
                 .set(leadDays != null, ScmSupplierPrice::getLeadDays, leadDays)
                 .eq(ScmSupplierPrice::getId, old.getId()));
@@ -161,6 +171,7 @@ public class ScmSupplierPriceService {
     private void clearOtherDefaults(ScmSupplierPrice price) {
         priceMapper.update(Wrappers.<ScmSupplierPrice>lambdaUpdate()
                 .set(ScmSupplierPrice::getIsDefault, 0)
+                .setIncrBy(ScmSupplierPrice::getRevision, 1)
                 .eq(ScmSupplierPrice::getMaterialId, price.getMaterialId())
                 .ne(ScmSupplierPrice::getId, price.getId())
                 .eq(ScmSupplierPrice::getIsDefault, 1));

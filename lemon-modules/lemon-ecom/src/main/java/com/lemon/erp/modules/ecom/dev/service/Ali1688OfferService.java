@@ -1,5 +1,6 @@
 package com.lemon.erp.modules.ecom.dev.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lemon.erp.common.exception.BizException;
@@ -22,7 +23,9 @@ import com.lemon.erp.modules.wms.entity.WmsMaterial;
 import com.lemon.erp.modules.wms.service.WmsMaterialService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
@@ -36,6 +39,8 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 
 /**
  * 物料关联 1688 商品（货源）：粘贴链接解析 offerId / specId，有已授权账号时调用商品详情同步标题、规格、价格、起批量、库存；
@@ -105,6 +110,8 @@ public class Ali1688OfferService {
      * @return 关联 ID
      */
     public Long link(Ali1688OfferRequest req) {
+        // 读取商品详情时不持有数据库锁。仅覆盖请求开始时的关联，不能用迟到的详情覆盖新关联。
+        Ecom1688Offer old = offerMapper.selectOne(Wrappers.<Ecom1688Offer>lambdaQuery().eq(Ecom1688Offer::getMaterialId, req.materialId()));
         WmsMaterial material = materialService.get(req.materialId());
         if (material.getIsTemplate() != null && material.getIsTemplate() == 1) {
             throw new BizException("ecom.error.materialIsTemplate", material.getCode());
@@ -135,43 +142,93 @@ public class Ali1688OfferService {
             o.setMinOrderQty(req.minOrderQty());
             o.setUnit(trim(req.unit()));
         }
-        Ecom1688Offer old = offerMapper.selectOne(Wrappers.<Ecom1688Offer>lambdaQuery().eq(Ecom1688Offer::getMaterialId, req.materialId()));
         if (old == null) {
-            offerMapper.insert(o);
+            try {
+                offerMapper.insert(o);
+            } catch (DuplicateKeyException ex) {
+                throw new BizException("ecom.error.dev.offerEditChanged");
+            }
             return o.getId();
         }
-        o.setId(old.getId());
-        o.setPriceAlert(0);
-        offerMapper.updateById(o);
-        offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate().set(Ecom1688Offer::getSyncMessage, null).set(Ecom1688Offer::getLastPrice, null)
+        // 一次覆盖整个关联，未填写或新商品缺少的属性也要写入 NULL，避免残留原商品的卖家、规格或报价。
+        int updated = offerMapper.update(productFields(o, nextRevision(old))
+                .set(Ecom1688Offer::getOfferId, o.getOfferId()).set(Ecom1688Offer::getSpecId, o.getSpecId())
                 .set(Ecom1688Offer::getSupplierId, o.getSupplierId()).set(Ecom1688Offer::getAlertThreshold, o.getAlertThreshold())
-                .set(Ecom1688Offer::getSpecId, o.getSpecId()).eq(Ecom1688Offer::getId, old.getId()));
+                .set(Ecom1688Offer::getQtyRatio, o.getQtyRatio()).set(Ecom1688Offer::getRemark, o.getRemark())
+                .set(Ecom1688Offer::getLastPrice, null).set(Ecom1688Offer::getPriceChangeTime, null).set(Ecom1688Offer::getPriceAlert, 0)
+                .set(Ecom1688Offer::getSyncTime, o.getSyncTime()).set(Ecom1688Offer::getSyncMessage, null)
+                .set(Ecom1688Offer::getUpdateTime, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BizException("ecom.error.dev.offerEditChanged");
+        }
         return old.getId();
     }
 
     /** 修改关联的换算、供应商、提醒阈值、备注（不重新查询 1688） */
-    public void update(Long id, Ali1688OfferRequest req) {
-        get(id);
+    public void update(Long id, Ali1688OfferRequest req, Long expectedRevision) {
+        Ecom1688Offer current = get(id);
+        // 老页面没有打开时的版本，不能把此刻读到的新版本当成用户曾核对的版本。
+        if (expectedRevision == null || !expectedRevision.equals(current.getRevision())) {
+            throw new BizException("ecom.error.dev.offerEditChanged");
+        }
+        String[] parsed = Ali1688Client.parseOfferUrl(req.offer());
+        String specId = req.specId() != null ? trim(req.specId()) : parsed[1];
+        if (!Objects.equals(req.materialId(), current.getMaterialId()) || !Objects.equals(parsed[0], current.getOfferId())
+                || ((req.specId() != null || parsed[1] != null) && !Objects.equals(specId, current.getSpecId()))) {
+            throw new BizException("ecom.error.dev.offerEditChanged");
+        }
         if (req.supplierId() != null) {
             supplierService.get(req.supplierId());
         }
-        offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate()
+        int updated = offerMapper.update(nextRevision(current)
                 .set(Ecom1688Offer::getSupplierId, req.supplierId())
                 .set(Ecom1688Offer::getQtyRatio, req.qtyRatio() == null ? BigDecimal.ONE : req.qtyRatio())
                 .set(Ecom1688Offer::getAlertThreshold, req.alertThreshold())
                 .set(Ecom1688Offer::getRemark, req.remark())
-                .set(Ecom1688Offer::getUpdateTime, LocalDateTime.now())
-                .eq(Ecom1688Offer::getId, id));
+                .set(Ecom1688Offer::getUpdateTime, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BizException("ecom.error.dev.offerEditChanged");
+        }
     }
 
-    public void delete(List<Long> ids) {
+    /** ID 和版本按请求顺序配对，再按主键顺序更新，任一过期整批回滚。 */
+    private static Map<Long, Long> expectedLinks(List<Long> ids, List<Long> revisions) {
+        if (ids == null || ids.isEmpty() || revisions == null || ids.size() != revisions.size()) {
+            throw new BizException("ecom.error.dev.offerBatchChanged");
+        }
+        Map<Long, Long> expected = new TreeMap<>();
+        for (int i = 0; i < ids.size(); i++) {
+            Long id = ids.get(i);
+            Long revision = revisions.get(i);
+            if (id == null || revision == null || expected.put(id, revision) != null) {
+                throw new BizException("ecom.error.dev.offerBatchChanged");
+            }
+        }
+        return expected;
+    }
+
+    @Transactional
+    public void delete(List<Long> ids, List<Long> expectedRevisions) {
+        expectedLinks(ids, expectedRevisions).forEach((id, revision) -> {
+            if (offerMapper.delete(Wrappers.<Ecom1688Offer>lambdaQuery()
+                    .eq(Ecom1688Offer::getId, id).eq(Ecom1688Offer::getRevision, revision)) != 1) {
+                throw new BizException("ecom.error.dev.offerBatchChanged");
+            }
+        });
         priceLogMapper.delete(Wrappers.<Ecom1688PriceLog>lambdaQuery().in(Ecom1688PriceLog::getOfferId, ids));
-        offerMapper.deleteByIds(ids);
     }
 
-    /** 确认价格变动（清除提醒） */
-    public void acknowledge(List<Long> ids) {
-        offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate().set(Ecom1688Offer::getPriceAlert, 0).in(Ecom1688Offer::getId, ids));
+    /** 只确认当前列表里看到的这一版提醒。 */
+    @Transactional
+    public void acknowledge(List<Long> ids, List<Long> expectedRevisions) {
+        expectedLinks(ids, expectedRevisions).forEach((id, revision) -> {
+            if (offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate()
+                    .eq(Ecom1688Offer::getId, id).eq(Ecom1688Offer::getRevision, revision)
+                    .eq(Ecom1688Offer::getPriceAlert, 1).set(Ecom1688Offer::getPriceAlert, 0)
+                    .setIncrBy(Ecom1688Offer::getRevision, 1)) != 1) {
+                throw new BizException("ecom.error.dev.offerBatchChanged");
+            }
+        });
     }
 
     /** 价格变动记录（最近的在前） */
@@ -213,9 +270,9 @@ public class Ali1688OfferService {
                 success++;
             } catch (BizException e) {
                 String msg = e.getMessage();
-                offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate()
+                offerMapper.update(nextRevision(o)
                         .set(Ecom1688Offer::getSyncMessage, msg == null ? null : msg.length() > MESSAGE_MAX ? msg.substring(0, MESSAGE_MAX) : msg)
-                        .set(Ecom1688Offer::getSyncTime, LocalDateTime.now()).eq(Ecom1688Offer::getId, o.getId()));
+                        .set(Ecom1688Offer::getSyncTime, LocalDateTime.now()));
                 messages.add(o.getOfferId() + ": " + msg);
             }
         }
@@ -234,6 +291,18 @@ public class Ali1688OfferService {
         if (priceChanged) {
             rate = oldPrice.signum() == 0 ? null : newPrice.subtract(oldPrice).multiply(Decimals.HUNDRED).divide(oldPrice, 2, RoundingMode.HALF_UP);
             alert = old.getAlertThreshold() == null || rate == null || rate.abs().compareTo(old.getAlertThreshold()) >= 0;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int updated = offerMapper.update(productFields(o, nextRevision(old))
+                .set(priceChanged, Ecom1688Offer::getLastPrice, oldPrice)
+                .set(priceChanged, Ecom1688Offer::getPriceChangeTime, now)
+                .set(alert, Ecom1688Offer::getPriceAlert, 1)
+                .set(Ecom1688Offer::getSyncTime, now)
+                .set(Ecom1688Offer::getSyncMessage, null));
+        if (updated == 0) {
+            throw new BizException("ecom.error.dev.offerChanged");
+        }
+        if (priceChanged) {
             Ecom1688PriceLog log = new Ecom1688PriceLog();
             log.setOfferId(old.getId());
             log.setMaterialId(old.getMaterialId());
@@ -242,8 +311,22 @@ public class Ali1688OfferService {
             log.setChangeRate(rate);
             priceLogMapper.insert(log);
         }
-        LocalDateTime now = LocalDateTime.now();
-        offerMapper.update(Wrappers.<Ecom1688Offer>lambdaUpdate()
+        return priceChanged;
+    }
+
+    /** 关联、编辑和同步结果（含失败信息）共用条件更新。版本冲突时不写价格日志。 */
+    private static LambdaUpdateWrapper<Ecom1688Offer> nextRevision(Ecom1688Offer old) {
+        return Wrappers.<Ecom1688Offer>lambdaUpdate().eq(Ecom1688Offer::getId, old.getId())
+                .eq(Ecom1688Offer::getRevision, old.getRevision())
+                .setIncrBy(Ecom1688Offer::getRevision, 1)
+                .eq(Ecom1688Offer::getMaterialId, old.getMaterialId())
+                .eq(Ecom1688Offer::getOfferId, old.getOfferId())
+                .eq(old.getSpecId() != null, Ecom1688Offer::getSpecId, old.getSpecId())
+                .isNull(old.getSpecId() == null, Ecom1688Offer::getSpecId);
+    }
+
+    private static LambdaUpdateWrapper<Ecom1688Offer> productFields(Ecom1688Offer o, LambdaUpdateWrapper<Ecom1688Offer> update) {
+        return update
                 .set(Ecom1688Offer::getTitle, o.getTitle())
                 .set(Ecom1688Offer::getSpecText, o.getSpecText())
                 .set(Ecom1688Offer::getSkuId, o.getSkuId())
@@ -251,17 +334,10 @@ public class Ali1688OfferService {
                 .set(Ecom1688Offer::getUnit, o.getUnit())
                 .set(Ecom1688Offer::getSellerLoginId, o.getSellerLoginId())
                 .set(Ecom1688Offer::getSellerName, o.getSellerName())
-                .set(Ecom1688Offer::getPrice, newPrice)
+                .set(Ecom1688Offer::getPrice, o.getPrice())
                 .set(Ecom1688Offer::getPriceRanges, o.getPriceRanges())
                 .set(Ecom1688Offer::getMinOrderQty, o.getMinOrderQty())
-                .set(Ecom1688Offer::getStock, o.getStock())
-                .set(priceChanged, Ecom1688Offer::getLastPrice, oldPrice)
-                .set(priceChanged, Ecom1688Offer::getPriceChangeTime, now)
-                .set(alert, Ecom1688Offer::getPriceAlert, 1)
-                .set(Ecom1688Offer::getSyncTime, now)
-                .set(Ecom1688Offer::getSyncMessage, null)
-                .eq(Ecom1688Offer::getId, old.getId()));
-        return priceChanged;
+                .set(Ecom1688Offer::getStock, o.getStock());
     }
 
     /** 商品详情写入关联：有规格时取规格的价格、库存、属性，否则取起批价与总库存 */

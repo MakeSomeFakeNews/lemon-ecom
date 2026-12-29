@@ -59,7 +59,7 @@
         </where>
     </select>
 
-    <select id="selectWithErp" resultType="com.lemon.erp.modules.ecom.owh.entity.EcomOwhStock">
+    <select id="selectWithErp" flushCache="true" resultType="com.lemon.erp.modules.ecom.owh.entity.EcomOwhStock">
         SELECT <include refid="columns"/>
         <include refid="joins"/>
         WHERE s.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>

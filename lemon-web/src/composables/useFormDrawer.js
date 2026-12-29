@@ -1,7 +1,8 @@
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { t } from '@/locales'
 import { useLatest } from './useLatest'
+import { useRecordWrites } from './useRecordWrites'
 
 /** 提交时默认去掉的只读字段 */
 const READONLY_FIELDS = ['createTime', 'updateTime', 'children']
@@ -25,28 +26,30 @@ export function asPrefilled(fn) {
 /**
  * 新增 / 编辑抽屉表单的通用逻辑，配合 FormDrawer 组件使用：
  * - openCreate / openEdit 打开表单，编辑时可通过 fetch 加载详情
- * - submit 校验并保存，根据是否有 id 调用 create / update
+ * - submit 校验并保存，根据是否有 id 调用 create / update；多种提交方式可调用 submitAs(mode)
  * - 有未保存的修改时关闭会二次确认（asPrefilled 中打开的表单始终视为已修改）；Ctrl / ⌘ + Enter 快捷保存
  *
  * @param {object}   options
  * @param {Function} options.emptyForm  返回空表单
  * @param {Function} [options.beforeOpen] (record | null) => Promise，打开前加载下拉选项等依赖数据
  * @param {Function} [options.fetch]    (record) => Promise<详情>，不传则直接使用表格行数据
- * @param {Function} options.create     (payload) => Promise
- * @param {Function} options.update     (id, payload) => Promise
+ * @param {Function} options.create     (payload, mode) => Promise
+ * @param {Function} options.update     (id, payload, mode) => Promise
  * @param {Function} [options.beforeSubmit] (form) => boolean，提交前检查，返回 false 时不提交（自行提示原因）
  * @param {Function} [options.toPayload] (form) => 提交数据，默认去掉 id 和只读字段
  * @param {Function} [options.onSuccess] 保存成功后回调，一般用于刷新列表
- * @param {string|Function} [options.successMessage] 保存成功的提示，函数在保存成功后取值（同一表单有多种保存方式时用）
+ * @param {string|Function} [options.successMessage] 保存成功的提示，函数接收本次 create / update 的返回值
  */
 export function useFormDrawer(options) {
   const { emptyForm, beforeOpen, fetch, create, update, beforeSubmit, toPayload, onSuccess, successMessage = t('common.msg.saveSuccess') } = options
 
   const open = ref(false)
   const loading = ref(false)
-  const saving = ref(false)
   const formRef = ref()
   const form = ref(emptyForm())
+  const writes = useRecordWrites()
+  // 同一抽屉内，新建请求共用一个占位。关闭重开后仍要等该次提交完成，编辑其他记录不受影响。
+  const saving = computed(() => writes.saving(form.value.id ?? null))
   const snapshot = ref('')
 
   const isEdit = computed(() => form.value.id != null)
@@ -62,6 +65,11 @@ export function useFormDrawer(options) {
    * 加载中关闭后又打开另一条时，只采用最后一次打开的数据：prepare 返回准备好的表单（没有时用 initial）
    */
   async function show(initial, prepare) {
+    // 有些抽屉只转换列表行，等待请求结束也无法使传入的旧行变新。
+    if (initial.id != null && writes.saving(initial.id)) {
+      message.warning(t('components.formDrawer.editPending'))
+      return
+    }
     const prefilled = prefilling
     const isCurrent = latest.begin()
     form.value = initial
@@ -93,50 +101,48 @@ export function useFormDrawer(options) {
     })
   }
 
-  async function submit() {
-    if (saving.value || loading.value) return
-    if (beforeSubmit?.(form.value) === false) return
+  const submit = () => submitAs()
+  async function submitAs(mode) {
+    if (!open.value || saving.value || loading.value) return
+    const target = form.value
+    const id = target.id
+    if (beforeSubmit?.(target) === false) return
     try {
       await formRef.value?.validate()
     } catch {
       return // 校验失败，表单项会显示错误信息
     }
-    saving.value = true
-    try {
-      const { id, ...rest } = form.value
-      const payload = toPayload ? toPayload(form.value) : omit(rest, READONLY_FIELDS)
-      id != null ? await update(id, payload) : await create(payload)
-      message.success(typeof successMessage === 'function' ? successMessage() : successMessage)
+    // 校验期间可能已重开抽屉，或新选的来源仍在读取。
+    if (!open.value || target !== form.value || id !== target.id || saving.value || loading.value || beforeSubmit?.(target) === false) return
+    const payload = toPayload ? toPayload(target) : omit(target, ['id', ...READONLY_FIELDS])
+    const result = await writes.track(id ?? null, id != null ? update(id, payload, mode) : create(payload, mode), target)
+    // 旧单保存成功仍要刷新列表，但不能关闭新表单、清掉它的保存状态。
+    if (target === form.value) {
+      message.success(typeof successMessage === 'function' ? successMessage(result) : successMessage)
       open.value = false
-      onSuccess?.()
-    } finally {
-      saving.value = false
     }
+    onSuccess?.()
   }
 
   function close() {
-    if (!dirty.value) {
+    // 新建共用提交锁，但关闭提示只针对当前表单，不能把新填的内容误报为已发送。
+    const pending = writes.saving(form.value.id ?? null, form.value)
+    if (!pending && !dirty.value) {
       open.value = false
       return
     }
+    const target = form.value
     Modal.confirm({
-      title: t('system.role.discardTitle'),
-      content: t('components.formDrawer.discardContent'),
-      okText: t('common.action.discard'),
-      okType: 'danger',
-      cancelText: t('system.role.keepEditing'),
-      onOk: () => (open.value = false)
+      title: pending ? t('components.formDrawer.savingTitle') : t('system.role.discardTitle'),
+      content: pending ? t('components.formDrawer.savingContent') : t('components.formDrawer.discardContent'),
+      okText: pending ? t('common.action.close') : t('common.action.discard'),
+      okType: pending ? 'primary' : 'danger',
+      cancelText: pending ? t('common.action.cancel') : t('system.role.keepEditing'),
+      onOk: () => {
+        if (target === form.value) open.value = false
+      }
     })
   }
 
-  function onKeydown(e) {
-    if (open.value && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault()
-      submit()
-    }
-  }
-  onMounted(() => window.addEventListener('keydown', onKeydown))
-  onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
-
-  return { open, loading, saving, formRef, form, isEdit, dirty, openCreate, openEdit, submit, close }
+  return { open, loading, saving, formRef, form, isEdit, dirty, openCreate, openEdit, submit, submitAs, close }
 }

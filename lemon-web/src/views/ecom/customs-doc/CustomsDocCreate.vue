@@ -5,18 +5,18 @@
         <a-row :gutter="16">
           <a-col :xs="24" :lg="12">
             <a-form-item :label="$t('ecomCustoms.doc.inbounds')" name="inboundIds" :rules="[{ required: true, type: 'array', min: 1, message: $t('ecomCustoms.doc.selectInbound') }]">
-              <RemoteSelect v-model:value="form.inboundIds" multiple :fetch="fetchInbound" :fetch-by-ids="inboundsByIds" :to-label="inboundLabel" :dropdown-width="420"
-                            :placeholder="$t('ecomCustoms.doc.inboundPh')" @update:value="preview" />
+              <RemoteSelect :value="form.inboundIds" multiple :fetch="fetchInbound" :fetch-by-ids="inboundsByIds" :to-label="inboundLabel" :dropdown-width="420"
+                            :placeholder="$t('ecomCustoms.doc.inboundPh')" @update:value="changeInbounds" />
             </a-form-item>
           </a-col>
           <a-col :xs="12" :lg="6">
             <a-form-item :label="$t('ecomCustoms.doc.destCountry')" name="destCountry" :rules="[{ required: true, message: $t('ecomCustoms.doc.inputCountry') }]">
-              <CountryInput v-model:value="form.destCountry" @select="preview" @blur="preview" />
+              <CountryInput :value="form.destCountry" @update:value="(v) => editField('destCountry', v)" @select="preview" @blur="preview" />
             </a-form-item>
           </a-col>
           <a-col :xs="12" :lg="6">
             <a-form-item :label="$t('ecomCustoms.info.currency')" name="currency" :rules="[{ required: true, message: $t('ecomCustoms.doc.selectCurrency') }]">
-              <a-select v-model:value="form.currency" show-search :options="currencyOptions(currencies)" @change="preview" />
+              <a-select :value="form.currency" show-search :options="currencyOptions(currencies)" @update:value="(v) => editField('currency', v)" @change="preview" />
             </a-form-item>
           </a-col>
         </a-row>
@@ -99,8 +99,24 @@ const fetchInbound = async (p) => {
 const inboundsByIds = (ids) => Promise.all(ids.map((id) => getEcomInbound(id)))
 
 let seq = 0
-/** 后端带出的目的国、币种：换货件时没有改过的按新货件重新带出 */
-let auto = {}
+// 只在手工输入时记录来源。预览接口也会原样返回手填值，不能据此把它归为默认值。
+const manual = new Set()
+function editField(key, value) {
+  if (value) manual.add(key)
+  else manual.delete(key)
+  form.value[key] = value
+  seq++
+  loading.value = false
+  result.value = undefined
+}
+
+function changeInbounds(ids) {
+  form.value.inboundIds = ids
+  for (const key of ['destCountry', 'currency']) {
+    if (!manual.has(key)) form.value[key] = undefined
+  }
+  return preview()
+}
 /** 汇总：目的国、币种为空时用后端带出的默认值 */
 async function preview() {
   if (!form.value.inboundIds.length) {
@@ -110,15 +126,14 @@ async function preview() {
     return
   }
   const current = ++seq
-  const own = (k) => (form.value[k] && form.value[k] !== auto[k] ? form.value[k] : null)
+  const f = form.value
   loading.value = true
   try {
-    const res = await previewCustomsDoc({ inboundIds: form.value.inboundIds, destCountry: own('destCountry'), currency: own('currency') })
+    const res = await previewCustomsDoc({ inboundIds: f.inboundIds, destCountry: f.destCountry || null, currency: f.currency || null })
     if (current !== seq) return
     result.value = res
-    if (!own('destCountry')) form.value.destCountry = res.destCountry || undefined
-    if (!own('currency')) form.value.currency = res.currency
-    auto = { destCountry: res.destCountry, currency: res.currency }
+    f.destCountry ||= res.destCountry || undefined
+    f.currency ||= res.currency
   } catch (e) {
     if (current === seq) result.value = undefined
     throw e
@@ -128,14 +143,20 @@ async function preview() {
 }
 
 async function submit() {
+  if (!open.value || saving.value) return
+  const current = seq
   await formRef.value.validate()
+  if (!open.value || current !== seq || saving.value || loading.value || !result.value || result.value.missing.length) return
   saving.value = true
   try {
     const f = form.value
     const id = await addCustomsDoc({ inboundIds: f.inboundIds, destCountry: f.destCountry, currency: f.currency, header: pickHeader(f) })
-    message.success(t('ecomCustoms.doc.created'))
-    open.value = false
-    emit('created', id)
+    const openDetail = open.value && form.value === f
+    if (openDetail) {
+      message.success(t('ecomCustoms.doc.created'))
+      open.value = false
+    }
+    emit('created', id, openDetail)
   } finally {
     saving.value = false
   }
@@ -147,6 +168,7 @@ function openInfo() {
 }
 
 function show(inboundIds = []) {
+  manual.clear()
   form.value = { ...emptyForm(), inboundIds }
   result.value = undefined
   open.value = true

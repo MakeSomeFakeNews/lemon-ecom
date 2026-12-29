@@ -19,11 +19,11 @@
         <a-button v-perm="'ecom:ali1688Offer:edit'" type="primary" @click="linkModal.open()">
           <template #icon><LinkOutlined /></template>{{ $t('ecomDev.offer.link') }}
         </a-button>
-        <a-button v-perm="'ecom:ali1688Offer:sync'" :loading="syncing" @click="sync(selectedKeys)">
+        <a-button v-perm="'ecom:ali1688Offer:sync'" :loading="syncing" :disabled="loading || loadFailed" @click="sync(selectedKeys)">
           <template #icon><SyncOutlined /></template>{{ selectedKeys.length ? $t('ecomDev.offer.syncSelected') : $t('ecomDev.offer.syncAll') }}
         </a-button>
-        <a-button v-perm="'ecom:ali1688Offer:edit'" v-if="selectedKeys.length" @click="ack(selectedKeys)">
-          <template #icon><CheckOutlined /></template>{{ $t('ecomDev.offer.ack') }} ({{ selectedKeys.length }})
+        <a-button v-perm="'ecom:ali1688Offer:edit'" v-if="selectedAlerts.length" :disabled="loading" @click="ack(selectedAlerts)">
+          <template #icon><CheckOutlined /></template>{{ $t('ecomDev.offer.ack') }} ({{ selectedAlerts.length }})
         </a-button>
       </TableToolbar>
 
@@ -38,6 +38,10 @@
         :scroll="{ x: scrollX, y: '100%' }"
         @change="onTableChange"
       >
+        <template v-if="loadFailed" #emptyText>
+          {{ $t('common.table.loadFailed') }}
+          <a-button type="link" @click="load">{{ $t('common.action.refresh') }}</a-button>
+        </template>
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'material'">
             <div class="cell">
@@ -76,7 +80,10 @@
             <span class="sub-text">{{ record.syncTime || '-' }}</span>
             <div v-if="record.syncMessage" class="err" :title="record.syncMessage">{{ record.syncMessage }}</div>
           </template>
-          <template v-else-if="column.key === 'action'"><TableActions :actions="rowActions(record)" /></template>
+          <template v-else-if="column.key === 'action'">
+            <!-- 同一 ID 换绑后销毁旧的行内确认框，不能把旧确认转交给新版本。 -->
+            <TableActions :key="record.revision" :actions="rowActions(record)" />
+          </template>
         </template>
       </a-table>
     </a-card>
@@ -95,7 +102,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -136,7 +143,12 @@ const showSearch = ref(true)
 const emptyQuery = () => ({ keyword: undefined, supplierId: undefined, priceAlert: undefined })
 const query = reactive(emptyQuery())
 if (route.query.priceAlert) query.priceAlert = 1
-const { list, loading, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll } = useTable(pageAli1688Offer, query)
+const { list, loading, loadFailed, size, pagination, selectedKeys, rowSelection, load, search, onTableChange, exportAll } = useTable(pageAli1688Offer, query, {
+  clearOnError: true
+})
+// 刷新后的同一 ID 可能已经换绑，不能把上一版的勾选带到新提醒上。
+watch(list, () => { selectedKeys.value = [] }, { flush: 'sync' })
+const selectedAlerts = computed(() => list.value.filter((r) => r.priceAlert === 1 && selectedKeys.value.includes(r.id)))
 function resetQuery() {
   Object.assign(query, emptyQuery())
   search()
@@ -156,8 +168,13 @@ async function sync(ids) {
     syncing.value = false
   }
 }
-const ack = useAction((ids) => ackAli1688Offer([].concat(ids)), { successKey: 'ecomDev.offer.acked', reload: () => load() })
-const remove = useAction(deleteAli1688Offer, { successKey: 'common.msg.deleteSuccess', reload: () => load() })
+// 版本冲突也要刷新。先完成写入提示，刷新错误在列表内单独展示，不覆盖写入的结果。
+function offerAction(api, successKey) {
+  const run = useAction(api, { successKey })
+  return (target) => run(target).finally(() => { load() })
+}
+const ack = offerAction(ackAli1688Offer, 'ecomDev.offer.acked')
+const remove = offerAction(deleteAli1688Offer, 'common.msg.deleteSuccess')
 
 const logOpen = ref(false)
 const logs = ref([])
@@ -178,10 +195,10 @@ async function showLogs(r) {
 
 const rowActions = (r) => [
   { type: 'edit', perm: 'ecom:ali1688Offer:edit', onClick: () => linkModal.value.open(r) },
-  { key: 'ack', label: t('ecomDev.offer.ack'), icon: CheckOutlined, perm: 'ecom:ali1688Offer:edit', show: r.priceAlert === 1, onClick: () => ack([r.id]) },
+  { key: 'ack', label: t('ecomDev.offer.ack'), icon: CheckOutlined, perm: 'ecom:ali1688Offer:edit', show: r.priceAlert === 1, onClick: () => ack([r]) },
   { key: 'logs', label: t('ecomDev.offer.priceLogs'), icon: HistoryOutlined, onClick: () => showLogs(r) },
   { key: 'sync', label: t('ecomDev.offer.sync'), icon: SyncOutlined, perm: 'ecom:ali1688Offer:sync', more: true, onClick: () => sync([r.id]) },
-  { type: 'delete', perm: 'ecom:ali1688Offer:edit', more: true, confirm: { title: t('ecomDev.offer.deleteConfirm'), okType: 'danger' }, onClick: () => remove(r.id) }
+  { type: 'delete', perm: 'ecom:ali1688Offer:edit', more: true, confirm: { title: t('ecomDev.offer.deleteConfirm'), okType: 'danger' }, onClick: () => remove(r) }
 ]
 </script>
 

@@ -24,6 +24,24 @@ public class ScmOrderItem extends BaseEntity {
     /** 含税单价 */
     private BigDecimal price;
 
+    /** 普通未执行部分的整单优惠前单价。变更时不能从剩余金额反推，末批金额可能含舍入尾差。 */
+    private BigDecimal grossUnitPrice;
+
+    /** 最近一次改价时不参与重算的数量和优惠前金额。同价扩缩单均从此处累计计价。 */
+    private BigDecimal priceStartQty;
+
+    private BigDecimal priceStartAmount;
+
+    /** 上次重分摊净额时固定的已执行及待补部分。仅改数量或优惠也可能改变剩余净额的计价基础。 */
+    private BigDecimal settlementStartQty;
+
+    private BigDecimal settlementStartAmount;
+
+    /** 订单内可退、待补部分各自的优惠前加权单价，不含按分结算时产生的尾差。 */
+    private BigDecimal executedGrossPrice;
+
+    private BigDecimal pendingGrossPrice;
+
     /** 税率（%） */
     private BigDecimal taxRate;
 
@@ -40,6 +58,18 @@ public class ScmOrderItem extends BaseEntity {
 
     /** 退货后需要补发（补收）的数量：退货时选择「补发」的计入，订单恢复相应的未完成数量 */
     private BigDecimal replenishQty;
+
+    /** 待补部分（订单内）：已选择补发但还没补的数量、原币执行金额和优惠，不含超发。 */
+    private BigDecimal pendingReplenishQty;
+
+    private BigDecimal pendingReplenishAmount;
+
+    private BigDecimal pendingReplenishShare;
+
+    /** 已退款部分占用的订单金额与优惠。实际退款金额 returnAmount 可能还包括本次入库改过的优惠。 */
+    private BigDecimal refundOrderAmount;
+
+    private BigDecimal refundOrderShare;
 
     /**
      * 已出入库金额（订单币种）：出入库累加、退货补发时扣减。订单行最后一次出入库取 订单行金额 − 已出入库金额，

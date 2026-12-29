@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -200,6 +201,15 @@ public class GoodcangConnector implements OwhConnector {
 
     @Override
     public OwhData.OutboundResult createOutbound(OwhContext ctx, OwhData.OutboundDraft d) {
+        return outbound(ctx, d, false);
+    }
+
+    @Override
+    public OwhData.OutboundResult createTransferOut(OwhContext ctx, OwhData.OutboundDraft d) {
+        return outbound(ctx, d, true);
+    }
+
+    private OwhData.OutboundResult outbound(OwhContext ctx, OwhData.OutboundDraft d, boolean transfer) {
         OwhData.Receiver r = d.receiver();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("reference_no", d.refNo());
@@ -223,7 +233,11 @@ public class GoodcangConnector implements OwhConnector {
             items.add(Map.of("product_sku", l.sku(), "quantity", l.qty().intValue()));
         }
         body.put("items", items);
-        return new OwhData.OutboundResult(require(call(ctx, "order/create_order", body), "order_code"), null, null, null);
+        JsonNode receipt = call(ctx, "order/create_order", body);
+        if (transfer) {
+            OwhMaps.verifyReceipt(d, OwhHttp.first(receipt, "reference_no"), OwhHttp.first(receipt, "warehouse_code"));
+        }
+        return new OwhData.OutboundResult(require(receipt, "order_code"), null, null, null);
     }
 
     /**
@@ -232,10 +246,37 @@ public class GoodcangConnector implements OwhConnector {
      */
     @Override
     public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
+        return findOrder(ctx, refNo, since, null);
+    }
+
+    @Override
+    public OwhData.TransferOrder lookupTransferOut(OwhContext ctx, String refNo, LocalDateTime since, String warehouseCode) {
+        TransferOrders orders = new TransferOrders(NAME, refNo, warehouseCode);
+        findOrder(ctx, refNo, since, orders);
+        return orders.verify((no, code) -> outboundState(verifiedOrder(ctx, no, refNo, code), refNo));
+    }
+
+    private String findOrder(OwhContext ctx, String refNo, LocalDateTime since, TransferOrders orders) {
         try {
-            String no = OwhHttp.first(call(ctx, "order/get_order_by_ref_code", Map.of("reference_no", refNo)), "order_code");
+            JsonNode resp = callRaw(ctx, "order/get_order_by_ref_code", Map.of("reference_no", refNo));
+            JsonNode data = data(resp);
+            String no = OwhHttp.first(data, "order_code");
+            if (orders != null) {
+                OwhHttp.checkTotal(resp, NAME, refNo, no == null ? 0 : 1);
+                OwhHttp.checkTotal(data, NAME, refNo, no == null ? 0 : 1);
+            }
             if (no != null) {
-                return no;
+                if (orders == null) {
+                    return no;
+                }
+                String reference = OwhHttp.first(data, "reference_no");
+                if (reference != null && !refNo.equals(reference)) {
+                    throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+                }
+                String raw = OwhHttp.first(data, "order_status");
+                orders.add(no, OwhHttp.first(data, "warehouse_code"), raw == null ? null : outboundStatus(raw, refNo));
+            } else if (!data.isEmpty() || !data.isArray() && !data.isObject()) {
+                throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
             }
         } catch (BizException e) {
             if (!OwhHttp.isRejected(e)) {
@@ -243,31 +284,62 @@ public class GoodcangConnector implements OwhConnector {
             }
         }
         LocalDate from = (since == null ? LocalDateTime.now().minusDays(30) : since).toLocalDate().minusDays(1);
-        // 先查草稿再查正式订单：查询期间审核通过的不会漏掉
+        // 调拨还需查完草稿和正式单，不能根据单条直接命中就断定同参考号唯一。
         for (String status : List.of("H", "C")) {
-            String no = findInList(ctx, "order/get_draft_order_list", refNo, from, status);
+            String no = findInList(ctx, "order/get_draft_order_list", refNo, from, status, orders);
             if (no != null) {
                 return no;
             }
         }
-        return findInList(ctx, "order/get_order_list", refNo, from, null);
+        return findInList(ctx, "order/get_order_list", refNo, from, null, orders);
     }
 
-    private String findInList(OwhContext ctx, String path, String refNo, LocalDate from, String status) {
+    private String findInList(OwhContext ctx, String path, String refNo, LocalDate from, String status, TransferOrders orders) {
+        Integer total = null;
+        Set<String> seen = new HashSet<>();
+        LocalDate until = LocalDate.now().plusDays(2);
         for (int page = 1; page <= FIND_MAX_PAGES; page++) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("page", page);
             body.put("pageSize", FIND_PAGE_SIZE);
             body.put("create_date_from", from + " 00:00:00");
-            body.put("create_date_to", LocalDate.now().plusDays(2) + " 00:00:00");
+            body.put("create_date_to", until + " 00:00:00");
             if (status != null) {
                 body.put("order_status", status);
             }
             JsonNode resp = callRaw(ctx, path, body);
-            JsonNode list = "0".equals(OwhHttp.text(resp, "count")) ? OwhHttp.MAPPER.createArrayNode() : OwhHttp.requireArray(resp, NAME, "data");
+            JsonNode list = OwhHttp.requireArray(resp, NAME, refNo, "data");
+            Integer count = OwhHttp.total(resp, NAME, refNo);
+            if (count != null) {
+                if (total != null && !total.equals(count)) {
+                    throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+                }
+                total = count;
+            }
             for (JsonNode n : list) {
-                if (refNo.equals(OwhHttp.text(n, "reference_no")) && !"X".equals(OwhHttp.text(n, "order_status"))) {
-                    return require(n, "order_code");
+                if (refNo.equals(require(n, "reference_no"))) {
+                    OwhOutboundStatus st = outboundStatus(require(n, "order_status"), orders == null ? null : refNo);
+                    if (orders != null) {
+                        orders.add(require(n, "order_code"), OwhHttp.first(n, "warehouse_code"), st);
+                    } else if (st != OwhOutboundStatus.CANCELLED) {
+                        return require(n, "order_code");
+                    }
+                } else if (orders != null) {
+                    orders.recordOtherReference(require(n, "order_code"));
+                }
+            }
+            // 重复页、跨页重叠都会虚增已查条数，不能据此判定远端未建单。
+            for (JsonNode n : list) {
+                if (!seen.add(require(n, "order_code"))) {
+                    throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+                }
+            }
+            if (total != null) {
+                if (seen.size() == total) {
+                    return null;
+                }
+                if (seen.size() > total || list.size() < FIND_PAGE_SIZE) {
+                    throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
                 }
             }
             if (list.size() < FIND_PAGE_SIZE) {
@@ -278,14 +350,54 @@ public class GoodcangConnector implements OwhConnector {
     }
 
     @Override
+    public boolean matchesTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return matches(transferOrder(ctx, orderNo), orderNo, refNo, warehouseCode);
+    }
+
+    private JsonNode transferOrder(OwhContext ctx, String orderNo) {
+        JsonNode resp = callRaw(ctx, "order/get_order_by_code", Map.of("order_code", orderNo));
+        JsonNode order = data(resp);
+        OwhHttp.checkTotal(resp, NAME, orderNo, 1);
+        OwhHttp.checkTotal(order, NAME, orderNo, 1);
+        return order;
+    }
+
+    private static boolean matches(JsonNode order, String orderNo, String refNo, String warehouseCode) {
+        String code = OwhHttp.first(order, "warehouse_code");
+        return orderNo.equals(OwhHttp.first(order, "order_code")) && refNo.equals(OwhHttp.first(order, "reference_no"))
+                && code != null && code.equals(warehouseCode);
+    }
+
+    @Override
+    public OwhData.OutboundState queryTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode, boolean requireKnownStatus) {
+        return outboundState(verifiedOrder(ctx, orderNo, refNo, warehouseCode), requireKnownStatus ? refNo : null);
+    }
+
+    private JsonNode verifiedOrder(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        JsonNode order = transferOrder(ctx, orderNo);
+        if (!matches(order, orderNo, refNo, warehouseCode)) {
+            throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+        }
+        return order;
+    }
+
+    @Override
     public OwhData.OutboundState queryOutbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = call(ctx, "order/get_order_by_code", Map.of("order_code", owhOrderNo));
-        String raw = require(data, "order_status");
-        OwhOutboundStatus st = switch (raw) {
+        return outboundState(call(ctx, "order/get_order_by_code", Map.of("order_code", owhOrderNo)), null);
+    }
+
+    private static OwhOutboundStatus outboundStatus(String raw, String lookupRefNo) {
+        return switch (raw) {
             case "D" -> OwhOutboundStatus.OUTBOUND;
             case "X" -> OwhOutboundStatus.CANCELLED;
-            default -> OwhOutboundStatus.PUSHED;
+            case "C", "W", "H", "N", "P" -> OwhOutboundStatus.PUSHED;
+            default -> TransferOrders.unverifiedStatus(NAME, lookupRefNo);
         };
+    }
+
+    private static OwhData.OutboundState outboundState(JsonNode data, String lookupRefNo) {
+        String raw = require(data, "order_status");
+        OwhOutboundStatus st = outboundStatus(raw, lookupRefNo);
         String tracking = OwhHttp.first(data, "tracking_no");
         if (tracking == null) {
             // 一票多箱时跟踪号在箱子上

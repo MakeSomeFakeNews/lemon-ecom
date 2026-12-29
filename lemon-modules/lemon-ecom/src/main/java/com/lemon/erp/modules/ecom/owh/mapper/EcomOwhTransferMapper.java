@@ -20,6 +20,12 @@ public interface EcomOwhTransferMapper extends BaseMapper<EcomOwhTransfer> {
 
     EcomOwhTransfer selectForUpdate(@Param("id") Long id);
 
+    List<EcomOwhTransfer.LateOrigin> selectLateOrigins(@Param("ids") List<Long> ids);
+
+    void insertLateOrigin(@Param("entry") EcomOwhTransfer.LateOrigin entry);
+
+    void deleteLateOrigin(@Param("id") Long id);
+
     /** 需要自动同步的调拨单 ID：调出仓处理中（调出海外仓的账号开启自动同步）、调入海外仓的在途单 */
     List<Long> selectSyncingIds();
 }

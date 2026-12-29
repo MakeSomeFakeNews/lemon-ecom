@@ -2,6 +2,7 @@
   <FormDrawer
     page
     :drawer="drawer"
+    :submit-disabled="!canSubmit"
     :create-title="$t('scm.trade.addKind', { kind: conf.label })"
     :edit-title="$t('scm.trade.editDraft', { kind: conf.label, no: form.docNo || '' })"
     width="min(1320px, 100vw)"
@@ -14,7 +15,7 @@
               v-model:value="form.partnerId"
               :label="form.partnerLabel"
               :type="orderConf.partner"
-              :disabled="!!form.orderId"
+              :disabled="!!(form.orderId || form.sourceDocId)"
               :placeholder="$t('scm.trade.selectPartner', { partner: orderConf.partnerLabel })"
               @select="(p) => (form.partnerLabel = `${p.code} ${p.name}`)"
             />
@@ -22,7 +23,7 @@
         </a-col>
         <a-col :xs="24" :sm="12" :lg="5">
           <a-form-item :label="$t('scm.trade.warehouse')" name="warehouseId">
-            <WarehouseSelect v-model:value="form.warehouseId" :allow-clear="false" />
+            <WarehouseSelect v-model:value="form.warehouseId" :allow-clear="false" @select="selectWarehouse" />
           </a-form-item>
         </a-col>
         <a-col :xs="24" :sm="12" :lg="4">
@@ -58,15 +59,19 @@
             class="source-select"
             :filter-option="false"
             :options="sourceOptions"
-            :loading="sourceLoading"
-            :disabled="fixedOrder"
+            :loading="sourceLoading || detailLoading"
+            :disabled="fixedOrder || drawer.saving.value || drawer.loading.value"
             :placeholder="sourceByDoc ? $t('scm.trade.searchSourceDoc') : $t('scm.trade.searchOrderNo')"
             :not-found-content="sourceLoading ? $t('common.msg.loading') : $t('scm.trade.noSource')"
             @search="searchSources"
             @focus="() => !sources.length && searchSources('')"
             @change="selectSource"
           />
-          <span class="sub-text">{{ allowDirect ? (form.orderId ? $t('scm.trade.orderModeHint') : $t('scm.trade.directModeHint')) : $t('scm.trade.orderRequiredHint') }}</span>
+          <a v-if="sourceFailed" @click="selectSource(sourceByDoc ? form.sourceDocId : form.orderId)">
+            {{ $t('common.msg.loadFailed') }} · {{ $t('common.action.refresh') }}
+          </a>
+          <span v-else-if="detailLoading" class="sub-text">{{ $t('common.msg.loading') }}</span>
+          <span v-else class="sub-text">{{ allowDirect ? (form.orderId ? $t('scm.trade.orderModeHint') : $t('scm.trade.directModeHint')) : $t('scm.trade.orderRequiredHint') }}</span>
         </div>
       </a-form-item>
 
@@ -77,7 +82,7 @@
         </a-checkbox>
       </a-form-item>
 
-      <TradeDocItems ref="itemsRef" :kind="kind" :form="form" :direct="direct" :line-warehouse="lineWarehouse" />
+      <TradeDocItems ref="itemsRef" :kind="kind" :form="form" :direct="direct" :line-warehouse="lineWarehouse" :order-currency="currentOrder?.currency" />
 
       <!-- 运费：采购入库生成运费应付单；销售出库、退货的运费见 TradeFreight（issue #72、#73） -->
       <TradeFreight :kind="kind" :form="form" :purchase-freight-cost="bizRules['scm.purchaseFreight.cost']" />
@@ -97,7 +102,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import FormDrawer from '@/components/FormDrawer.vue'
@@ -117,6 +122,7 @@ import { locationText, rowKey, today } from '@/components/wms/wms'
 import { ORDER_KINDS, TRADE_KINDS, formatMoney, freightForm, freightPayload, grossPrice, netQty, newTradeRow, remainingQty } from './scm'
 import { OrderSource, OrderStatus, PurchaseFreightCost } from '@/constants/enums'
 import { symMoney } from '@/utils/number'
+import { currencySymbol } from '@/components/fin/currency'
 import { useLatest } from '@/composables/useLatest'
 
 /**
@@ -127,7 +133,9 @@ import { useLatest } from '@/composables/useLatest'
  * 通过 ref 调用 openCreate(order?)：传入订单时订单不可更换；openDraft(draft) 修改草稿；保存成功后触发 success({ posted })
  */
 const props = defineProps({
-  kind: { type: String, required: true }
+  kind: { type: String, required: true },
+  // 订单页的出入库和退货共用打开序号，单据页的新建和编辑草稿也共用。
+  latestOpen: { type: Object, default: useLatest }
 })
 const emit = defineEmits(['success'])
 const { t } = useI18n()
@@ -174,25 +182,36 @@ function onInvoiceKindChange(kind, rate) {
  * 保存方式：save 保存即审核（未开启草稿）；draft 保存草稿；post 审核（新单直接保存并审核，草稿先按表单修改再审核）。
  * Ctrl / ⌘ + Enter 在先存草稿或修改草稿时保存草稿
  */
-const mode = ref('save')
-const posted = () => mode.value !== 'draft'
+// 仅用于按钮加载状态。请求、事件和提示均使用本次提交的参数及返回值。
+const mode = ref()
 
-async function saveNew(data) {
-  if (mode.value === 'draft') await addTradeDraft(props.kind, data)
+async function saveNew(data, action = draftMode.value ? 'draft' : 'save') {
+  mode.value = action
+  const posted = action !== 'draft'
+  if (!posted) await addTradeDraft(props.kind, data)
   else await addTrade(props.kind, data)
-  emit('success', { posted: posted() })
+  emit('success', { posted })
+  return posted
 }
 
-async function saveDraft(id, data) {
+async function saveDraft(id, data, action = 'draft') {
+  mode.value = action
+  const posted = action === 'post'
   // 只有审核权限（如会计）时按已保存的内容审核，修改草稿需要新增权限
-  if (mode.value === 'post') await postTradeDraft(props.kind, id, userStore.hasPerm(`scm:${props.kind}:add`) ? data : undefined)
+  if (posted) await postTradeDraft(props.kind, id, userStore.hasPerm(`scm:${props.kind}:add`) ? data : undefined)
   else await updateTradeDraft(props.kind, id, data)
-  emit('success', { posted: posted() })
+  emit('success', { posted })
+  return posted
 }
 
 const itemsRef = ref()
 /** 正在带出单价时不能提交（此时看到的可能还是旧单价） */
-function checkPricing() {
+function checkSubmit() {
+  if (!canSubmit.value) return false
+  if (itemsRef.value?.discountMissing) {
+    message.warning(t('scm.wholeDiscount.confirmDiscount'))
+    return false
+  }
   if (!itemsRef.value?.pricing) return true
   message.warning(t('scm.trade.pricing'))
   return false
@@ -200,11 +219,11 @@ function checkPricing() {
 
 const drawer = useFormDrawer({
   emptyForm,
-  beforeSubmit: checkPricing,
+  beforeSubmit: checkSubmit,
   fetch: (record) => loadDraft(record.id),
   create: saveNew,
   update: saveDraft,
-  successMessage: () => (posted() ? t('scm.trade.kindSuccess', { kind: TRADE_KINDS[props.kind].label }) : t('scm.trade.draftSaved')),
+  successMessage: (posted) => (posted ? t('scm.trade.kindSuccess', { kind: TRADE_KINDS[props.kind].label }) : t('scm.trade.draftSaved')),
   toPayload: (f) => {
     const byOrder = !!f.orderId
     return {
@@ -240,21 +259,11 @@ const drawer = useFormDrawer({
     }
   }
 })
-const { form, formRef, isEdit } = drawer
+const { form, formRef, isEdit, submitAs: submit } = drawer
 const showDraftActions = computed(() => draftMode.value || isEdit.value)
 
-/** 底部按钮：先确定保存方式再提交（校验、保存、提示、关闭由 useFormDrawer 处理） */
-async function submit(m) {
-  mode.value = m
-  try {
-    await drawer.submit()
-  } finally {
-    mode.value = showDraftActions.value ? 'draft' : 'save'
-  }
-}
-
 /** 直接开单：参数开启且没有引用订单 */
-const direct = computed(() => allowDirect.value && !form.value.orderId)
+const direct = computed(() => allowDirect.value && !form.value.orderId && !form.value.sourceDocId)
 
 // ---------------------------------------------------------------- 引用订单 / 原单
 const fixedOrder = ref(false)
@@ -269,31 +278,45 @@ const sourceRequired = computed(() => (sourceByDoc.value ? t('scm.trade.selectSo
 
 const sources = ref([])
 const sourceLoading = ref(false)
+const detailLoading = ref(false)
+const sourceFailed = ref(false)
+const currentDoc = ref()
+// 下拉选中值、实际取回的原单及订单必须相符。按钮、快捷键、异步校验前后共用此检查。
+const canSubmit = computed(() => {
+  const f = form.value
+  if (detailLoading.value || sourceFailed.value || !f.items.length) return false
+  if (direct.value) return true
+  if (!f.orderId || currentOrder.value?.id !== f.orderId) return false
+  if (!sourceByDoc.value) return !f.sourceDocId
+  return !!f.sourceDocId && currentDoc.value?.id === f.sourceDocId && currentDoc.value.orderId === f.orderId
+})
 const executable = [OrderStatus.APPROVED, OrderStatus.PARTIAL]
 const sourceOptions = computed(() =>
   sources.value.map((s) =>
     sourceByDoc.value
       ? { value: s.id, label: `${s.docNo}　${s.partnerName}　${s.bizDate}　${symMoney(s.totalAmount)}` }
-      : { value: s.id, label: `${s.orderNo}　${s.partnerName}　${symMoney(s.totalAmount)}` }
+      : { value: s.id, label: `${s.orderNo}　${s.partnerName}　${symMoney(s.totalAmount, currencySymbol(s.currency))}` }
   )
 )
 let timer
+const latestSearch = useLatest()
 function searchSources(keyword) {
   clearTimeout(timer)
+  const isCurrent = latestSearch.begin()
   timer = setTimeout(async () => {
     sourceLoading.value = true
     try {
       const partnerId = form.value.partnerId || undefined
       if (sourceByDoc.value) {
         const res = await pageTrade(sourceKind.value, { docNo: keyword || undefined, partnerId, current: 1, size: 50 })
-        sources.value = res.records
+        if (isCurrent()) sources.value = res.records
       } else {
         const res = await pageOrder(conf.value.orderKind, { orderNo: keyword || undefined, partnerId, current: 1, size: 100 })
         // 直接开单生成的订单已全部完成，不会出现在可出入库的订单中
-        sources.value = res.records.filter((o) => executable.includes(o.status) && o.source !== OrderSource.DIRECT)
+        if (isCurrent()) sources.value = res.records.filter((o) => executable.includes(o.status) && o.source !== OrderSource.DIRECT)
       }
     } finally {
-      sourceLoading.value = false
+      if (isCurrent()) sourceLoading.value = false
     }
   }, 200)
 }
@@ -320,11 +343,18 @@ function orderRows(order, doc) {
     .map(({ i, limit }) => ({ ...base(i), limit, qty: isReturn.value ? undefined : limit }))
 }
 
-/** 上一个来源带出的仓库 */
-let sourceWarehouse
-function useOrder(order, doc) {
-  const switched = !!currentOrder.value
+// 仓库属于上次成功载入的来源，或用户手选时界面上的来源（可能还在加载或等待重试）。
+let warehouseSourceId
+let warehouseFromSource = false
+function selectWarehouse() {
+  // 点选同一仓库不会触发 change，用 select 记录手选。
+  warehouseFromSource = false
+  warehouseSourceId = sourceByDoc.value ? form.value.sourceDocId : form.value.orderId
+}
+
+function useOrder(order, doc, switched) {
   currentOrder.value = order
+  currentDoc.value = doc
   form.value.orderId = order.id
   form.value.partnerId = order.partnerId
   form.value.partnerLabel = `${order.partnerCode} ${order.partnerName}`
@@ -334,58 +364,88 @@ function useOrder(order, doc) {
   if (directOrder.value) form.value.replenish = false
   const warehouseId = doc?.warehouseId || order.warehouseId
   // 换订单 / 原单时按新的来源带出仓库，不沿用上一张的；首次选择时保留已填写的
-  if (warehouseId && (switched || !form.value.warehouseId || form.value.warehouseId === sourceWarehouse)) form.value.warehouseId = warehouseId
-  else if (!warehouseId && switched) form.value.warehouseId = undefined
-  sourceWarehouse = warehouseId
+  if (switched || !form.value.warehouseId) {
+    form.value.warehouseId = warehouseId || undefined
+    warehouseFromSource = !!warehouseId
+  }
   form.value.items = orderRows(order, doc)
 }
 
 const latestSource = useLatest()
 async function selectSource(id) {
+  if (!drawer.open.value || drawer.loading.value || drawer.saving.value || fixedOrder.value) return
   const isCurrent = latestSource.begin()
-  if (!id) return clearSource()
-  const f = form.value
-  // 读取期间换了来源，或关闭后打开了另一张单
-  const stale = () => !isCurrent() || form.value !== f
-  // 原来源的明细不能提交到新选的来源
-  f.items = []
-  if (sourceByDoc.value) {
-    const doc = await getTrade(sourceKind.value, id)
-    if (stale()) return
-    const order = await getOrder(conf.value.orderKind, doc.orderId)
-    if (stale()) return
-    form.value.sourceDocId = id
-    useOrder(order, doc)
-  } else {
-    const order = await getOrder(conf.value.orderKind, id)
-    if (stale()) return
-    useOrder(order)
+  const byDoc = sourceByDoc.value
+  // 换来源时连同上一次校验所绑定的表单一起作废，不能在校验结束后提交另一单。
+  detailLoading.value = !!id
+  sourceFailed.value = false
+  currentOrder.value = undefined
+  currentDoc.value = undefined
+  form.value = {
+    ...form.value, orderId: byDoc ? undefined : id, sourceDocId: byDoc ? id : undefined,
+    replenish: false, wholeDiscount: undefined, orderDiscount: undefined, invoiceKind: undefined, items: []
   }
-  if (!form.value.items.length) message.warning(t('scm.trade.noItems', { action: conf.value.action }))
+  const f = form.value
+  if (!id) {
+    warehouseSourceId = undefined
+    if (warehouseFromSource) f.warehouseId = undefined
+    warehouseFromSource = false
+    if (allowDirect.value) f.items = [newRow()]
+    return
+  }
+  const current = () => isCurrent() && drawer.open.value && form.value === f
+  try {
+    const doc = byDoc ? await getTrade(sourceKind.value, id) : undefined
+    if (!current() || (byDoc && (doc?.id !== id || !doc.orderId))) return
+    const orderId = byDoc ? doc.orderId : id
+    const order = await getOrder(conf.value.orderKind, orderId)
+    if (!current() || order?.id !== orderId) return
+    // 等待详情期间可能已经为这张单手选仓库，应用结果时再判断是否换单。
+    useOrder(order, doc, warehouseSourceId != null && warehouseSourceId !== id)
+    warehouseSourceId = id
+    if (!f.items.length) message.warning(t('scm.trade.noItems', { action: conf.value.action }))
+  } catch {
+    // 请求错误已提示。保留所选来源供重试，不能回退到上一张单。
+  } finally {
+    if (current()) {
+      detailLoading.value = false
+      sourceFailed.value = !currentOrder.value
+    }
+  }
 }
 
-/** 取消引用：回到直接开单 */
-function clearSource() {
-  currentOrder.value = undefined
-  Object.assign(form.value, { orderId: undefined, sourceDocId: undefined, replenish: false, wholeDiscount: undefined, orderDiscount: undefined, invoiceKind: undefined })
-  form.value.items = allowDirect.value ? [newRow()] : []
+// 从点击开始计次，覆盖抽屉打开前的业务规则、税率与订单读取。草稿和新建共用同一序号。
+onBeforeUnmount(() => props.latestOpen.cancel())
+function beginOpen() {
+  if (drawer.loading.value) drawer.close()
+  clearTimeout(timer)
+  latestSearch.cancel()
+  sourceLoading.value = false
+  latestSource.cancel()
+  detailLoading.value = false
+  sourceFailed.value = false
+  warehouseSourceId = undefined
+  warehouseFromSource = false
+  return props.latestOpen.begin()
 }
 
 async function openCreate(order) {
-  fixedOrder.value = !!order
-  currentOrder.value = undefined
-  sources.value = []
+  const isCurrent = beginOpen()
   await Promise.all([rulesReady, tax.ready])
-  mode.value = draftMode.value ? 'draft' : 'save'
-  if (!order) return drawer.openCreate(allowDirect.value ? { items: [{ ...newTradeRow(tax.defaultRate.value), key: rowKey() }] } : {})
-  const full = await getOrder(conf.value.orderKind, order.id)
-  const items = orderRows(full)
-  if (!items.length) {
+  if (!isCurrent()) return
+  const full = order ? await getOrder(conf.value.orderKind, order.id) : undefined
+  if (!isCurrent()) return
+  if (order && full?.id !== order.id) return message.warning(t('common.msg.loadFailed'))
+  const items = full ? orderRows(full) : []
+  if (order && !items.length) {
     message.warning(t('scm.trade.noItems', { action: conf.value.action }))
     return
   }
+  fixedOrder.value = !!order
   currentOrder.value = full
-  sources.value = [full]
+  currentDoc.value = undefined
+  sources.value = full ? [full] : []
+  if (!order) return drawer.openCreate(allowDirect.value ? { items: [{ ...newTradeRow(tax.defaultRate.value), key: rowKey() }] } : {})
   return drawer.openCreate({
     orderId: full.id, partnerId: full.partnerId, partnerLabel: `${full.partnerCode} ${full.partnerName}`,
     warehouseId: full.warehouseId || undefined, invoiceKind: full.invoiceKind || undefined, items
@@ -410,8 +470,14 @@ const draftSlot = (d) => ({
 
 /** 草稿 → 表单：引用订单时按订单的最新明细带出可入库 / 可退数量，直接开单按草稿的物料、单价 */
 async function loadDraft(id) {
+  // 抽屉只会采用当前表单的返回值，这里的来源、订单等独立状态也必须属于同一次打开。
+  const target = form.value
+  const isCurrent = () => drawer.open.value && form.value === target
   const d = await getTradeDraft(props.kind, id)
+  if (!isCurrent()) return {}
+  if (d?.id !== id) return invalidDraft()
   currentOrder.value = undefined
+  currentDoc.value = undefined
   sources.value = []
   // 退货草稿没有原单时是从订单进入的：订单不可更换
   fixedOrder.value = isReturn.value && !!d.orderId && !d.sourceDocId
@@ -435,8 +501,14 @@ async function loadDraft(id) {
     return { ...head, items }
   }
   const order = await getOrder(conf.value.orderKind, d.orderId)
+  if (!isCurrent()) return {}
+  const source = sourceByDoc.value && d.sourceDocId ? await getTrade(sourceKind.value, d.sourceDocId) : order
+  if (!isCurrent()) return {}
+  if (order?.id !== d.orderId || (sourceByDoc.value && (source?.id !== d.sourceDocId || source.orderId !== order.id))) return invalidDraft()
   currentOrder.value = order
-  sources.value = sourceByDoc.value && d.sourceDocId ? [await getTrade(sourceKind.value, d.sourceDocId)] : [order]
+  currentDoc.value = sourceByDoc.value ? source : undefined
+  warehouseSourceId = source.id
+  sources.value = [source]
   const orderItems = new Map(order.items.map((i) => [i.id, i]))
   const items = d.items
     .filter((i) => orderItems.has(i.orderItemId))
@@ -447,10 +519,17 @@ async function loadDraft(id) {
   return { ...head, items }
 }
 
+function invalidDraft() {
+  const text = t('common.msg.loadFailed')
+  message.warning(text)
+  throw new Error(text)
+}
+
 /** 修改草稿（列表中的「编辑」或点击草稿单号） */
 async function openDraft(draft) {
+  const isCurrent = beginOpen()
   await Promise.all([rulesReady, tax.ready])
-  mode.value = 'draft'
+  if (!isCurrent()) return
   return drawer.openEdit(draft)
 }
 

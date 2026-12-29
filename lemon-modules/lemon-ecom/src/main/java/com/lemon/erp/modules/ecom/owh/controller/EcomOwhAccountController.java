@@ -6,6 +6,7 @@ import com.lemon.erp.common.result.R;
 import com.lemon.erp.framework.log.OperLog;
 import com.lemon.erp.framework.log.OperType;
 import com.lemon.erp.modules.ecom.owh.connector.OwhData;
+import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.AccountRecoveryRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.MappingRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhRequests.ProductChannelRequest;
 import com.lemon.erp.modules.ecom.owh.dto.OwhViews.ProviderView;
@@ -86,6 +87,14 @@ public class EcomOwhAccountController {
     @OperLog(title = "海外仓账号", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
     public R<Void> update(@PathVariable Long id, @Validated @RequestBody EcomOwhAccount a) {
         accountService.update(id, a);
+        return R.ok();
+    }
+
+    @PostMapping("/{id}/recover-credentials")
+    @PreAuthorize("@ss.hasPerm('ecom:owhAccount:edit') and @ss.hasPerm('ecom:owhAccount:mapping') and @ss.hasPerm('ecom:owhTransfer:cancel')")
+    @OperLog(title = "核实并补齐海外仓原账号授权", type = OperType.UPDATE) // i18n-ignore 操作日志标题存库
+    public R<Void> recoverCredentials(@PathVariable Long id, @Validated @RequestBody AccountRecoveryRequest req) {
+        accountService.recoverCredentials(id, req);
         return R.ok();
     }
 

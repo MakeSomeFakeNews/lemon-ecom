@@ -240,38 +240,130 @@ public class WinitConnector implements OwhConnector {
             items.add(Map.of("merchandiseCode", l.sku(), "quantity", l.qty().intValue()));
         }
         body.put("merchandiseList", items);
-        return new OwhData.OutboundResult(require(call(ctx, "wh.outbound.createSubmittedOrder", V2, body), "orderNo"), null, null, null);
+        JsonNode receipt = call(ctx, "wh.outbound.createSubmittedOrder", V2, body);
+        if (b2b) {
+            OwhMaps.verifyReceipt(d, reference(receipt, d.refNo()), OwhHttp.first(receipt, "warehouseCode"));
+            orderNumber(receipt, d.refNo());
+            String raw = OwhHttp.first(receipt, "status");
+            if ("VOI".equals(raw) || "VO".equals(raw)) {
+                throw new BizException("ecom.error.owh.findIncomplete", NAME, d.refNo());
+            }
+        }
+        return new OwhData.OutboundResult(require(receipt, "orderNo"), null, null, null);
     }
 
     /** 按卖家订单号查找（不传状态时不含已作废的） */
     @Override
     public String findOutbound(OwhContext ctx, String refNo, LocalDateTime since) {
+        String active = null;
+        boolean voiding = false;
+        for (JsonNode n : outboundList(ctx, refNo, since)) {
+            if (refNo.equals(require(n, "sellerOrderNo"))) {
+                OwhOutboundStatus status = outboundStatus(require(n, "status"));
+                if (status == OwhOutboundStatus.INTERCEPTING) {
+                    voiding = true;
+                } else if (status != OwhOutboundStatus.CANCELLED) {
+                    active = OwhMaps.uniqueOrder(refNo, active, require(n, "documentNo"));
+                }
+            }
+        }
+        // 普通包裹仍可找回唯一的有效单，仅有作废中记录时不得按查空处理。
+        if (voiding && active == null) {
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+        }
+        return active;
+    }
+
+    @Override
+    public OwhData.TransferOrder lookupTransferOut(OwhContext ctx, String refNo, LocalDateTime since, String warehouseCode) {
+        TransferOrders orders = new TransferOrders(NAME, refNo, warehouseCode);
+        for (JsonNode n : outboundList(ctx, refNo, since)) {
+            if (!refNo.equals(reference(n, refNo))) {
+                throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+            }
+            orders.add(orderNumber(n, refNo), OwhHttp.first(n, "warehouseCode"), outboundStatus(require(n, "status"), refNo));
+        }
+        return orders.verify((no, code) -> outboundState(verifiedOrder(ctx, no, refNo, code), refNo));
+    }
+
+    private JsonNode outboundList(OwhContext ctx, String refNo, LocalDateTime since) {
         LocalDate today = LocalDate.now();
         if (since != null && since.toLocalDate().isBefore(today.minusDays(LOOKBACK_DAYS - 1))) {
             throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
         }
-        JsonNode list = OwhHttp.requireArray(call(ctx, "queryOutboundOrderList", V1, Map.of("sellerOrderNo", refNo, "dateOrderedStartDate",
-                today.minusDays(LOOKBACK_DAYS).toString(), "dateOrderedEndDate", today.plusDays(1).toString(), "pageSize", FIND_PAGE_SIZE, "pageNum", 1)), NAME, "list");
-        for (JsonNode n : list) {
-            if (refNo.equals(OwhHttp.first(n, "sellerOrderNo"))) {
-                String status = require(n, "status");
-                if (!"VO".equals(status) && !"VOI".equals(status)) {
-                    return require(n, "documentNo");
+        JsonNode resp = callRaw(ctx, "queryOutboundOrderList", V1, Map.of("sellerOrderNo", refNo, "dateOrderedStartDate",
+                today.minusDays(LOOKBACK_DAYS).toString(), "dateOrderedEndDate", today.plusDays(1).toString(), "pageSize", FIND_PAGE_SIZE, "pageNum", 1));
+        return OwhHttp.requireCompletePage(resp, NAME, refNo, FIND_PAGE_SIZE, "list");
+    }
+
+    private static String orderNumber(JsonNode order, String refNo) {
+        return identity(order, refNo, "documentNo", "outboundOrderNum", "orderNo");
+    }
+
+    private static String reference(JsonNode order, String refNo) {
+        return identity(order, refNo, "sellerOrderNo", "shipperOrderNo");
+    }
+
+    /** 不同接口使用不同的单号字段，同时出现时必须相符。 */
+    private static String identity(JsonNode order, String refNo, String... fields) {
+        String result = null;
+        for (String field : fields) {
+            String value = OwhHttp.text(order, field);
+            if (value != null) {
+                if (result != null && !result.equals(value)) {
+                    throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
                 }
+                result = value;
             }
         }
-        if (list.size() >= FIND_PAGE_SIZE) {
-            // 没有按参考号筛选、结果不完整，不能认定没有
-            throw new BizException("ecom.error.owh.findIncomplete", NAME, refNo);
+        return result;
+    }
+
+    @Override
+    public boolean matchesTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        return matches(outboundOrder(ctx, orderNo), orderNo, refNo, warehouseCode);
+    }
+
+    private JsonNode outboundOrder(OwhContext ctx, String orderNo) {
+        JsonNode resp = callRaw(ctx, "queryOutboundOrder", V1, Map.of("outboundOrderNum", orderNo));
+        JsonNode data = resp.path("data");
+        if (!data.isArray() && !data.has("list")) {
+            OwhHttp.checkTotal(resp, NAME, orderNo, 1);
+            OwhHttp.checkTotal(data, NAME, orderNo, 1);
+            return data;
         }
-        return null;
+        JsonNode list = OwhHttp.requireCompletePage(resp, NAME, orderNo, 2, "list");
+        if (list.size() != 1) {
+            throw new BizException("ecom.error.owh.findIncomplete", NAME, orderNo);
+        }
+        return list.get(0);
+    }
+
+    private static boolean matches(JsonNode order, String orderNo, String refNo, String warehouseCode) {
+        String code = OwhHttp.first(order, "warehouseCode");
+        return orderNo.equals(orderNumber(order, refNo)) && refNo.equals(reference(order, refNo))
+                && code != null && code.equals(warehouseCode);
+    }
+
+    @Override
+    public OwhData.OutboundState queryTransferOut(OwhContext ctx, String orderNo, String refNo, String warehouseCode, boolean requireKnownStatus) {
+        return outboundState(verifiedOrder(ctx, orderNo, refNo, warehouseCode), requireKnownStatus ? refNo : null);
+    }
+
+    private JsonNode verifiedOrder(OwhContext ctx, String orderNo, String refNo, String warehouseCode) {
+        JsonNode order = outboundOrder(ctx, orderNo);
+        if (!matches(order, orderNo, refNo, warehouseCode)) {
+            throw new BizException("ecom.error.owh.transferOriginMismatch", refNo);
+        }
+        return order;
     }
 
     @Override
     public OwhData.OutboundState queryOutbound(OwhContext ctx, String owhOrderNo) {
-        JsonNode data = call(ctx, "queryOutboundOrder", V1, Map.of("outboundOrderNum", owhOrderNo));
-        JsonNode list = OwhHttp.array(data, "list");
-        JsonNode order = list.isEmpty() ? data : list.get(0);
+        return outboundState(outboundOrder(ctx, owhOrderNo), null);
+    }
+
+    private static OwhData.OutboundState outboundState(JsonNode order, String lookupRefNo) {
         String raw = require(order, "status");
         String tracking = OwhHttp.first(order, "trackingNum");
         if (tracking == null) {
@@ -283,7 +375,7 @@ public class WinitConnector implements OwhConnector {
             }
         }
         // 没有尾程跟踪号的渠道用万邑通自己的跟踪号
-        return new OwhData.OutboundState(outboundStatus(raw), raw, tracking == null ? OwhHttp.first(order, "winitTrackingNo") : tracking,
+        return new OwhData.OutboundState(outboundStatus(raw, lookupRefNo), raw, tracking == null ? OwhHttp.first(order, "winitTrackingNo") : tracking,
                 OwhHttp.first(order, "carrier", "carrierServiceName"), OwhHttp.beijing(OwhHttp.first(order, "outboundDate")));
     }
 
@@ -293,17 +385,27 @@ public class WinitConnector implements OwhConnector {
      * EX 异常（部分子单已作废或派送失败）不自动处理，保持处理中由人工核对
      */
     static OwhOutboundStatus outboundStatus(String raw) {
+        return outboundStatus(raw, null);
+    }
+
+    private static OwhOutboundStatus outboundStatus(String raw, String lookupRefNo) {
         return switch (raw) {
             case "OBC", "DLI", "HPO", "DLC", "DLF", "DSC" -> OwhOutboundStatus.OUTBOUND;
             case "VOI" -> OwhOutboundStatus.INTERCEPTING;
             case "VO" -> OwhOutboundStatus.CANCELLED;
-            default -> OwhOutboundStatus.PUSHED;
+            case "DR", "CFI", "CF", "PKC", "PAC", "TSC" -> OwhOutboundStatus.PUSHED;
+            default -> TransferOrders.unverifiedStatus(NAME, lookupRefNo);
         };
     }
 
     /** 作废后再查一次状态：已作废为 true，作废中为 false */
     @Override
     public boolean cancelOutbound(OwhContext ctx, String owhOrderNo, String reason) {
+        return cancelTransferOut(ctx, owhOrderNo, null, null);
+    }
+
+    @Override
+    public boolean cancelTransferOut(OwhContext ctx, String owhOrderNo, String refNo, String warehouseCode) {
         JsonNode resp = send(ctx, "voidOutboundOrder", V1, Map.of("outboundOrderNum", owhOrderNo));
         String code = OwhHttp.text(resp, "code");
         if (CODE_VOIDING.equals(code)) {
@@ -312,7 +414,8 @@ public class WinitConnector implements OwhConnector {
         if (!CODE_OK.equals(code)) {
             throw rejected(resp);
         }
-        return queryOutbound(ctx, owhOrderNo).status() == OwhOutboundStatus.CANCELLED;
+        OwhData.OutboundState state = refNo == null ? queryOutbound(ctx, owhOrderNo) : queryTransferOut(ctx, owhOrderNo, refNo, warehouseCode);
+        return state.status() == OwhOutboundStatus.CANCELLED;
     }
 
     // ---------------------------------------------------------------- 费用
@@ -452,12 +555,16 @@ public class WinitConnector implements OwhConnector {
     }
 
     private JsonNode call(OwhContext ctx, String action, String version, Map<String, ?> payload) {
+        JsonNode d = callRaw(ctx, action, version, payload).get("data");
+        return d == null || d.isNull() ? OwhHttp.MAPPER.createObjectNode() : d;
+    }
+
+    private JsonNode callRaw(OwhContext ctx, String action, String version, Map<String, ?> payload) {
         JsonNode resp = send(ctx, action, version, payload);
         if (!CODE_OK.equals(OwhHttp.text(resp, "code"))) {
             throw rejected(resp);
         }
-        JsonNode d = resp.get("data");
-        return d == null || d.isNull() ? OwhHttp.MAPPER.createObjectNode() : d;
+        return resp;
     }
 
     private static JsonNode send(OwhContext ctx, String action, String version, Map<String, ?> payload) {

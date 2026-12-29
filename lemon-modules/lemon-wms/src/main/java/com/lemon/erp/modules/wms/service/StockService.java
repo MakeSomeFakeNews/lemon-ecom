@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +45,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * 库存核心：所有库存变动的唯一入口。在单据确认的事务中执行，任一行失败整张单据回滚。
@@ -79,9 +81,18 @@ public class StockService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void apply(StockBizType bizType, Long docId, String docNo, List<StockChange> changes) {
-        List<StockChange> sorted = changes.stream().filter(c -> c.qty().signum() != 0).sorted(APPLY_ORDER).toList();
+        apply(bizType, docId, docNo, changes, null);
+    }
+
+    /** 按库存位置排序加锁和记流水，购销单的成本输入、输出始终与来源明细顺序一致。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<BigDecimal> apply(StockBizType bizType, Long docId, String docNo, List<StockChange> changes, List<BigDecimal> amounts) {
+        List<Integer> order = IntStream.range(0, changes.size()).filter(i -> changes.get(i).qty().signum() != 0).boxed()
+                .sorted(Comparator.comparing(changes::get, APPLY_ORDER)).toList();
+        List<StockChange> sorted = order.stream().map(changes::get).toList();
+        List<BigDecimal> posted = amounts == null ? List.of() : new ArrayList<>(Collections.nCopies(changes.size(), null));
         if (sorted.isEmpty()) {
-            return;
+            return posted;
         }
         if (bizType != StockBizType.CHECK) {
             checkNotFrozen(sorted.stream().map(StockChange::warehouseId).collect(Collectors.toSet()));
@@ -96,11 +107,15 @@ public class StockService {
         List<StockFlow> flows = new ArrayList<>(sorted.size());
         List<SerialLog> serialLogs = new ArrayList<>();
         // 先计价（按物料 ID 顺序锁定成本记录，初始化取变动前的库存），再更新库存
-        List<StockCostService.Priced> prices = costService.price(bizType, sorted, materials);
+        List<StockCostService.Priced> prices = costService.price(bizType, sorted, materials,
+                amounts == null ? null : order.stream().map(amounts::get).toList());
 
         for (int i = 0; i < sorted.size(); i++) {
             StockChange change = sorted.get(i);
             StockCostService.Priced price = prices.get(i);
+            if (amounts != null && price.amount() != null) {
+                posted.set(order.get(i), price.amount().abs());
+            }
             WmsMaterial material = materials.get(change.materialId());
             if (change.increase()) {
                 increase(change);
@@ -131,6 +146,7 @@ public class StockService {
         if (!serialLogs.isEmpty()) {
             serialLogMapper.insertBatch(serialLogs);
         }
+        return posted;
     }
 
     /** 冻结仓库的盘点（未完成）期间，该仓库不能出入库、调拨 */

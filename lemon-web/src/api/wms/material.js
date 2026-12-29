@@ -21,8 +21,8 @@ export const materialsByIds = batchByIds((idList) => request.get('/wms/material/
 export const importMaterial = (data) => request.post('/wms/material/import', data)
 /** 辅助单位：[{ id, materialId, unit, ratio, barcode }]，1 辅助单位 = ratio 基本单位 */
 export const materialUnits = (id) => request.get(`/wms/material/${id}/units`)
-/** 整体保存辅助单位：[{ unit, ratio, barcode }] */
-export const saveMaterialUnits = (id, data) => request.put(`/wms/material/${id}/units`, data)
+/** 整体保存辅助单位：[{ unit, ratio, barcode }]，expectedLastId 为读取时的最大明细 ID，空集为 0 */
+export const saveMaterialUnits = (id, data, expectedLastId) => request.put(`/wms/material/${id}/units`, data, { params: { expectedLastId } })
 /** 扫码：按物料或辅助单位条码查找，{ material, unit, ratio }，找不到返回 null */
 export const materialByBarcode = (code) => request.get('/wms/material/barcode', { params: { code } })
 

@@ -5,17 +5,20 @@
       <a-row :gutter="16">
         <a-col :xs="24" :sm="12">
           <a-form-item :label="$t('ecomRfq.rfq.inbound')" name="inboundId" :extra="$t('ecomRfq.rfq.sourceExtra')">
-            <InboundSelect v-model:value="form.inboundId" :label="form.inboundNo" @select="(i) => fill({ inboundId: i.id })" />
+            <InboundSelect :value="form.inboundId" :label="form.inboundNo" @update:value="(id) => selectSource('inboundId', id)" />
           </a-form-item>
         </a-col>
         <a-col :xs="24" :sm="12">
           <a-form-item :label="$t('ecomRfq.rfq.plan')" name="planId">
-            <RemoteSelect v-model:value="form.planId" :label="form.planNo" :fetch="pageShipmentPlan" :to-label="(p) => `${p.planNo} · ${p.storeName}`" :disabled="form.inboundId != null"
-                          :placeholder="$t('ecomRfq.rfq.planPh')" @select="(p) => fill({ planId: p.id })" />
+            <RemoteSelect :value="form.planId" :label="form.planNo" :fetch="pageShipmentPlan" :to-label="(p) => `${p.planNo} · ${p.storeName}`" :disabled="form.inboundId != null"
+                          :placeholder="$t('ecomRfq.rfq.planPh')" @update:value="(id) => selectSource('planId', id)" />
           </a-form-item>
         </a-col>
       </a-row>
 
+      <a-alert v-if="fillFailed" type="error" :message="$t('ecomRfq.rfq.fillFailed')">
+        <template #action><a-button size="small" @click="fill">{{ $t('common.action.refresh') }}</a-button></template>
+      </a-alert>
       <div class="section-title">{{ $t('ecomRfq.rfq.cargo') }}<span class="hint">{{ $t('ecomRfq.rfq.visibleHint') }}</span></div>
       <a-row :gutter="16">
         <a-col :xs="24" :sm="12" :lg="6"><a-form-item :label="$t('ecomRfq.rfq.shipFrom')" name="shipFrom"><a-input v-model:value="form.shipFrom" :maxlength="128" /></a-form-item></a-col>
@@ -50,10 +53,14 @@
         <a-col :span="24"><a-form-item :label="$t('ecomRfq.rfq.remark')" name="remark"><a-input v-model:value="form.remark" :maxlength="255" /></a-form-item></a-col>
       </a-row>
     </a-form>
+    <template #actions="{ saving, loading }">
+      <a-button type="primary" :loading="saving || filling" :disabled="loading || fillFailed || filling" @click="drawer.submit">{{ $t('common.action.save') }}</a-button>
+    </template>
   </FormDrawer>
 </template>
 
 <script setup>
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import FormDrawer from '@/components/FormDrawer.vue'
@@ -81,6 +88,7 @@ const emptyForm = () => ({
 })
 const drawer = useFormDrawer({
   emptyForm,
+  beforeSubmit: () => !filling.value && !fillFailed.value,
   fetch: async (record) => {
     const d = await getFreightRfq(record.id)
     return { ...d, cargoNatures: d.cargoNature ? d.cargoNature.split(',') : [], supplierIds: d.suppliers.map((s) => s.supplierId) }
@@ -102,38 +110,65 @@ const rules = {
 }
 
 const latestFill = useLatest()
+const filling = ref(false)
+const fillFailed = ref(false)
+const cargoFields = ['shipFrom', 'destCountry', 'destWarehouse', 'boxCount', 'weight', 'volume', 'cargoNatures', 'cargoDesc']
 /** 上一个来源带出的内容 { 字段: 带出值 }：换来源时清掉没有手工改过的，不能留在新来源上 */
 let filled = {}
-/** 带出货件 / 计划的货物信息，没有的项目保留手工填写的内容 */
-async function fill(source) {
-  const isCurrent = latestFill.begin()
-  const p = await freightRfqPrefill(source)
-  if (!isCurrent()) return
+function selectSource(key, id) {
   const f = form.value
   const empty = emptyForm()
-  for (const k of ['shipFrom', 'destCountry', 'destWarehouse', 'boxCount', 'weight', 'volume', 'cargoNatures', 'cargoDesc']) {
-    if (p[k] != null) f[k] = p[k]
-    else if (k in filled && JSON.stringify(f[k]) === filled[k]) f[k] = empty[k]
-    else continue
-    filled[k] = JSON.stringify(f[k])
+  for (const k of cargoFields) {
+    if (k in filled && JSON.stringify(f[k]) === filled[k]) f[k] = empty[k]
   }
-  if (source.inboundId) {
-    f.inboundNo = p.sourceNo
-    f.planId = undefined
-  } else f.planNo = p.sourceNo
+  resetFill()
+  Object.assign(f, { inboundId: undefined, inboundNo: undefined, planId: undefined, planNo: undefined, [key]: id })
+  if (id) return fill()
+}
+
+/** 只有当前来源读取成功才能保存。清空选择后允许手工录入。 */
+async function fill() {
+  const f = form.value
+  const source = f.inboundId ? { inboundId: f.inboundId } : { planId: f.planId }
+  const isCurrent = latestFill.begin()
+  filling.value = true
+  fillFailed.value = false
+  try {
+    const p = await freightRfqPrefill(source)
+    if (!isCurrent() || f !== form.value) return
+    for (const k of cargoFields) {
+      if (p[k] == null) continue
+      f[k] = p[k]
+      filled[k] = JSON.stringify(f[k])
+    }
+    if (source.inboundId) f.inboundNo = p.sourceNo
+    else f.planNo = p.sourceNo
+  } catch {
+    if (isCurrent()) fillFailed.value = true
+  } finally {
+    if (isCurrent()) filling.value = false
+  }
 }
 function resetFill() {
   latestFill.cancel()
+  filling.value = false
+  fillFailed.value = false
   filled = {}
 }
 async function openCreate(source) {
   resetFill()
-  await drawer.openCreate(source || {})
-  if (source) await fill(source)
+  const opening = drawer.openCreate(source || {})
+  const f = form.value
+  await opening
+  if (f === form.value && (f.inboundId || f.planId)) await fill()
 }
-function openEdit(record) {
+async function openEdit(record) {
   resetFill()
-  return drawer.openEdit(record)
+  await drawer.openEdit(record)
+  const f = form.value
+  if (f.id === record.id && (f.inboundId || f.planId)) {
+    filled = Object.fromEntries(cargoFields.map((k) => [k, JSON.stringify(f[k])]))
+  }
 }
 defineExpose({ openCreate, openEdit })
 </script>

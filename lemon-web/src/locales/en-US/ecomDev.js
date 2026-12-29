@@ -328,6 +328,7 @@ export default {
     parse: 'Parse',
     parsed: 'Offer ID {offerId}, spec ID {specId}',
     chooseSpec: 'Choose spec',
+    confirmSpec: 'Link spec “{spec}” to this 1688 product?',
     manualTip: 'No authorized 1688 account, so the product cannot be looked up; enter the title, spec and price manually (they sync after authorization)',
     title: '1688 title',
     specText: 'Spec',

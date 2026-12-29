@@ -72,6 +72,7 @@ public final class WholeDiscounts {
             if (item.getOrigPrice() == null) {
                 item.setOrigPrice(item.getPrice());
             }
+            item.setGrossUnitPrice(item.getPrice());
             item.setDiscountShare(Decimals.nz(item.getDiscountShare()).add(item.getAmount().subtract(amount)));
             item.setAmount(amount);
             item.setTaxAmount(tax(amount, item.getTaxRate()));
