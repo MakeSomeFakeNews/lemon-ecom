@@ -107,7 +107,8 @@ export default {
     synced: 'Synced, {n} stock rows',
     adjust: 'Adjust to Overseas',
     adjustTitle: 'Adjust ERP Stock to Overseas Quantity',
-    adjustTip: 'The {n} selected rows adjust the ERP book to "overseas available + locked": gains create an other stock-in, losses an other stock-out (confirmed). Rows without material or difference are skipped.',
+    adjustTip: 'The {n} rows below adjust the ERP book to "overseas available + locked": gains create an other stock-in, losses an other stock-out (confirmed).',
+    noAdjustable: 'The selected rows have no matched material or no remaining difference; refresh and select again',
     bizDate: 'Business Date',
     adjusted: '{n} rows adjusted',
     inDoc: 'Stock-in {no}',
@@ -216,6 +217,8 @@ export default {
     title: 'Cancel Overseas Outbound {no}',
     tip: 'Orders not yet processed are cancelled directly; picked orders get an intercept request, sync later for the result. The package returns to To Push after cancelling.',
     reason: 'Reason',
+    unconfirmedTip: 'The push was sent but its result is unknown; the warehouse may have received it. Cancelling verifies with the warehouse first and cancels the outbound there if it exists.',
+    confirmedAbsent: 'Cancel anyway if it cannot be verified: I confirmed in the provider portal that the outbound does not exist or is voided',
     cancelPackage: 'Also cancel the package (orders back to pending audit)',
     cancelled: 'Cancelled',
     intercepting: 'Intercept requested, waiting for the provider'

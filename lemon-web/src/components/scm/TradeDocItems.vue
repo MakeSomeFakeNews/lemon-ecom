@@ -2,7 +2,7 @@
   <div>
     <div class="items-head">
       <span class="section-title">
-        {{ $t('scm.trade.itemsSummary', { rows: form.items.length, qty: formatQty(totalQty), amount: formatMoney(totalAmount) }) }}
+        {{ $t('scm.trade.itemsSummary', { rows: form.items.length, qty: formatQty(totalQty), amount: moneyText(totalAmount, formatMoney) }) }}
       </span>
       <a-space>
         <a-button v-if="inbound" size="small" :disabled="!form.warehouseId || !form.items.length" @click="putaway">{{ $t('scm.trade.suggestLocation') }}</a-button>
@@ -135,10 +135,10 @@
     </LineItemsTable>
     <WholeDiscountBar v-if="direct && form.items.length" v-model:value="form.wholeDiscount" :total="totalAmount" />
     <!-- 引用订单 / 原单：明细按优惠前单价显示（不改单价），订单优惠在合计处整单扣减（退货即扣回原单的优惠），金额以保存后的单据为准；
-         采购入库可按供应商实际给的优惠修改本单的订单优惠 -->
-    <div v-if="!direct && form.items.length && (refDiscount > 0 || discountEditable)" class="ref-discount">
-      <span>{{ $t('scm.wholeDiscount.total') }} <b>{{ symMoney(totalAmount) }}</b></span>
-      <span class="discount-cell">
+         采购入库可按供应商实际给的优惠修改本单的订单优惠；退货金额由后端按实际入库 / 出库净额试算 -->
+    <div v-if="!direct && form.items.length && (estimated ? totalQty > 0 : refDiscount > 0 || discountEditable)" class="ref-discount">
+      <span>{{ $t('scm.wholeDiscount.total') }} <b>{{ moneyText(totalAmount) }}</b></span>
+      <span v-if="!estimated || refDiscount > 0" class="discount-cell">
         <a-tooltip :title="discountHint">
           <span class="dashed">{{ conf.returns ? $t('scm.wholeDiscount.returnShare') : $t('scm.wholeDiscount.orderShare') }}</span>
         </a-tooltip>
@@ -157,7 +157,7 @@
         </template>
         <b v-else>−¥{{ formatMoney(refDiscount) }}</b>
       </span>
-      <span>{{ conf.returns ? $t('scm.wholeDiscount.refundAfter') : $t('scm.wholeDiscount.after') }} <b class="after">{{ symMoney(afterAmount) }}</b></span>
+      <span>{{ conf.returns ? $t('scm.wholeDiscount.refundAfter') : $t('scm.wholeDiscount.after') }} <b class="after">{{ moneyText(afterAmount) }}</b></span>
     </div>
     <div v-if="discountChanged" class="discount-warn">{{ $t('scm.wholeDiscount.orderDiscountChanged', { amount: formatMoney(refDiscount) }) }}</div>
     <PriceReference ref="referenceRef" pickable @pick="pickPrice" />
@@ -165,7 +165,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { DeleteOutlined, PlusOutlined, SplitCellsOutlined } from '@ant-design/icons-vue'
@@ -180,6 +180,8 @@ import WholeDiscountBar from './WholeDiscountBar.vue'
 import TaxRateTitle from './TaxRateTitle.vue'
 import { applyTaxRate, useTaxRates } from './taxRate'
 import { defaultPrices } from '@/api/scm/pricing'
+import { estimateReturn } from '@/api/scm/trade'
+import { useLatest } from '@/composables/useLatest'
 import { useLineItems } from '@/composables/useLineItems'
 import { fillPutaway, formatQty } from '@/components/wms/wms'
 import { TRADE_KINDS, formatMoney, lineAmount, newTradeRow } from './scm'
@@ -242,10 +244,50 @@ const columns = computed(() => {
 })
 
 const totalQty = computed(() => props.form.items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0))
-/** 明细合计：直接开单按录入的单价；引用订单按优惠前单价（整单优惠在合计处扣减） */
-const totalAmount = computed(() => round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.grossPrice ?? i.price), 0)))
+
+/** 引用订单 / 原单的退货：金额由后端试算（入库改过优惠、多次部分退货时不等于 数量 × 单价），与保存后的单据一致 */
+const estimated = computed(() => conf.value.returns && !props.direct)
+/** 试算结果 { amount, discount }，明细变化后重新取得之前为空，不显示过期的金额 */
+const estimate = ref()
+const latest = useLatest()
+let estimateTimer
+const estimateLines = computed(() =>
+  props.form.items.filter((i) => i.orderItemId && Number(i.qty) > 0).map((i) => ({ orderItemId: i.orderItemId, qty: i.qty }))
+)
+watch(
+  () => (estimated.value && props.form.orderId ? JSON.stringify([props.form.orderId, !!props.form.replenish, estimateLines.value]) : null),
+  (key) => {
+    clearTimeout(estimateTimer)
+    latest.cancel()
+    estimate.value = undefined
+    if (!key || !estimateLines.value.length) return
+    const data = { orderId: props.form.orderId, replenish: !!props.form.replenish, items: estimateLines.value }
+    estimateTimer = setTimeout(async () => {
+      const isCurrent = latest.begin()
+      // 失败时已提示，金额保持不显示
+      const res = await estimateReturn(props.kind, data).catch(() => undefined)
+      if (isCurrent()) estimate.value = res
+    }, 300)
+  },
+  { immediate: true }
+)
+onBeforeUnmount(() => {
+  clearTimeout(estimateTimer)
+  latest.cancel()
+})
+/** 试算完成前显示为 — */
+const moneyText = (v, format = symMoney) => (estimated.value && totalQty.value > 0 && !estimate.value ? '—' : format(v))
+
+/** 明细合计：直接开单按录入的单价；引用订单按优惠前单价（整单优惠在合计处扣减）；退货取试算结果 */
+const totalAmount = computed(() =>
+  estimated.value
+    ? round2(Number(estimate.value?.amount || 0) + Number(estimate.value?.discount || 0))
+    : round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.grossPrice ?? i.price), 0))
+)
 /** 引用订单时按成交价（已扣除整单优惠分摊）估算的金额，以及与优惠前合计的差额（订单 / 原单的整单优惠分摊） */
-const netAmount = computed(() => round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.price), 0)))
+const netAmount = computed(() =>
+  estimated.value ? Number(estimate.value?.amount || 0) : round2(props.form.items.reduce((sum, i) => sum + lineAmount(i.qty, i.price), 0))
+)
 const refDiscount = computed(() => round2(totalAmount.value - netAmount.value))
 /** 引用订单的采购入库可以修改本单的订单优惠（form.orderDiscount，为空按订单） */
 const discountEditable = computed(() => props.kind === 'purchaseIn')

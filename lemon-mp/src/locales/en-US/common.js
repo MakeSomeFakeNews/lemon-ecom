@@ -34,6 +34,7 @@ export default {
   pullUp: 'Pull up to load more',
   moreHint: 'Pull up for more, or search by code, name or initials',
   empty: 'No data',
+  loadFailed: 'Failed to load. Pull down to refresh or search again',
   required: 'Please enter {name}',
   selectRequired: 'Please select {name}',
   pleaseSelect: 'Select',

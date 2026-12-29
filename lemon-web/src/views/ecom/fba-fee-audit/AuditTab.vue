@@ -122,7 +122,7 @@ async function fetcher({ current, size: pageSize }) {
   const rows = res.rows || []
   return { records: rows.slice((current - 1) * pageSize, current * pageSize), total: rows.length }
 }
-const { list, loading, size, pagination, load, search, onTableChange, exportAll, rowSelection, selectedKeys } = useTable(fetcher, query)
+const { list, loading, size, pagination, load, search, onTableChange, exportAll, rowSelection, selectedKeys } = useTable(fetcher, query, { rowKey })
 onMounted(load)
 
 function toggleOver() {

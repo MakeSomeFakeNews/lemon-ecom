@@ -134,6 +134,8 @@ export default {
     refNoPermission: '没有查看价格参考的权限',
     baseUnit: '基本单位',
     unitOption: '{unit}（={ratio}）',
+    unitChanged: '「{name}」的包装换算已改为 1 {unit} = {ratio}，请核对数量后再保存',
+    unitCheckFailed: '没有读取到包装换算，请检查网络后重试',
     baseEquals: '= {qty} {unit}，单价 {price}',
     sameAsHeader: '同表头仓库',
     gift: '赠品',

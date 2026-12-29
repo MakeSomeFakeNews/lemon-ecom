@@ -1,9 +1,13 @@
 <template>
   <a-modal v-model:open="visible" :title="$t('ecomOwh.cancel.title', { no: record?.outboundNo })" :confirm-loading="saving" ok-type="danger" @ok="submit">
     <p class="tip">{{ $t('ecomOwh.cancel.tip') }}</p>
+    <a-alert v-if="unconfirmed" type="warning" show-icon class="unconfirmed" :message="$t('ecomOwh.cancel.unconfirmedTip')" />
     <a-form layout="vertical">
       <a-form-item :label="$t('ecomOwh.cancel.reason')">
         <a-input v-model:value="reason" :maxlength="255" />
+      </a-form-item>
+      <a-form-item v-if="unconfirmed">
+        <a-checkbox v-model:checked="confirmedAbsent">{{ $t('ecomOwh.cancel.confirmedAbsent') }}</a-checkbox>
       </a-form-item>
       <a-form-item>
         <a-checkbox v-model:checked="cancelPackage">{{ $t('ecomOwh.cancel.cancelPackage') }}</a-checkbox>
@@ -13,7 +17,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { cancelOwhOutbound } from '@/api/ecom/owh'
@@ -28,18 +32,26 @@ const saving = ref(false)
 const record = ref(null)
 const reason = ref('')
 const cancelPackage = ref(false)
+const confirmedAbsent = ref(false)
+// 推送请求已发出、结果未确认：取消时向服务商核实，接口核实不了时可由人工确认
+const unconfirmed = computed(() => record.value?.unconfirmed === 1)
 
 function open(r) {
   record.value = r
   reason.value = ''
   cancelPackage.value = false
+  confirmedAbsent.value = false
   visible.value = true
 }
 
 async function submit() {
   saving.value = true
   try {
-    const st = await cancelOwhOutbound(record.value.id, { reason: reason.value || null, cancelPackage: cancelPackage.value })
+    const st = await cancelOwhOutbound(record.value.id, {
+      reason: reason.value || null,
+      cancelPackage: cancelPackage.value,
+      confirmedAbsent: confirmedAbsent.value
+    })
     message.success(st === OwhOutboundStatus.INTERCEPTING ? t('ecomOwh.cancel.intercepting') : t('ecomOwh.cancel.cancelled'))
     visible.value = false
     emit('done')
@@ -54,5 +66,8 @@ defineExpose({ open })
 <style scoped>
 .tip {
   color: var(--app-text-3);
+}
+.unconfirmed {
+  margin-bottom: 12px;
 }
 </style>

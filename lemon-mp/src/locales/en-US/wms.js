@@ -134,6 +134,8 @@ export default {
     refNoPermission: 'No permission to view price references',
     baseUnit: 'Base unit',
     unitOption: '{unit} (={ratio})',
+    unitChanged: 'The pack size of {name} is now 1 {unit} = {ratio}; check the quantity and save again',
+    unitCheckFailed: 'Could not read pack sizes; check the network and try again',
     baseEquals: '= {qty} {unit}, unit price {price}',
     sameAsHeader: 'Same as header',
     gift: 'Gift',

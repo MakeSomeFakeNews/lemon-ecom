@@ -34,7 +34,7 @@
         <text class="lt-people">{{ peopleOf(r) }}</text>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length && paged.status !== 'loading'" icon="receipt-text" :text="t('lookup.trades.empty')" />
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !paged.list.length && paged.status !== 'loading'" icon="receipt-text" :text="t('lookup.trades.empty')" />
     <l-load-more v-if="paged.list.length" :status="paged.status" />
   </view>
 </template>

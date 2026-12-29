@@ -253,7 +253,7 @@ const rowActions = (record) => [
   { key: 'apply', label: t('fin.advance.apply'), icon: InteractionOutlined, show: remaining(record) > 0, perm: 'fin:advance:add', onClick: () => openApply(record) },
   {
     type: 'delete',
-    show: !Number(record.usedAmount),
+    show: !Number(record.usedAmount) && !Number(record.usedFc),
     perm: 'fin:advance:add',
     confirm: t('fin.advance.confirmDelete', { no: record.advanceNo }),
     onClick: () => remove(record.id)
@@ -327,7 +327,9 @@ const billRemaining = (b) =>
   isForeign(b.currency) ? round2(Number(b.amountFc || 0) - Number(b.settledFc || 0)) : round2(Number(b.amount) - Number(b.settledAmount))
 const applyTotal = computed(() => round2(bills.value.reduce((s, b) => s + (Number(b.apply) || 0), 0)))
 
+const latestApply = useLatest()
 async function openApply(record) {
+  const isCurrent = latestApply.begin()
   applyTarget.value = record
   applyDate.value = today()
   bills.value = []
@@ -336,11 +338,13 @@ async function openApply(record) {
   try {
     // 只列出与预收预付同币种的正数单据，红字单据不能用预收预付冲抵
     const currency = record.currency || BASE_CURRENCY
-    bills.value = (await unsettledBills(KINDS[record.kind].billKind, record.partnerId))
+    const list = await unsettledBills(KINDS[record.kind].billKind, record.partnerId)
+    if (!isCurrent()) return
+    bills.value = list
       .filter((b) => (b.currency || BASE_CURRENCY) === currency && billRemaining(b) > 0)
       .map((b) => ({ ...b, apply: undefined }))
   } finally {
-    billLoading.value = false
+    if (isCurrent()) billLoading.value = false
   }
 }
 
@@ -388,10 +392,13 @@ const applyColumns = computed(() => [
 function openSettlement(id) {
   router.push({ path: `/fin/${settleKind.value}`, query: { id } })
 }
+const latestDetail = useLatest()
 async function openDetail(record) {
+  const isCurrent = latestDetail.begin()
   detail.value = undefined
   detailOpen.value = true
-  detail.value = await getAdvance(record.id)
+  const d = await getAdvance(record.id)
+  if (isCurrent()) detail.value = d
 }
 
 const voucherOpen = ref(false)

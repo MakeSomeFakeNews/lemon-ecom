@@ -21,7 +21,7 @@
           <template #icon><SyncOutlined /></template>{{ query.accountId ? $t('ecomOwh.stock.syncAccount') : $t('ecomOwh.stock.syncAll') }}
         </a-button>
         <template v-if="selectedKeys.length">
-          <a-button v-perm="'ecom:owhStock:adjust'" @click="openAdjust">
+          <a-button v-perm="'ecom:owhStock:adjust'" :loading="preparing" @click="openAdjust">
             <template #icon><DiffOutlined /></template>{{ $t('ecomOwh.stock.adjust') }}
           </a-button>
         <span v-if="selectedKeys.length" class="selected-tip">
@@ -59,8 +59,21 @@
       </a-table>
     </a-card>
 
-    <a-modal v-model:open="adjustOpen" :title="$t('ecomOwh.stock.adjustTitle')" :confirm-loading="adjusting" @ok="doAdjust">
-      <p>{{ $t('ecomOwh.stock.adjustTip', { n: selectedKeys.length }) }}</p>
+    <a-modal v-model:open="adjustOpen" :title="$t('ecomOwh.stock.adjustTitle')" :confirm-loading="adjusting" width="min(640px, 100vw)" @ok="doAdjust">
+      <p>{{ $t('ecomOwh.stock.adjustTip', { n: adjustRows.length }) }}</p>
+      <a-table row-key="id" size="small" class="adjust-rows" :columns="adjustColumns" :data-source="adjustRows" :pagination="false" :scroll="{ y: 260 }">
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'warehouse'">
+            <div>{{ record.warehouseName }}</div>
+            <div class="sub-text">{{ record.accountName }} · {{ record.owhCode }}</div>
+          </template>
+          <template v-else-if="column.key === 'sku'">
+            <div>{{ record.sku }}</div>
+            <div class="sub-text">{{ record.materialName }} {{ record.materialSpec || '' }}</div>
+          </template>
+          <QtyDiff v-else-if="column.key === 'diffQty'" :value="Number(record.diffQty)" />
+        </template>
+      </a-table>
       <a-form layout="vertical">
         <a-form-item :label="$t('ecomOwh.stock.bizDate')">
           <a-date-picker v-model:value="adjustDate" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -72,7 +85,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Modal } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import { DiffOutlined, SyncOutlined } from '@ant-design/icons-vue'
@@ -162,14 +175,33 @@ async function sync() {
 const adjustOpen = ref(false)
 const adjusting = ref(false)
 const adjustDate = ref()
-function openAdjust() {
+const preparing = ref(false)
+/** 本次调整的行：打开时按最新库存确定，确认框中逐行列出，提交的就是这些行 */
+const adjustRows = ref([])
+const adjustColumns = [
+  { title: t('ecomOwh.common.warehouse'), key: 'warehouse', width: 180 },
+  { title: t('ecomOwh.stock.sku'), key: 'sku', width: 220 },
+  { title: t('ecomOwh.stock.diff'), key: 'diffQty', width: 100, align: 'right' }
+]
+async function openAdjust() {
+  preparing.value = true
+  try {
+    await load()
+  } finally {
+    preparing.value = false
+  }
+  adjustRows.value = list.value.filter((r) => selectedKeys.value.includes(r.id) && r.materialId && Number(r.diffQty))
+  if (!adjustRows.value.length) {
+    message.warning(t('ecomOwh.stock.noAdjustable'))
+    return
+  }
   adjustDate.value = dayjs().format('YYYY-MM-DD')
   adjustOpen.value = true
 }
 async function doAdjust() {
   adjusting.value = true
   try {
-    const r = await adjustOwhStock({ ids: [...selectedKeys.value], bizDate: adjustDate.value })
+    const r = await adjustOwhStock({ ids: adjustRows.value.map((r) => r.id), bizDate: adjustDate.value })
     adjustOpen.value = false
     Modal.success({
       title: t('ecomOwh.stock.adjusted', { n: r.lines }),
@@ -187,6 +219,9 @@ async function doAdjust() {
 .sub-text {
   color: var(--app-text-3);
   font-size: 12px;
+}
+.adjust-rows {
+  margin-bottom: 16px;
 }
 .selected-tip {
   align-self: center;

@@ -70,7 +70,7 @@
         </view>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length && paged.status !== 'loading'" :icon="filterText ? 'package-search' : 'boxes'" :text="emptyText">
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !paged.list.length && paged.status !== 'loading'" :icon="filterText ? 'package-search' : 'boxes'" :text="emptyText">
       <view v-if="filterText" class="m-mini" @click="clearFilter">{{ t('wms.common.showAll') }}</view>
     </l-empty>
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />

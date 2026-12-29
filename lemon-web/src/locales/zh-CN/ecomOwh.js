@@ -107,7 +107,8 @@ export default {
     synced: '同步完成，库存 {n} 行',
     adjust: '按海外仓调整',
     adjustTitle: '按海外仓数量调整 ERP 库存',
-    adjustTip: '选中的 {n} 行按「海外仓可用 + 锁定」调整 ERP 账面：盘盈生成其他入库、盘亏生成其他出库（已确认）。没有匹配物料、没有差异的行跳过。',
+    adjustTip: '以下 {n} 行按「海外仓可用 + 锁定」调整 ERP 账面：盘盈生成其他入库、盘亏生成其他出库（已确认）。',
+    noAdjustable: '选中的行没有匹配物料或已经没有差异，请刷新后重新选择',
     bizDate: '业务日期',
     adjusted: '已调整 {n} 行',
     inDoc: '其他入库 {no}',
@@ -216,6 +217,8 @@ export default {
     title: '取消海外仓出库单 {no}',
     tip: '服务商还没有作业的直接取消；已开始拣货的提交截单申请，之后同步结果。取消后包裹回到待推送。',
     reason: '原因',
+    unconfirmedTip: '推送请求已发出、结果还没有确认，海外仓可能已经收到。取消时会先向海外仓核实，已创建的一并取消。',
+    confirmedAbsent: '接口核实不了时直接取消：已在服务商后台确认没有该出库单或已作废',
     cancelPackage: '同时取消包裹（订单回到待审核）',
     cancelled: '已取消',
     intercepting: '已提交截单，等待服务商确认'

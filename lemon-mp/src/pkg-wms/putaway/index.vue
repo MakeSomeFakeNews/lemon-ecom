@@ -84,6 +84,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { useI18n } from '@/locales'
 import { addDoc, availableSerials, confirmDoc, locationOptions, pageStock, warehouseOptions } from '@/api/wms'
 import { useTitle } from '@/composables/useTitle'
+import { useLatest } from '@web/composables/useLatest'
 import { runAction } from '@/composables/useAction'
 import { hasPerm } from '@/store/user'
 import { qty, today } from '@/utils/format'
@@ -152,22 +153,28 @@ async function changeSource(e) {
 async function openSource(location) {
   clearSource()
   source.value = location
-  await loadStock()
+  if (!(await loadStock())) return
   tip.show(t('wms.putaway.sourceN', { code: location.code, n: rows.value.length }))
 }
 
+const latestStock = useLatest()
 function clearSource() {
+  latestStock.cancel()
   source.value = null
   rows.value = []
   activeRow.value = null
   loaded.value = false
 }
 
+/** 读取来源库位的库存；期间换了仓库或来源库位时不采用，返回是否已采用 */
 async function loadStock() {
+  if (!source.value) return false
+  const isCurrent = latestStock.begin()
   // 重新读取后行对象都换了，之前选中的行不能再接收目标库位
   activeRow.value = null
   try {
     const res = await pageStock({ warehouseId: warehouseId.value, locationId: source.value.id, current: 1, size: 500 })
+    if (!isCurrent()) return false
     rows.value = (res.records || [])
       .filter((s) => availableQty(s) > 0)
       .map((s) => ({
@@ -177,10 +184,11 @@ async function loadStock() {
       }))
   } catch {
     // 错误已提示
+    if (!isCurrent()) return false
     rows.value = []
-  } finally {
-    loaded.value = true
   }
+  loaded.value = true
+  return true
 }
 
 function setQty(row, v) {
@@ -201,7 +209,11 @@ function focusRow(row) {
 
 const onScan = useScanQueue(async (code) => {
   if (!warehouseId.value) return tip.show(t('wms.common.selectWarehouseFirst'), false)
+  const wh = warehouseId.value
+  const from = source.value
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了仓库或来源库位
+  if (warehouseId.value !== wh || source.value !== from) return
   if (hit.type === 'location') {
     if (!source.value) return openSource(hit.location)
     if (!activeRow.value) return tip.show(t('wms.putaway.scanItemFirst'), false)

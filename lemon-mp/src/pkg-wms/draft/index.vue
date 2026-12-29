@@ -22,7 +22,7 @@
         </view>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length" icon="files" :text="emptyText" />
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !paged.list.length" icon="files" :text="emptyText" />
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />
   </view>
 </template>

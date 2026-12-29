@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import { t } from '@/locales'
+import { useLatest } from './useLatest'
 
 /** 提交时默认去掉的只读字段 */
 const READONLY_FIELDS = ['createTime', 'updateTime', 'children']
@@ -55,19 +56,26 @@ export function useFormDrawer(options) {
   // 快照置空：表单内容总与之不同，打开期间始终为已修改
   const markPrefilled = () => (snapshot.value = '')
 
-  /** 打开抽屉并在 loading 状态下准备表单数据；失败时关闭抽屉（错误提示由请求拦截器统一处理） */
+  const latest = useLatest()
+  /**
+   * 打开抽屉并在 loading 状态下准备表单数据；失败时关闭抽屉（错误提示由请求拦截器统一处理）。
+   * 加载中关闭后又打开另一条时，只采用最后一次打开的数据：prepare 返回准备好的表单（没有时用 initial）
+   */
   async function show(initial, prepare) {
     const prefilled = prefilling
+    const isCurrent = latest.begin()
     form.value = initial
     open.value = true
     loading.value = true
     try {
-      await prepare()
+      const prepared = await prepare()
+      if (!isCurrent()) return
+      if (prepared) form.value = prepared
     } catch (e) {
-      open.value = false
+      if (isCurrent()) open.value = false
       throw e
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
     prefilled ? markPrefilled() : markClean()
   }
@@ -81,7 +89,7 @@ export function useFormDrawer(options) {
   function openEdit(record) {
     return show({ ...emptyForm(), id: record.id }, async () => {
       const [detail] = await Promise.all([fetch ? fetch(record) : record, beforeOpen?.(record)])
-      form.value = { ...emptyForm(), ...omit(detail, READONLY_FIELDS) }
+      return { ...emptyForm(), ...omit(detail, READONLY_FIELDS) }
     })
   }
 

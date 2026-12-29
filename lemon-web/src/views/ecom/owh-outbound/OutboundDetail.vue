@@ -57,6 +57,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useLatest } from '@/composables/useLatest'
 import SubPage from '@/components/SubPage.vue'
 import DictTag from '@/components/DictTag.vue'
 import OwhDocActions from '@/components/ecom/owh/OwhDocActions.vue'
@@ -87,14 +88,17 @@ const itemColumns = [
   { title: t('ecomOwh.outbound.materialQty'), key: 'materialQty', width: 100, align: 'right' }
 ]
 
+const latest = useLatest()
 async function load(id) {
+  const isCurrent = latest.begin()
   loading.value = true
   try {
     const [d, it] = await Promise.all([getOwhOutbound(id), owhOutboundItems(id)])
+    if (!isCurrent()) return
     detail.value = d
     items.value = it || []
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

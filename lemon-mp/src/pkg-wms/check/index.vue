@@ -119,6 +119,7 @@ import { useI18n } from '@/locales'
 import { DocStatus } from '@web/constants/enums'
 import { getCheck, locationOptions, pageCheck, updateCheck } from '@/api/wms'
 import { useTitle } from '@/composables/useTitle'
+import { useLatest } from '@web/composables/useLatest'
 import { runAction } from '@/composables/useAction'
 import { price, qty } from '@/utils/format'
 import { confirmDiscard, locateRow, locationText, percentOf, qty4, resolveScan, rowKey, splitSerials, toNumber, useScanQueue, useScanTip } from '../mobile'
@@ -156,10 +157,14 @@ async function loadChecks() {
   }
 }
 
+const latest = useLatest()
+/** 连续点选时只采用最后选择的盘点单 */
 async function selectCheck(id) {
+  const isCurrent = latest.begin()
   const c = await getCheck(id).catch(() => null)
   if (!c) return
   const list = (await locationOptions(c.warehouseId).catch(() => [])) || []
+  if (!isCurrent()) return
   // 保存后重新读取同一张盘点单：保留当前库位和筛选，接着盘
   if (check.value?.id !== c.id) {
     currentLocation.value = null
@@ -182,6 +187,7 @@ let savedItems = ''
 
 async function leave() {
   if (JSON.stringify(buildItems()) !== savedItems && !(await confirmDiscard(t('wms.common.discard')))) return
+  latest.cancel()
   check.value = null
   loadChecks()
 }
@@ -231,7 +237,10 @@ function focusRow(row) {
 }
 
 const onScan = useScanQueue(async (code) => {
+  const id = check.value?.id
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了盘点单
+  if (!id || check.value?.id !== id) return
   if (hit.type === 'location') {
     currentLocation.value = hit.location
     activeRow.value = null

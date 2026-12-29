@@ -34,6 +34,7 @@ export default {
   pullUp: '上拉加载更多',
   moreHint: '上拉加载更多，或输入编码、名称、简拼查找',
   empty: '暂无数据',
+  loadFailed: '加载失败，请下拉刷新或重新查询',
   required: '请填写{name}',
   selectRequired: '请选择{name}',
   pleaseSelect: '请选择',

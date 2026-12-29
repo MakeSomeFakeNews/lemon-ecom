@@ -31,8 +31,8 @@ export function showSyncResults(results, doneKey) {
 
 /** 出库单可以同步：推送中（中断的向服务商确认）、已推送、截单中、已出库（上次发货失败） */
 export const canSyncOutbound = (r) => [OwhOutboundStatus.PUSHING, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING, OwhOutboundStatus.OUTBOUND].includes(r?.status)
-/** 可以取消：推送失败、已推送、截单中 */
-export const canCancelOutbound = (r) => [OwhOutboundStatus.FAILED, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING].includes(r?.status)
+/** 可以取消：推送中（已中断的，正在推送时后端会提示）、推送失败、已推送、截单中 */
+export const canCancelOutbound = (r) => [OwhOutboundStatus.PUSHING, OwhOutboundStatus.FAILED, OwhOutboundStatus.PUSHED, OwhOutboundStatus.INTERCEPTING].includes(r?.status)
 /** 占用着包裹（不能改由其他渠道发货）：已取消之外的状态，推送失败的也要先取消，海外仓可能已经收到 */
 export const owhOccupied = (info) => !!info && info.status !== OwhOutboundStatus.CANCELLED
 /** 可以重推：推送失败且包裹仍待打单 */

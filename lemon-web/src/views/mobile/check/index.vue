@@ -60,6 +60,7 @@ import ScanBox from '@/components/mobile/ScanBox.vue'
 import { resolveScan } from '@/components/mobile/mobile'
 import { getCheck, pageCheck, updateCheck } from '@/api/wms/check'
 import { locationOptions } from '@/api/wms/location'
+import { useLatest } from '@/composables/useLatest'
 import { qty4 } from '@/components/scm/scm'
 import { formatQty, locationText, rowKey, splitSerials } from '@/components/wms/wms'
 
@@ -89,18 +90,24 @@ onMounted(async () => {
   }
 })
 
+const latest = useLatest()
+/** 表头、明细、库位都读取完再一起显示；连续点选时只采用最后选择的盘点单 */
 async function selectCheck(id) {
+  const isCurrent = latest.begin()
   const c = await getCheck(id)
+  const list = await locationOptions(c.warehouseId)
+  if (!isCurrent()) return
   items.value = c.items.map((i) => ({
     ...i, key: `item-${i.id}`, bookQty: Number(i.bookQty), actualQty: i.actualQty == null ? null : Number(i.actualQty),
     serials: splitSerials(i.serialNos), added: false
   }))
-  locations.value = await locationOptions(c.warehouseId)
+  locations.value = list
   check.value = c
   currentLocation.value = null
   activeRow.value = undefined
 }
 function leave() {
+  latest.cancel()
   check.value = undefined
 }
 
@@ -115,7 +122,10 @@ const diffClass = (r) => (r.actualQty == null ? '' : qty4(r.actualQty) === r.boo
 
 async function onScan(code) {
   const scan = scanRef.value
+  const id = check.value.id
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了盘点单
+  if (check.value?.id !== id) return
   if (hit.type === 'location') {
     currentLocation.value = hit.location
     activeRow.value = undefined
@@ -172,7 +182,7 @@ async function save() {
         }))
     })
     message.success(t('mobile.check.saved'))
-    await selectCheck(c.id)
+    if (check.value?.id === c.id) await selectCheck(c.id)
   } finally {
     saving.value = false
   }

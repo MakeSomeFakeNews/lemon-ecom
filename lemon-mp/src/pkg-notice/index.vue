@@ -18,7 +18,7 @@
         <view class="nt__meta">{{ meta(n) }}</view>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length" :icon="tab === 'unread' ? 'circle-check' : 'megaphone'" :text="tab === 'unread' ? t('notice.emptyUnread') : t('notice.emptyAll')" />
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !paged.list.length" :icon="tab === 'unread' ? 'circle-check' : 'megaphone'" :text="tab === 'unread' ? t('notice.emptyUnread') : t('notice.emptyAll')" />
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />
   </view>
 </template>

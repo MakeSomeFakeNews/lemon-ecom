@@ -177,7 +177,7 @@ import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
 import { qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, loadSlots, loadUnits, overStock, ratioOf, setBaseQty } from './lines'
+import { baseQty, basePrice, lineAmount, loadSlots, overStock, ratioOf, setBaseQty, useUnits } from './lines'
 import { useGiftRows } from './gifts'
 import { useFreight } from './freight'
 import SaleRow from './SaleRow.vue'
@@ -214,6 +214,7 @@ const bizDate = ref(today())
 const remark = ref('')
 const rows = ref([])
 const activeRow = ref(null)
+const units = useUnits()
 const wholeDiscount = ref(null)
 /** 正在保存的方式（draft / post），空为没有在保存 */
 const saving = ref('')
@@ -263,7 +264,7 @@ function changeWarehouse(e) {
 
 function changeDate(date) {
   bizDate.value = date
-  fillPrices(rows.value)
+  refreshPrices()
 }
 
 const allRows = () => [...rows.value, ...giftRows.value]
@@ -324,7 +325,7 @@ function selectSheet(item) {
   sheet.close()
   if (type === 'customer') {
     customer.value = item?.raw || null
-    fillPrices(rows.value)
+    refreshPrices()
   } else if (type === 'salesman') {
     salesman.value = item
   } else if (type === 'carrier') {
@@ -387,20 +388,13 @@ function addMaterial(m, ratio = 1, packUnit) {
     rows.value.push(newRow(m, pack ? { qty: 1, unitName: packUnit, unitRatio: ratio } : { qty: m.serialEnabled === 1 ? 0 : ratio }))
     row = rows.value[rows.value.length - 1]
     reloadSlots(row)
-    attachUnits(row)
+    units.attach(row)
   }
   activeRow.value = row
   fillPrices([row])
   if (m.serialEnabled === 1) return tip.show(t('wms.common.scanSerial', { name: m.name }))
   const added = `${qty(ratio)} ${m.unit || ''}${ratio !== 1 && packUnit ? ` (1 ${packUnit})` : ''}`
   tip.show(t('wms.sale.added', { name: row.materialName, qty: added, total: `${qty(row.qty)} ${row.unitName || row.unit || ''}` }))
-}
-
-/** 读取物料的辅助单位（扫码使用的包装单位不在设置中时也保留） */
-async function attachUnits(row) {
-  const units = [...(await loadUnits(row.materialId))]
-  if (row.unitName && !units.some((u) => u.unit === row.unitName)) units.push({ unit: row.unitName, ratio: row.unitRatio })
-  row.units = units
 }
 
 function removeRow(row) {
@@ -419,6 +413,12 @@ function removeSerial(row, s) {
 }
 
 // ---------------------------------------------------------------- 单价：默认价、价格参考（含税、基本单位，按行的录入单位折算）
+/** 换往来单位、日期后，之前自动带出的单价、税率作废：没有新价格时须重新填写；手工改过的单价保留 */
+function refreshPrices() {
+  rows.value.filter((r) => r.priceAuto && !r.gift).forEach((r) => Object.assign(r, { price: null, priceSource: null, taxRate: newRowTaxRate() }))
+  return fillPrices(rows.value)
+}
+
 /** 按客户、日期、数量带出默认价（只覆盖没有手工改过的单价）；按行返回，同一物料多行时各自按数量匹配起订量 */
 async function fillPrices(list) {
   const targets = list.filter((r) => r.priceAuto && !r.gift)
@@ -434,12 +434,12 @@ async function fillPrices(list) {
   }).catch(() => [])
   targets.forEach((r, i) => {
     const p = res?.[i]?.materialId === r.materialId ? res[i] : (res || []).find((x) => x.materialId === r.materialId)
-    if (!p || !r.priceAuto || p.price == null || r.priceSeq !== seqs[i]) return
-    r.price = qty4(Number(p.price) * ratioOf(r))
+    if (!p || !r.priceAuto || r.priceSeq !== seqs[i]) return
+    r.price = p.price == null ? null : qty4(Number(p.price) * ratioOf(r))
     // 选了发票类型时税率按发票类型，否则按价格来源的税率
     if (invoiceKind.value) r.taxRate = newRowTaxRate()
     else if (p.taxRate != null) r.taxRate = Number(p.taxRate)
-    r.priceSource = p.source
+    r.priceSource = p.price == null ? null : p.source
   })
 }
 
@@ -602,6 +602,17 @@ async function submit(mode) {
   }
   saving.value = mode
   try {
+    // 开单期间包装换算可能被修改：核对后再保存，变了的行按新换算率显示，由用户确认数量
+    let changed
+    try {
+      changed = await units.changedRow(rows.value)
+    } catch {
+      return toast(t('wms.sale.unitCheckFailed'))
+    }
+    if (changed) {
+      fillPrices(rows.value)
+      return failRow(changed, t('wms.sale.unitChanged', { name: changed.materialName, unit: changed.unitName, ratio: `${qty(changed.unitRatio)}${changed.unit || ''}` }))
+    }
     await saveTrade(
       'salesOut',
       mode,

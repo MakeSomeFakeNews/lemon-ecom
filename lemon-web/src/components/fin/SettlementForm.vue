@@ -1,11 +1,11 @@
 <template>
   <!-- 新增 / 修改收款、付款：选择往来单位后列出未核销单据，输入本次收付款总额自动核销，或逐笔填写核销金额、折让；可勾选预收预付一起冲抵 -->
   <SubPage :open="visible" :title="editId ? conf.editTitle : conf.newTitle" width="min(1080px, 100vw)" destroy-on-close @close="visible = false">
-    <a-form ref="formRef" :model="form" layout="vertical">
+    <a-form ref="formRef" :model="form" :disabled="draftLoading" layout="vertical">
       <a-row :gutter="16">
         <a-col :xs="24" :sm="12">
           <a-form-item :label="conf.partnerLabel" name="partnerId" :rules="[{ required: true, message: $t('common.placeholder.selectName', { name: conf.partnerLabel }) }]">
-            <PartnerSelect v-model:value="form.partnerId" :type="conf.partner" :label="partnerLabel" @update:value="loadBills" />
+            <PartnerSelect v-model:value="form.partnerId" :type="conf.partner" :label="partnerLabel" :disabled="draftLoading" @update:value="(id) => loadBills(id)" />
           </a-form-item>
         </a-col>
         <a-col :xs="12" :sm="6">
@@ -41,7 +41,7 @@
     <!-- 本次收付款总额：默认 = 勾选单据的未核销合计；自动核销按单据日期从早到晚分配（红字先冲抵） -->
     <div class="pay-bar">
       <span class="section-title">{{ conf.thisTotal }}</span>
-      <a-input-number v-model:value="payTotal" :min="0" :precision="2" class="pay-input" :prefix="foreign ? currencySymbol(settleCurrency) : '¥'" @change="payTouched = true" />
+      <a-input-number v-model:value="payTotal" :min="0" :precision="2" :disabled="draftLoading" class="pay-input" :prefix="foreign ? currencySymbol(settleCurrency) : '¥'" @change="payTouched = true" />
       <a-tooltip :title="$t('fin.settlementForm.autoTip')">
         <a-button type="primary" ghost :disabled="!checked.length" @click="autoSettle">{{ $t('fin.settlementForm.auto') }}</a-button>
       </a-tooltip>
@@ -200,6 +200,19 @@ const toAdvance = ref(false)
 /** 修改的单据 ID（草稿、已拒绝的付款），新增为空 */
 const editId = ref()
 const partnerLabel = ref()
+/** 正在读取要修改的单据：表头不能改、不能保存 */
+const draftLoading = ref(false)
+const latestOpen = useLatest()
+const latestBills = useLatest()
+// 关闭后作废进行中的读取，不能写到之后打开的单据上
+watch(visible, (v) => {
+  if (v) return
+  latestOpen.cancel()
+  latestBills.cancel()
+  latestRate.cancel()
+  draftLoading.value = false
+  billLoading.value = false
+})
 
 /** 未核销余额：外币单据为原币 */
 const remaining = (b) =>
@@ -246,25 +259,22 @@ const exchangeRate = ref()
 const baseTotal = computed(() => round2(cash.value * (Number(exchangeRate.value) || 0)))
 
 const latestRate = useLatest()
+/** 修改的单据的原汇率 { currency, date, rate }：往来单位、币种、日期都没有变时沿用 */
+let draftRate = null
 /** 带出收付款日期的记账汇率；币种、日期变化后原汇率作废，未维护时手工填写 */
 async function refreshRate() {
   const isCurrent = latestRate.begin()
   exchangeRate.value = undefined
   if (!isForeign(settleCurrency.value)) return
+  if (draftRate && draftRate.currency === settleCurrency.value && draftRate.date === form.value.settleDate) {
+    exchangeRate.value = draftRate.rate
+    return
+  }
   const rate = await fetchRate(settleCurrency.value, form.value.settleDate)
   if (isCurrent() && rate != null && exchangeRate.value == null) exchangeRate.value = rate
 }
-let keepRate = false
-watch(settleCurrency, (c, old) => {
-  if (c === old) return
-  // 修改单据时保留原汇率
-  if (keepRate) {
-    keepRate = false
-    return
-  }
-  refreshRate()
-})
 watch(settleCurrency, () => {
+  refreshRate()
   // 只能冲抵同币种的预收预付
   advances.value.forEach((a) => {
     if ((a.currency || BASE_CURRENCY) !== settleCurrency.value) a.offset = undefined
@@ -288,25 +298,40 @@ function reset() {
  * 打开表单：不传参数为新增；{ partnerId, partnerName } 为对该单位新增（往来汇总）；{ id } 为修改草稿 / 已拒绝的付款单
  */
 async function open(opts = {}) {
+  const isCurrent = latestOpen.begin()
+  latestBills.cancel()
+  billLoading.value = false
+  draftLoading.value = !!opts.id
+  draftRate = null
   reset()
   editId.value = opts.id
   partnerLabel.value = opts.partnerName
   form.value = { partnerId: opts.partnerId, settleDate: today(), method: 'TRANSFER', accountId: undefined, remark: '' }
   visible.value = true
   if (opts.id) {
-    await loadForEdit(opts.id)
+    try {
+      await loadForEdit(opts.id, isCurrent)
+    } catch (e) {
+      // 没有读全的单据不能修改
+      if (isCurrent()) visible.value = false
+      throw e
+    } finally {
+      if (isCurrent()) draftLoading.value = false
+    }
   } else if (opts.partnerId) {
     await loadBills(opts.partnerId)
   }
 }
 
-async function loadForEdit(id) {
+async function loadForEdit(id, isCurrent) {
   const d = await getSettlement(props.kind, id)
+  if (!isCurrent()) return
   partnerLabel.value = d.partnerName
   form.value = { partnerId: d.partnerId, settleDate: d.settleDate, method: d.method, accountId: d.accountId, remark: d.remark || '' }
-  keepRate = isForeign(d.currency)
   await loadBills(d.partnerId, d)
-  if (isForeign(d.currency)) exchangeRate.value = Number(d.exchangeRate)
+  if (!isCurrent()) return
+  if (isForeign(d.currency)) draftRate = { currency: d.currency, date: d.settleDate, rate: Number(d.exchangeRate) }
+  refreshRate()
   payTotal.value = round2(Number(d.amountFc || 0) + Number(d.advanceAmount || 0))
   payTouched.value = true
   toAdvance.value = Number(d.advanceAmount) > 0
@@ -314,11 +339,14 @@ async function loadForEdit(id) {
 
 /** 列出未核销单据和可冲抵的预收预付；修改时按原单据回填核销金额、折让和冲抵金额 */
 async function loadBills(partnerId, draft) {
+  const isCurrent = latestBills.begin()
+  draftRate = null
   reset()
+  billLoading.value = !!partnerId
   if (!partnerId) return
-  billLoading.value = true
   try {
     const [list, open] = await Promise.all([unsettledBills(props.kind === 'receipt' ? 'ar' : 'ap', partnerId), settlementAdvances(props.kind, partnerId)])
+    if (!isCurrent()) return
     bills.value = list.map((b) => ({ ...b, settle: undefined, discount: undefined }))
     advances.value = open.map((a) => ({ ...a, remaining: round2(Number(a.amountFc || 0) - Number(a.usedFc || 0)), offset: undefined }))
     if (draft) {
@@ -339,7 +367,7 @@ async function loadBills(partnerId, draft) {
     const cur = bills.value.length ? curOf(bills.value[0]) : BASE_CURRENCY
     checked.value = bills.value.filter((b) => curOf(b) === cur).map((b) => b.id)
   } finally {
-    billLoading.value = false
+    if (isCurrent()) billLoading.value = false
   }
 }
 
@@ -390,7 +418,7 @@ const amountsValid = computed(
 )
 // 还没有填写核销金额时也可以提交：提交时按本次金额自动核销（如欠款与冲账正好抵消、本次金额为 0）
 const canSubmit = computed(
-  () => checked.value.length > 0 && (items.value.length === 0 || amountsValid.value) && !(foreign.value && !(Number(exchangeRate.value) > 0))
+  () => !draftLoading.value && !billLoading.value && checked.value.length > 0 && (items.value.length === 0 || amountsValid.value) && !(foreign.value && !(Number(exchangeRate.value) > 0))
 )
 
 /** @param {boolean} confirm 未启用草稿时始终为 true（保存即生效）；启用时 false 保存草稿、true 保存并确认 */
@@ -400,6 +428,7 @@ async function submit(confirm) {
   } catch {
     return
   }
+  if (draftLoading.value || billLoading.value) return
   if (foreign.value && !(Number(exchangeRate.value) > 0)) {
     message.warning(t('fin.settlementPage.rateRequired'))
     return

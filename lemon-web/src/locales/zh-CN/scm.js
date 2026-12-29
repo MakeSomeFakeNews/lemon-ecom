@@ -211,6 +211,7 @@ export default {
     inputRate: '请填写汇率',
     baseUnit: '基本单位',
     unitOption: '{unit}（{ratio}）',
+    pricesLoading: '正在读取供货价格，请稍候再保存',
     noRate: '未维护 {code} 的汇率，请手工填写'
   },
   orderChange: {

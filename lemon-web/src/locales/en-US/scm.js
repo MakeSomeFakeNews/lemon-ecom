@@ -211,6 +211,7 @@ export default {
     inputRate: 'Enter the exchange rate',
     baseUnit: 'Base unit',
     unitOption: '{unit} ({ratio})',
+    pricesLoading: 'Loading supplier prices; please save in a moment',
     noRate: 'No exchange rate for {code}; please enter it manually'
   },
   orderChange: {

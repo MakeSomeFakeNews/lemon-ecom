@@ -1,7 +1,7 @@
 <template>
   <view class="l-empty">
     <view class="l-empty__icon"><l-icon :name="icon" :size="72" color="#9fb2cf" :stroke="1.5" /></view>
-    <text class="l-empty__text">{{ text || t('common.empty') }}</text>
+    <text class="l-empty__text">{{ failed ? t('common.loadFailed') : text || t('common.empty') }}</text>
     <view v-if="$slots.default" class="l-empty__action"><slot /></view>
   </view>
 </template>
@@ -9,8 +9,8 @@
 <script setup>
 import { useI18n } from '@/locales'
 
-/** 空状态：说明现在为什么是空的、可以做什么；操作按钮放在默认插槽 */
-defineProps({ text: String, icon: { type: String, default: 'inbox' } })
+/** 空状态：说明现在为什么是空的、可以做什么；操作按钮放在默认插槽。failed：没有读取到数据（usePaged 的 failed） */
+defineProps({ text: String, failed: Boolean, icon: { type: String, default: 'inbox' } })
 const { t } = useI18n()
 </script>
 

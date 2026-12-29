@@ -324,6 +324,7 @@ export default {
     no: 'Document No.',
     generateN: 'Generate Vouchers ({n})',
     notGenerated: 'Not generated',
+    voucherExempt: 'No voucher needed',
     confirmDeleteApproved: 'Delete {no} and restore the written-off amounts of the documents?',
     confirmDelete: 'Delete {no}?',
     dateRequired: 'Please select a date',

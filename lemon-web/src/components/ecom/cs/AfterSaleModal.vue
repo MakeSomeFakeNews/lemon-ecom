@@ -89,6 +89,7 @@
 import { computed, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
+import { useLatest } from '@/composables/useLatest'
 import DictTag from '@/components/DictTag.vue'
 import WarehouseSelect from '@/components/wms/WarehouseSelect.vue'
 import { getEcomOrder } from '@/api/ecom/order'
@@ -131,15 +132,19 @@ const columns = computed(() => [
   ...(isResend.value ? [] : [{ title: t('ecomOrder.return.lineRefund'), key: 'refundAmount', width: 140 }])
 ])
 
+const latest = useLatest()
 async function show({ sourceType, sourceId, orderId }) {
+  const isCurrent = latest.begin()
   Object.assign(source, { sourceType, sourceId })
   Object.assign(form, { ticketType: CsTicketType.REFUND_ONLY, reason: undefined, warehouseId: undefined, refundAmount: undefined, remark: '', items: [], selected: [] })
   order.value = null
   open.value = true
+  loading.value = false
   if (!orderId) return
   loading.value = true
   try {
     const o = await getEcomOrder(orderId)
+    if (!isCurrent()) return
     order.value = o
     form.warehouseId = o.warehouseId || undefined
     form.items = (o.items || []).map((i) => ({
@@ -154,7 +159,7 @@ async function show({ sourceType, sourceId, orderId }) {
     }))
     form.selected = form.items.map((i) => i.orderItemId)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

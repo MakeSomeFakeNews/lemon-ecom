@@ -25,6 +25,7 @@
 import { computed, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
+import { useLatest } from '@/composables/useLatest'
 import { MinusOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { getEcomOrder, splitEcomOrder } from '@/api/ecom/order'
 import { qty } from '@/utils/number'
@@ -49,8 +50,11 @@ const columns = computed(() => [
   ...Array.from({ length: count.value }, (_, i) => ({ title: t('ecomOrder.ops.splitPackage', { n: i + 1 }), key: `p${i}`, width: 130 }))
 ])
 
+const latest = useLatest()
 async function show(record) {
+  const isCurrent = latest.begin()
   const d = await getEcomOrder(record.id)
+  if (!isCurrent()) return
   order.value = d
   count.value = 2
   lines.value = (d.items || []).map((it) => {

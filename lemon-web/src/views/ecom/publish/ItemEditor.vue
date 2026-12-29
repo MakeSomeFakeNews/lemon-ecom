@@ -151,6 +151,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useLatest } from '@/composables/useLatest'
 import { Modal, message } from 'ant-design-vue'
 import { CloudUploadOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import DictTag from '@/components/DictTag.vue'
@@ -222,9 +223,11 @@ const anchorItems = [
 const getContainer = () => rootRef.value?.closest('.sub-page-body') || window
 
 const emptyForm = () => ({ id: undefined, title: '', bullets: [], description: '', images: [], variants: [], attributes: {}, extra: {} })
+const latest = useLatest()
 const drawer = useFormDrawer({
   emptyForm,
   fetch: async (record) => {
+    const isCurrent = latest.begin()
     const item = await getPublishItem(record.id)
     const draftId = item.draftId ?? record.draftId
     const [c, ts, ps, d] = await Promise.all([
@@ -233,6 +236,8 @@ const drawer = useFormDrawer({
       priceTemplateOptions(item.platform),
       draftId && draftInfo.value?.id !== draftId ? getPublishDraft(draftId) : Promise.resolve(null)
     ])
+    // 已经切换到另一个店铺：这次的数据由 useFormDrawer 丢弃
+    if (!isCurrent()) return item
     caps.value = c
     templates.value = ts || []
     priceTemplates.value = ps || []
@@ -326,8 +331,10 @@ async function save(publish) {
 /** 选择刊登模板：带入类目、属性（合并）、运费模板、退货政策、备货天数、配送方式、价格模板、其他参数 */
 async function applyTemplate(id) {
   if (!id) return
-  const tpl = await getPublishTemplate(id)
   const f = form.value
+  const tpl = await getPublishTemplate(id)
+  // 读取期间切换了店铺
+  if (form.value !== f) return
   if (tpl.categoryId) {
     f.categoryId = tpl.categoryId
     f.categoryName = tpl.categoryName

@@ -45,6 +45,7 @@ import { addDoc, confirmDoc } from '@/api/wms/doc'
 import { locationOptions } from '@/api/wms/location'
 import { availableSerials, pageStock } from '@/api/wms/stock'
 import { availableQty, fillPutaway, formatQty, today } from '@/components/wms/wms'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { qty } from '@/utils/number'
 
@@ -63,19 +64,33 @@ const activeRow = ref()
 const loading = ref(false)
 const saving = ref(false)
 
+const latestLocations = useLatest()
+const latestStock = useLatest()
 async function changeWarehouse() {
+  const isCurrent = latestLocations.begin()
   clearSource()
-  locations.value = warehouseId.value ? await locationOptions(warehouseId.value) : []
+  locations.value = []
+  if (!warehouseId.value) return
+  const list = await locationOptions(warehouseId.value)
+  if (isCurrent()) locations.value = list
 }
 function clearSource() {
+  latestStock.cancel()
+  loading.value = false
   source.value = null
   rows.value = []
   activeRow.value = undefined
 }
+/** 读取来源库位的库存；期间换了仓库或来源库位时不采用，返回是否已采用 */
 async function loadStock() {
+  if (!source.value) return false
+  const isCurrent = latestStock.begin()
   loading.value = true
   try {
     const res = await pageStock({ warehouseId: warehouseId.value, locationId: source.value.id, current: 1, size: 500 })
+    if (!isCurrent()) return false
+    // 行对象都换了，之前选中的行不能再接收目标库位
+    activeRow.value = undefined
     rows.value = res.records
       .filter((s) => availableQty(s) > 0)
       .map((s) => ({
@@ -83,8 +98,9 @@ async function loadStock() {
         serialEnabled: s.serialEnabled, batchNo: s.batchNo, available: availableQty(s), qty: s.serialEnabled === 1 ? 0 : availableQty(s),
         toLocationId: null, serials: [], serialPool: null
       }))
+    return true
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -93,11 +109,15 @@ const moves = computed(() => rows.value.filter((r) => Number(r.qty) > 0 && r.toL
 async function onScan(code) {
   const scan = scanRef.value
   if (!warehouseId.value) return scan.show(t('wms.common.selectWarehouseFirst'), false)
+  const wh = warehouseId.value
+  const from = source.value
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了仓库或来源库位
+  if (warehouseId.value !== wh || source.value !== from) return
   if (hit.type === 'location') {
     if (!source.value) {
       source.value = hit.location
-      await loadStock()
+      if (!(await loadStock())) return
       return scan.show(t('mobile.putaway.sourceN', { code: hit.location.code, n: rows.value.length }))
     }
     if (!activeRow.value) return scan.show(t('mobile.putaway.scanItemFirst'), false)

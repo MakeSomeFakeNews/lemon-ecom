@@ -147,6 +147,7 @@ import { OrderStatus } from '@web/constants/enums'
 import { getPurchaseOrder, locationOptions, pagePurchaseOrder, warehouseOptions } from '@/api/wms'
 import { loadBizRules } from '@/store/bizRules'
 import { useTitle } from '@/composables/useTitle'
+import { useLatest } from '@web/composables/useLatest'
 import { dictColor, dictText, useDict } from '@/store/dict'
 import { qty, today } from '@/utils/format'
 import { saveModes, saveTrade } from '../tradeSave'
@@ -209,9 +210,13 @@ async function searchOrders(no) {
   if (no && orders.value.length === 1) await selectOrder(orders.value[0].id)
 }
 
+const latestOrder = useLatest()
+const latestLocations = useLatest()
+/** 连续点选时只采用最后选择的订单 */
 async function selectOrder(id) {
+  const isCurrent = latestOrder.begin()
   const o = await getPurchaseOrder(id).catch(() => null)
-  if (!o) return
+  if (!o || !isCurrent()) return
   const list = (o.items || [])
     .filter((i) => openQty(i) > 0)
     .map((i) => ({
@@ -229,9 +234,13 @@ async function selectOrder(id) {
 }
 
 async function loadLocations() {
-  locations.value = warehouseId.value ? (await locationOptions(warehouseId.value).catch(() => [])) || [] : []
+  const isCurrent = latestLocations.begin()
+  locations.value = []
   currentLocation.value = null
   rows.value.forEach((r) => (r.locationId = null))
+  if (!warehouseId.value) return
+  const list = (await locationOptions(warehouseId.value).catch(() => [])) || []
+  if (isCurrent()) locations.value = list
 }
 
 function changeWarehouse(e) {
@@ -240,6 +249,7 @@ function changeWarehouse(e) {
 }
 
 function reset() {
+  latestOrder.cancel()
   order.value = null
   searchOrders()
 }
@@ -265,7 +275,11 @@ function focusRow(row) {
 }
 
 const onScan = useScanQueue(async (code) => {
+  const id = order.value?.id
+  const wh = warehouseId.value
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了订单或仓库
+  if (!id || order.value?.id !== id || warehouseId.value !== wh) return
   if (hit.type === 'location') {
     currentLocation.value = hit.location
     if (activeRow.value && !activeRow.value.locationId) activeRow.value.locationId = hit.location.id

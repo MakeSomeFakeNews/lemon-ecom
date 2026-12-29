@@ -198,6 +198,7 @@ import { addOrder, getOrder, updateOrder } from '@/api/scm/order'
 import { materialUnits } from '@/api/wms/material'
 import { partnerOptions, supplierPrices } from '@/api/scm/partner'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useLatest } from '@/composables/useLatest'
 import { formatQty, rowKey, today } from '@/components/wms/wms'
 import { ORDER_KINDS, formatMoney, lineAmount, lineTax, qty4 } from './scm'
 import { BASE_CURRENCY, currencyOptions, currencySymbol, fetchRate, isForeign, useCurrencies } from '@/components/fin/currency'
@@ -325,21 +326,37 @@ function changeUnit(row, unitName) {
 
 // 供应商的供货价格：materialId → price
 const prices = ref(new Map())
+/** 正在读取供货价格 / 默认价：单价可能还要变，不能保存 */
+const pricesLoading = ref(false)
+const latestPrices = useLatest()
+/** 只采用最后选择的供应商的价格；返回是否已采用 */
 async function loadPrices(supplierId) {
+  const isCurrent = latestPrices.begin()
   prices.value = new Map()
-  if (props.kind !== 'purchase' || !supplierId) return
-  const list = await supplierPrices(supplierId)
-  prices.value = new Map(list.map((p) => [p.materialId, p]))
+  pricesLoading.value = props.kind === 'purchase' && !!supplierId
+  if (!pricesLoading.value) return true
+  try {
+    const list = await supplierPrices(supplierId)
+    if (!isCurrent()) return false
+    prices.value = new Map(list.map((p) => [p.materialId, p]))
+    return true
+  } finally {
+    if (isCurrent()) pricesLoading.value = false
+  }
 }
 
 // 自定义字段（采购订单 scm_purchase / 销售订单 scm_sales）
 const cf = useCustomFields(props.kind === 'sales' ? 'scm_sales' : 'scm_purchase')
 const cfFields = cf.fields
+const latestOpen = useLatest()
 const drawer = useFormDrawer(
   cf.wrap({
     emptyForm,
     fetch: async (record) => {
+      const isCurrent = latestOpen.begin()
       const order = await getOrder(props.kind, record.id)
+      // 已经打开了另一张订单：这次的数据由 useFormDrawer 丢弃，也不能改供货价格
+      if (!isCurrent()) return order
       await loadPrices(order.partnerId)
       // 单价按优惠前的原价编辑（保存时重新分摊整单优惠）
       const items = order.items.map((i) => toRow(i.origPrice != null ? { ...i, price: i.origPrice } : i))
@@ -355,8 +372,16 @@ const drawer = useFormDrawer(
     },
     beforeOpen: (record) => {
       unitCache.clear()
-      if (!record) prices.value = new Map()
+      latestPrices.cancel()
+      pricesLoading.value = false
+      prices.value = new Map()
+      if (!record) latestOpen.cancel()
       partnerLevel.value = undefined
+    },
+    beforeSubmit: () => {
+      if (!pricesLoading.value) return true
+      message.warning(t('scm.orderForm.pricesLoading'))
+      return false
     },
     create: async (data) => {
       const id = await addOrder(props.kind, data)
@@ -491,17 +516,25 @@ function onPartnerSelect(partner) {
 /**
  * 选定往来单位后加载相关数据：销售订单按客户重新取价；采购订单加载供应商的供货价格。
  * keepPrices（打开时已带入明细，如智能录入的预填）：保留已有的单价，只补全空的单价、税率；
- * 否则（手工换了往来单位）自动带出的单价按新单位更新
+ * 否则（手工换了往来单位）自动带出的单价先清空再按新单位带出，新单位没有价格时须重新填写；手工填写的单价保留
  */
 async function loadPartnerData(partner, keepPrices = false) {
   partnerLevel.value = partner.level
+  if (!keepPrices) form.value.items.forEach(clearAutoPrice)
   if (props.kind === 'sales') {
     // 手工改过（含预填）的单价不覆盖；所有行一次取价
     await fetchSalesPrices(form.value.items).catch(() => {})
     return
   }
-  await loadPrices(partner.id)
-  form.value.items.forEach((row) => fillPrice(row, !keepPrices))
+  if (await loadPrices(partner.id)) form.value.items.forEach((row) => fillPrice(row, false))
+}
+
+/** 清空上一往来单位带出的单价、税率；已保存的行没有标记，单价等于原供货价的视为自动带出 */
+function clearAutoPrice(row) {
+  row.minQty = undefined
+  const auto = row.priceAuto ?? (prices.value.has(row.materialId) && row.unitPrice != null && supplyPriceDiff(row) == null)
+  if (!auto) return
+  Object.assign(row, { unitPrice: undefined, taxRate: tax.fallback(form.value.invoiceKind), priceAuto: true, priceSource: undefined })
 }
 
 /** 按 ID 查往来单位（取供应商等级）；label 为「编码 名称」，按编码搜索，查不到时只用 ID */
@@ -547,11 +580,12 @@ function fillPrice(row, overwrite) {
   const p = prices.value.get(row.materialId)
   if (!p) return
   // 供货价格按基本单位
-  if (overwrite || row.unitPrice == null) {
+  const fill = overwrite || row.unitPrice == null
+  if (fill) {
     row.unitPrice = qty4(fromBase(Number(p.price) * ratioOf(row)))
     row.priceAuto = true
   }
-  if (overwrite || row.taxRate == null) row.taxRate = tax.sourceRate(form.value.invoiceKind, p.taxRate) ?? row.taxRate
+  if (fill || row.taxRate == null) row.taxRate = tax.sourceRate(form.value.invoiceKind, p.taxRate) ?? row.taxRate
   row.minQty = p.minQty ? Number(p.minQty) : undefined
 }
 

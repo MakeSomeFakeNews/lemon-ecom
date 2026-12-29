@@ -24,7 +24,7 @@
             :data-source="list"
             :loading="loading"
             :pagination="pagination"
-            :row-selection="{ ...rowSelection, getCheckboxProps: (r) => ({ disabled: !!r.voucherId || r.status !== ApproveStatus.APPROVED }) }"
+            :row-selection="{ ...rowSelection, getCheckboxProps: (r) => ({ disabled: !!r.voucherId || !!r.voucherExempt || r.status !== ApproveStatus.APPROVED }) }"
             :scroll="{ x: scrollX }"
             @change="onTableChange"
           >
@@ -43,7 +43,7 @@
               <template v-else-if="column.key === 'voucher'">
                 <a v-if="record.voucherId" @click="openVoucher(record.voucherId)">{{ record.voucherNo }}</a>
                 <DictTag v-else-if="record.status && record.status !== ApproveStatus.APPROVED" type="sys_approve_status" :value="record.status" />
-                <span v-else class="sub-text">{{ $t('fin.settlementPage.notGenerated') }}</span>
+                <span v-else class="sub-text">{{ $t(record.voucherExempt ? 'fin.settlementPage.voucherExempt' : 'fin.settlementPage.notGenerated') }}</span>
               </template>
               <template v-else-if="column.key === 'action'">
                 <TableActions :actions="rowActions(record)" />
@@ -85,7 +85,7 @@
           </a-descriptions-item>
           <a-descriptions-item :label="$t('fin.settlementPage.account')">{{ detail.accountName }}</a-descriptions-item>
           <a-descriptions-item :label="$t('fin.settlementPage.method')"><DictTag type="fin_settle_method" :value="detail.method" /></a-descriptions-item>
-          <a-descriptions-item :label="$t('fin.settlementPage.voucher')">{{ detail.voucherNo || $t('fin.settlementPage.notGenerated') }}</a-descriptions-item>
+          <a-descriptions-item :label="$t('fin.settlementPage.voucher')">{{ detail.voucherNo || $t(detail.voucherExempt ? 'fin.settlementPage.voucherExempt' : 'fin.settlementPage.notGenerated') }}</a-descriptions-item>
           <a-descriptions-item :label="$t('fin.settlementPage.preparedBy')">{{ detail.createByName }} {{ detail.createTime }}</a-descriptions-item>
           <a-descriptions-item v-if="detail.remark" :label="$t('common.field.remark')">{{ detail.remark }}</a-descriptions-item>
         </a-descriptions>
@@ -137,6 +137,7 @@ import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { confirmSettlement, deleteSettlement, getSettlement, pageSettlement, settlementVoucher } from '@/api/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useTable } from '@/composables/useTable'
 import { useRouteOpen } from '@/composables/useRouteOpen'
 import { formatMoney } from './fin'
@@ -243,10 +244,13 @@ const itemColumns = [
 ]
 const detailOpen = ref(false)
 const detail = ref()
+const latestDetail = useLatest()
 async function openDetail(record) {
+  const isCurrent = latestDetail.begin()
   detail.value = undefined
   detailOpen.value = true
-  detail.value = await getSettlement(props.kind, record.id)
+  const d = await getSettlement(props.kind, record.id)
+  if (isCurrent()) detail.value = d
 }
 // 从其他页面跳转过来（如预收预付的冲抵记录）：?id= 打开收付款单详情
 useRouteOpen({ id: (id) => openDetail({ id }) })

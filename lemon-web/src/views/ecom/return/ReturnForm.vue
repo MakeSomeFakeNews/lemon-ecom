@@ -99,6 +99,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useLatest } from '@/composables/useLatest'
 import FormDrawer from '@/components/FormDrawer.vue'
 import DictTag from '@/components/DictTag.vue'
 import RemoteSelect from '@/components/common/RemoteSelect.vue'
@@ -192,10 +193,16 @@ const fetchOrders = ({ keyword, current, size }) => pageEcomOrder({ keyword, cur
 const fetchOrdersByIds = (ids) => Promise.all(ids.map((id) => getEcomOrder(id)))
 
 /** 读取订单明细，默认全部勾选、退回全部数量、退款金额为该行商品金额 */
+const latestOrder = useLatest()
 async function loadOrder(id) {
   if (!id) return
+  const isCurrent = latestOrder.begin()
+  // 原订单的明细不能提交到新选的订单
+  form.value.items = []
+  form.value.selected = []
   const o = await getEcomOrder(id)
   orderCache.set(id, o)
+  if (!isCurrent()) return
   if (form.value.orderId !== id) form.value.orderId = id
   form.value.items = (o.items || []).map((i) => ({
     orderItemId: i.id,
@@ -221,6 +228,7 @@ watch(
   () => form.value.orderId,
   (id) => {
     if (id == null) {
+      latestOrder.cancel()
       form.value.items = []
       form.value.selected = []
     }
@@ -233,6 +241,7 @@ function onTypeChange(v) {
 
 /** 新增：可带入订单 ID（从订单页跳转） */
 async function openCreate(defaults = {}) {
+  latestOrder.cancel()
   await drawer.openCreate(defaults)
   if (defaults.orderId) await loadOrder(defaults.orderId)
 }

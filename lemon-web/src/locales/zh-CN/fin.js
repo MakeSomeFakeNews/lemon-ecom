@@ -324,6 +324,7 @@ export default {
     no: '单号',
     generateN: '生成凭证（{n}）',
     notGenerated: '未生成',
+    voucherExempt: '无需凭证',
     confirmDeleteApproved: '删除 {no}，恢复单据的核销金额？',
     confirmDelete: '删除 {no}？',
     dateRequired: '请选择日期',

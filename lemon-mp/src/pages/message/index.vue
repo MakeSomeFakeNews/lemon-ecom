@@ -22,7 +22,7 @@
         <view v-if="m.content" class="l-item__desc msg__content">{{ m.content }}</view>
       </view>
     </view>
-    <l-empty v-if="paged.loaded && !paged.list.length" icon="bell" />
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !paged.list.length" icon="bell" />
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />
   </view>
 </template>

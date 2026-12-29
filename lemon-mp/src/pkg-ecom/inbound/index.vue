@@ -37,7 +37,7 @@
       </view>
     </view>
 
-    <l-empty v-if="paged.loaded && !rows.length" icon="ship" :text="t(filtered ? 'ecom.inbound.emptyFiltered' : 'ecom.inbound.empty')">
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !rows.length" icon="ship" :text="t(filtered ? 'ecom.inbound.emptyFiltered' : 'ecom.inbound.empty')">
       <button v-if="filtered" class="l-btn l-btn--ghost il__reset" @click="reset">{{ t('ecom.common.clearFilter') }}</button>
     </l-empty>
     <l-load-more v-else-if="rows.length" :status="paged.status" />

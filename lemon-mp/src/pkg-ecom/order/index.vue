@@ -57,7 +57,7 @@
       </view>
     </view>
 
-    <l-empty v-if="paged.loaded && !rows.length" icon="shopping-bag" :text="emptyText">
+    <l-empty :failed="paged.failed" v-if="paged.loaded && !rows.length" icon="shopping-bag" :text="emptyText">
       <button v-if="filtered" class="l-btn l-btn--ghost ol__reset" @click="reset">{{ t('ecom.common.clearFilter') }}</button>
       <button v-else-if="tab !== 'all'" class="l-btn l-btn--ghost ol__reset" @click="showAll">{{ t('ecom.order.viewAll') }}</button>
     </l-empty>

@@ -31,7 +31,7 @@
     </view>
 
     <l-empty v-if="noTabs" icon="lock" :text="t('approval.empty.noPerm')" />
-    <l-empty v-else-if="tabs.length && paged.loaded && !paged.list.length" :icon="emptyIcon" :text="emptyText">
+    <l-empty :failed="paged.failed" v-else-if="tabs.length && paged.loaded && !paged.list.length" :icon="emptyIcon" :text="emptyText">
       <button v-if="tab === 'mine' && canStart && !searched" class="l-btn l-btn--ghost ap__empty-btn" @click="start">{{ t('approval.start.entry') }}</button>
     </l-empty>
     <l-load-more v-else-if="paged.list.length" :status="paged.status" />

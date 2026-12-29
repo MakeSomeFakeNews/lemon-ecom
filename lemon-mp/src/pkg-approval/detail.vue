@@ -129,7 +129,7 @@
           </view>
           <l-icon v-if="transferee && transferee.id === u.id" name="check" :size="40" color="#1677ff" />
         </view>
-        <l-empty v-if="users.loaded && !users.list.length" icon="users" :text="t('approval.user.empty')" />
+        <l-empty :failed="users.failed" v-if="users.loaded && !users.list.length" icon="users" :text="t('approval.user.empty')" />
         <l-load-more v-else-if="users.list.length" :status="users.status" />
       </scroll-view>
     </l-popup>

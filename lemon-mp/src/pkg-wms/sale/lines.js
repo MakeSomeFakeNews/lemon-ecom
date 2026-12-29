@@ -51,24 +51,55 @@ export function changeUnit(row, unit) {
   if (price != null) row.price = qty4(price * row.unitRatio)
 }
 
-/** 物料的辅助单位：materialId → Promise<[{ unit, ratio }]>，页面打开期间缓存，失败时不缓存 */
-const unitCache = new Map()
-export function loadUnits(materialId) {
-  if (!unitCache.has(materialId)) {
-    unitCache.set(
-      materialId,
-      materialUnits(materialId)
-        .then((list) => (list || []).map((u) => ({ unit: u.unit, ratio: Number(u.ratio) })).filter((u) => u.unit && u.ratio > 0))
-        .catch(() => {
-          unitCache.delete(materialId)
-          return []
-        })
-    )
-  }
-  return unitCache.get(materialId)
-}
+const fetchUnits = async (materialId) =>
+  ((await materialUnits(materialId)) || []).map((u) => ({ unit: u.unit, ratio: Number(u.ratio) })).filter((u) => u.unit && u.ratio > 0)
 
-export const clearUnitCache = () => unitCache.clear()
+/**
+ * 明细行的辅助单位（每个开单页面各用一份）。换算率可能在开单期间被修改，不跨页面缓存，保存前用 changedRow 重新核对。
+ *
+ *   const units = useUnits()
+ *   units.attach(row)                  // 加入商品后读取可选单位
+ *   await units.changedRow(rows)       // 保存前：换算率已变的第一行（已按新换算率更新），没有时为 null；读取失败时抛错
+ */
+export function useUnits() {
+  /** 当前单位不在设置中时也保留，保存时由后端提示 */
+  const withCurrent = (row, list) => (row.unitName && !list.some((u) => u.unit === row.unitName) ? [...list, { unit: row.unitName, ratio: row.unitRatio }] : list)
+
+  async function attach(row) {
+    const list = await fetchUnits(row.materialId).catch(() => [])
+    row.units = withCurrent(row, list)
+  }
+
+  async function changedRow(rows) {
+    const used = rows.filter((r) => r.unitName)
+    if (!used.length) return null
+    const ids = [...new Set(used.map((r) => r.materialId))]
+    // 核对期间不能再修改明细
+    uni.showLoading({ title: t('common.processing'), mask: true })
+    let latest
+    try {
+      latest = new Map(await Promise.all(ids.map(async (id) => [id, await fetchUnits(id)])))
+    } finally {
+      uni.hideLoading()
+    }
+    let first = null
+    used.forEach((row) => {
+      const list = latest.get(row.materialId)
+      const unit = list.find((u) => u.unit === row.unitName)
+      row.units = withCurrent(row, list)
+      if (!unit || unit.ratio === ratioOf(row)) return
+      // 按包装录入的数量不变，基本数量按新换算率；基本单价不变
+      const price = basePrice(row)
+      row.unitRatio = unit.ratio
+      row.exact = null
+      if (price != null) row.price = qty4(price * unit.ratio)
+      first = first || row
+    })
+    return first
+  }
+
+  return { attach, changedRow }
+}
 
 /**
  * 库位 / 批次：指定仓库中该物料的可用库存，先到期先出（过期的排最后），默认第一项；

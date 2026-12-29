@@ -64,6 +64,7 @@ import { openQty, qty4 } from '@/components/scm/scm'
 import { fillPutaway, formatQty, today } from '@/components/wms/wms'
 import { useBizRules } from '@/composables/useBizRules'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 
 import { OrderStatus } from '@/constants/enums'
@@ -100,26 +101,39 @@ async function searchOrders(orderNo) {
 }
 onMounted(() => searchOrders())
 
+const latestOrder = useLatest()
+/** 连续点选时只采用最后选择的订单 */
 async function selectOrder(id) {
+  const isCurrent = latestOrder.begin()
   const o = await getOrder('purchase', id)
-  rows.value = o.items
+  if (!isCurrent()) return
+  const list = o.items
     .filter((i) => openQty(i) > 0)
     .map((i) => ({
       orderItemId: i.id, materialId: i.materialId, materialCode: i.materialCode, materialName: i.materialName, spec: i.spec, unit: i.unit,
       batchEnabled: i.batchEnabled, serialEnabled: i.serialEnabled, limit: openQty(i), qty: 0, locationId: null, batchNo: '', serials: []
     }))
-  if (!rows.value.length) return message.warning(t('mobile.receive.noOpenItems'))
+  if (!list.length) return message.warning(t('mobile.receive.noOpenItems'))
+  rows.value = list
   order.value = o
   warehouseId.value = o.warehouseId || undefined
   activeRow.value = undefined
   currentLocation.value = null
   loadLocations()
 }
+const latestLocations = useLatest()
+/** 换仓库后，原仓库的库位（含已选到明细上的）作废 */
 async function loadLocations() {
-  locations.value = warehouseId.value ? await locationOptions(warehouseId.value) : []
+  const isCurrent = latestLocations.begin()
+  locations.value = []
   currentLocation.value = null
+  rows.value.forEach((r) => (r.locationId = null))
+  if (!warehouseId.value) return
+  const list = await locationOptions(warehouseId.value)
+  if (isCurrent()) locations.value = list
 }
 function reset() {
+  latestOrder.cancel()
   order.value = undefined
   searchOrders()
 }
@@ -128,7 +142,11 @@ const totalQty = computed(() => qty4(rows.value.reduce((s, r) => s + (Number(r.q
 
 async function onScan(code) {
   const scan = scanRef.value
+  const id = order.value.id
+  const wh = warehouseId.value
   const hit = await resolveScan(code, locations.value)
+  // 查询条码期间换了订单或仓库
+  if (order.value?.id !== id || warehouseId.value !== wh) return
   if (hit.type === 'location') {
     currentLocation.value = hit.location
     if (activeRow.value && !activeRow.value.locationId) activeRow.value.locationId = hit.location.id

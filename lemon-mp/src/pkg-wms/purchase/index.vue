@@ -126,7 +126,7 @@ import { bizRule, loadBizRules } from '@/store/bizRules'
 import { ensureLogin } from '@/utils/session'
 import { money, qty, today } from '@/utils/format'
 import { fillPutaway, locationRange, qty4, resolveScan, rowKey, useScanTip } from '../mobile'
-import { baseQty, basePrice, lineAmount, loadUnits, ratioOf, setBaseQty } from '../sale/lines'
+import { baseQty, basePrice, lineAmount, ratioOf, setBaseQty, useUnits } from '../sale/lines'
 import { loadMaterials, partnerItems, useSheet } from '../components/useSheet'
 import { useInvoiceKind } from '../components/useInvoiceKind'
 import { saveModes, saveTrade } from '../tradeSave'
@@ -157,6 +157,7 @@ const bizDate = ref(today())
 const remark = ref('')
 const rows = ref([])
 const activeRow = ref(null)
+const units = useUnits()
 const saving = ref('')
 /** 「更多信息」弹层：日期、发票类型、备注 */
 const moreOpen = ref(false)
@@ -205,7 +206,7 @@ function changeWarehouse(e) {
 
 function changeDate(date) {
   bizDate.value = date
-  fillPrices(rows.value)
+  refreshPrices()
 }
 
 // ---------------------------------------------------------------- 供应商 / 商品搜索弹层（分页）
@@ -228,7 +229,7 @@ function selectSheet(item) {
   }
   sheet.close()
   supplier.value = item?.raw || null
-  fillPrices(rows.value)
+  refreshPrices()
 }
 
 // ---------------------------------------------------------------- 明细
@@ -274,19 +275,13 @@ function addMaterial(m, ratio = 1, packUnit) {
     }
     rows.value.push(row)
     row = rows.value[rows.value.length - 1]
-    attachUnits(row)
+    units.attach(row)
   }
   activeRow.value = row
   fillPrices([row])
   if (m.serialEnabled === 1) return tip.show(t('wms.common.scanSerial', { name: m.name }))
   const added = `${qty(ratio)} ${m.unit || ''}${ratio !== 1 && packUnit ? ` (1 ${packUnit})` : ''}`
   tip.show(t('wms.sale.added', { name: row.materialName, qty: added, total: `${qty(row.qty)} ${row.unitName || row.unit || ''}` }))
-}
-
-async function attachUnits(row) {
-  const units = [...(await loadUnits(row.materialId))]
-  if (row.unitName && !units.some((u) => u.unit === row.unitName)) units.push({ unit: row.unitName, ratio: row.unitRatio })
-  row.units = units
 }
 
 function removeRow(row) {
@@ -297,6 +292,12 @@ function removeRow(row) {
 function removeSerial(row, s) {
   row.serials = row.serials.filter((x) => x !== s)
   row.qty = row.serials.length
+}
+
+/** 换往来单位、日期后，之前自动带出的单价、税率作废：没有新价格时须重新填写；手工改过的单价保留 */
+function refreshPrices() {
+  rows.value.filter((r) => r.priceAuto && !r.gift).forEach((r) => Object.assign(r, { price: null, priceSource: null, taxRate: newRowTaxRate() }))
+  return fillPrices(rows.value)
 }
 
 /** 按供应商、日期、数量带出默认进价（只覆盖没有手工改过的单价） */
@@ -346,6 +347,17 @@ async function submit(mode) {
   }
   saving.value = mode
   try {
+    // 开单期间包装换算可能被修改：核对后再保存，变了的行按新换算率显示，由用户确认数量
+    let changed
+    try {
+      changed = await units.changedRow(rows.value)
+    } catch {
+      return toast(t('wms.sale.unitCheckFailed'))
+    }
+    if (changed) {
+      fillPrices(rows.value)
+      return failRow(changed, t('wms.sale.unitChanged', { name: changed.materialName, unit: changed.unitName, ratio: `${qty(changed.unitRatio)}${changed.unit || ''}` }))
+    }
     await saveTrade(
       KIND,
       mode,
