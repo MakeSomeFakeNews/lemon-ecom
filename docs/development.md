@@ -56,7 +56,7 @@ Docker 部署：`docker/` 目录提供后端、前端（Nginx）镜像的 Docker
 
 新建的库执行 `sql/init.sql` 得到最新结构；已有的库在新版本启动时由 `framework/upgrade/SchemaUpgrader` 自动执行 `lemon-admin/src/main/resources/db/upgrade/*.sql` 中还没有执行过的脚本（按文件名顺序，执行记录在 `sys_schema_upgrade`，多个实例同时启动时用 MySQL 命名锁互斥），升级前请先备份数据库。`lemon.upgrade.enabled=false`（环境变量 `LEMON_UPGRADE_ENABLED`）时关闭，由运维手工执行脚本并登记。
 
-编写脚本：文件名 `<yyyyMMdd>_<两位序号>_<名称>.sql`，已发布的脚本不再修改；一条 `ALTER TABLE` 只改一列；MySQL 的 DDL 不能回滚，失败后会整个脚本重新执行，表、列、索引已存在时自动跳过，写数据的语句要能重复执行（`WHERE NOT EXISTS`）；脚本不经过租户拦截器，业务数据要自己处理 `tenant_id`。同样的变更写进 `init.sql`，并在它末尾的 `sys_schema_upgrade` 中登记文件名（`SchemaUpgradeTests` 会检查）。测试环境不执行升级脚本。
+编写脚本：文件名 `<yyyyMMdd>_<两位序号>_<名称>.sql`，已发布的脚本不再修改；一条 `ALTER TABLE` 只改一列，删除列、索引也是一条只删一个；MySQL 的 DDL 不能回滚，失败后会整个脚本重新执行，表、列、索引已存在，或要删除的列、索引已不存在时自动跳过，写数据的语句要能重复执行（`WHERE NOT EXISTS`）；脚本不经过租户拦截器，业务数据要自己处理 `tenant_id`。同样的变更写进 `init.sql`，并在它末尾的 `sys_schema_upgrade` 中登记文件名（`SchemaUpgradeTests` 会检查）。测试环境不执行升级脚本。
 
 ### 多环境配置
 
@@ -315,6 +315,7 @@ public void onOrderApproved(FlowFinishedEvent e) {
 
 - **启用批次管理**：已有库存没有批次号，按库存位置（仓库 + 库位）整体归入填写的批次（默认「期初」，可填生产日期、有效期，登记到 `wms_batch`），在库序列号同步归入该批次；之后出入库必须填写批次号，出库时可选择该批次；
 - **停用批次管理**：各批次的库存按库存位置合并为无批次（数量、冻结数量相加，删除合并掉的记录），在库序列号的批次清空；历史流水、序列号轨迹和批次登记保留原批次号，批次追溯照常查询；之后出入库不再要求批次（填写的批次号被清空）；
+- 写入物料编码、条码、包装条码前先取租户级互斥锁 `WmsMaterialService.lockScanCodes()`，再锁物料行，查重用加锁读取（普通读取看不到其他事务刚提交的占用）；
 - 两者都不改变任何库存位置的数量合计，不产生库存流水、不影响成本；切换时先锁物料的实时成本记录（`WmsMaterialCostMapper.selectForUpdate`），与库存变动互斥；切换记入物料的变更记录；
 - **序列号管理**只能在库存为 0 时切换：启用需要为每件在库物品登记序列号（相当于一次盘点），停用会使在库序列号的状态失真，都应先出库或盘点调整到 0；多规格款式没有库存，不在这里切换（在 SKU 上切换）；
 - **进行中的单据阻止切换**（按已确定的批次 / 序列号执行、不再按物料的管理方式重新规范）：在途调拨、审批中的仓库单据、草稿或审批中的盘点单（`WmsTrackingMapper`）、仍冻结的库存（`wms_stock_hold`），以及其他模块实现 `wms` 的 `MaterialTrackingGuard` 登记的单据。草稿的出入库单、进销存单据草稿、组装拆卸不阻止：确认时按物料当前的管理方式重新校验（启用后须补填批次号，停用后自动清空）。
@@ -483,7 +484,9 @@ public void onOrderApproved(FlowFinishedEvent e) {
 修改订单、包裹、退款相关代码时遵守：
 
 - **加锁与事务**：修改订单状态、金额前先 `EcomOrderService.lock(id)`（事务中的第一个读取），涉及包裹时先锁订单、后锁包裹（`EcomPackageService.lockPackage`）；事务用 `EcomTx` 或 `@Transactional(isolation = READ_COMMITTED)`，默认的可重复读在等到锁之后仍读旧快照。按库存分配包裹前 `StockReservationService.lockMaterials` 锁定物料。
-- **发货渠道互斥**：海外仓出库、多渠道配送都先锁定包裹、登记占用（`PUSHING` / `SUBMITTING`）并提交，再调用外部接口；登记前检查对方渠道（`McfPackageGuard.check`、`OwhPackageGuard.checkReroute`），推送失败的海外仓出库单结果可能不明，要先取消。
+- **发货渠道互斥**：海外仓出库、多渠道配送都先锁定包裹、登记占用（`PUSHING` / `SUBMITTING`）并提交，再调用外部接口；登记前检查对方渠道（`McfPackageGuard.check`、`OwhPackageGuard.checkReroute`），推送失败的海外仓出库单结果可能不明，要先取消。海外仓出库在发出请求前先记 `unconfirmed`，只有服务商明确拒绝且查询不到时才清除；未确认时 `OwhPackageGuard.occupied` 拦截包裹的取消、改仓、拆合。推送与取消都先用条件更新占用（`push_token`），完成时按标识回写，占用超过 10 分钟才能被接手。
+- **唯一标识的占用**：流水号（`ecom_payout.ref_key`）、调汇期间（`fin_fx_revaluation`）等由唯一约束保证，冲突按重复处理。唯一标识直接写到最终的记录上，不要在同一事务中先插入再转移到另一行，MySQL 会与等待者死锁。
+- **回传目标**：修改在线商品的平台 SKU、商品 ID、父商品 ID、附加 ID 的入口都用 `EcomListingSyncService.targetChanged` 判断，变化时清空上次回传数量；推送结果按完整目标回写。
 - **平台状态变化**（`EcomOrderService.syncStatus`）：取消 / 退款时货没有出库的释放包裹并关闭，已打单或已推送海外仓的挂起；已出库的不能再发货；已发货的取消保留「已发货」并在订单上提示登记退货（取消的订单不计入报表）。平台恢复时重新打开，本系统人工取消的除外。已发货不回退为待发货。付款后重新执行审单规则。
 - **退款**：订单退款金额 = max（已登记的退货退款单合计，已确认结算单的退款合计），两个来源不相加。未关闭的退货退款单合计不超过买家实付；仅退款不占用可退件数。全额退款时货没有出库的订单停止发货。退货入库同时冲减订单和订单行的成本。
 - **可售数**（回传平台）：空闲库存 − 未发货包裹占用 − 已下单未分配包裹的自发货订单需求，按仓库统计全部店铺（`EcomPackageService.sellable`），再 ÷ 多件装 − 店铺保留数量。
@@ -1545,6 +1548,7 @@ lemon-ecom
    - 查询条件放在 `<SearchForm>` 中，每个 `a-form-item` 一格，超过 3 个时可展开；收起时 1200 宽及以上条件与「查询」「重置」排在同一行（条件平分剩余宽度），日期范围等较宽的条件在 `a-form-item` 上写 `data-wide`（按两倍宽度分配），放在前 3 个时尤其需要。
    - 状态、类型等用字典：`const dict = useDict('sys_common_status')` + `<DictTag>`。
    - 新增 / 编辑表单用 `useFormDrawer` + `<FormDrawer>`：自带加载详情、校验、保存、未保存修改的关闭确认、Ctrl/⌘ + Enter 保存。
+   - 切换对象、往来单位后的加载用 `useLatest`，只采用最后一次请求；表头、明细都读完再一起写入页面状态，加载完成前不能保存。`useFormDrawer` 只采用最后一次打开的数据，`fetch` 中改了其他状态的自行用 `useLatest` 判断。`useTable` 刷新后只保留当前页仍在的勾选，行标识不是 `id` 的传 `rowKey`。小程序列表 `usePaged` 首屏失败时清空并从第 1 页重试；包装换算率用页面级的 `useUnits`，保存前重新读取比对。
    - 单条操作（删除、审核、关闭等）用 `useAction(api, { confirm, successKey, reload })`：返回的函数参数原样传给接口，依次执行（可选的确认框）→ 调接口 → 提示成功 → 刷新，直接写在 `@confirm` / `@click` 上；`confirm` 为标题、`Modal.confirm` 参数或按参数返回它们的函数，`successKey` 为消息键或 `(结果, ...参数) => 文字`，`reload` 写成 `() => load()`（声明在 `useTable` 之前也不会出错）。
    - **选择资料的下拉**：可能上千条的资料用远程搜索组件，不要一次性加载全部再在前端过滤：客户 / 供应商 `PartnerSelect`、物料 `MaterialSelect`（支持扫码）、用户 `UserSelect` / `IdentityUserSelect`、店铺 `components/ecom/StoreSelect`、物流渠道 `ChannelSelect`；其他资料用通用的 `components/common/RemoteSelect.vue`（`fetch({ keyword, current, size })` 返回数组或 `{ records, total }`、`fetchByIds`、`toLabel`、`multiple`、`pinned` 置顶记录）或组合式函数 `useRemoteOptions`。打开时取第一页（20 条），输入时防抖 300ms 搜索，滚动到底部加载下一页并提示「滚动加载更多，或输入编码、名称、拼音首字母查找」；已选值优先用表单数据带的名称（`label`），没有时组件按 ID 取名称（`xxxByIds`，`utils/batchByIds.js` 把同一时刻多行的请求合并为一次），不依赖把全部数据加载到前端。小程序的搜索弹层 `pkg-wms/components/SearchSheet.vue` 同样输入防抖搜索、上拉加载下一页（`has-more` + `@more`）。
    - 单据明细行用 `useLineItems(() => form.value.items, { newRow })`（`addRow`、`removeRow`、`withKey` / `lineKey` 生成行 key、`total(字段或函数)` 合计、`itemName` 校验路径）+ `<LineItemsTable :items :columns>`（`components/common`，行 key 为 `key`，`#cell` 插槽同 `bodyCell`，`action` 列默认是删除按钮，`min-rows`、`confirm-remove` 控制能否删除、是否确认），示例 `TradeDocForm`、`CheckForm`、`fin/claim`。
