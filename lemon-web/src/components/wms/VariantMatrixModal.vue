@@ -59,6 +59,7 @@ import { materialVariants, templateOptions } from '@/api/wms/material'
 import { formatQty } from '@/components/wms/wms'
 import { t } from '@/locales'
 import { STATUS_DISABLED } from '@/utils/constants'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 按规格录入：选择款式后，在规格矩阵（如 颜色 × 尺码）中填写各 SKU 的数量，确认后返回
@@ -100,14 +101,18 @@ function search(keyword) {
   }, 250)
 }
 
+const latestPick = useLatest()
 async function pick(id) {
+  const isCurrent = latestPick.begin()
   templateId.value = id
   Object.keys(qty).forEach((k) => delete qty[k])
   loading.value = true
   try {
-    matrix.value = await materialVariants(id)
+    const res = await materialVariants(id)
+    if (!isCurrent()) return
+    matrix.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

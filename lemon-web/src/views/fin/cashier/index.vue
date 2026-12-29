@@ -107,6 +107,7 @@ import VoucherDetail from '@/components/fin/VoucherDetail.vue'
 import { cashDaily, cashJournal, cashUnvouchered } from '@/api/fin'
 import { formatMoney, moneyOrBlank } from '@/components/fin/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 
 import { LedgerRowType, VoucherStatus } from '@/constants/enums'
 /** 出纳管理：现金 / 银行日记账（逐笔收支、对方科目、每日小计）与资金日报（各账户期初、收入、支出、余额） */
@@ -134,13 +135,16 @@ const journalColumns = [
 const accountId = ref()
 const journal = ref([])
 const journalLoading = ref(false)
+const latestLoadJournal = useLatest()
 async function loadJournal() {
+  const isCurrent = latestLoadJournal.begin()
   journalLoading.value = true
   try {
     const rows = await cashJournal({ ...params(), accountId: accountId.value })
+    if (!isCurrent()) return
     journal.value = rows.map((r, i) => ({ ...r, key: i }))
   } finally {
-    journalLoading.value = false
+    if (isCurrent()) journalLoading.value = false
   }
 }
 function openJournal(id) {

@@ -187,6 +187,7 @@ import {
   listCacheNames
 } from '@/api/monitor/cache'
 import { formatBytes, formatDuration, formatNumber, prettyJson } from '@/utils/format'
+import { useLatest } from '@/composables/useLatest'
 
 const { t } = useI18n()
 const simpleImage = Empty.PRESENTED_IMAGE_SIMPLE
@@ -255,11 +256,16 @@ async function loadKeys() {
   keys.value = await listCacheKeys(currentPrefix.value)
 }
 
+const latestSelectKey = useLatest()
 async function selectKey(key) {
+  const isCurrent = latestSelectKey.begin()
   currentKey.value = key
   try {
-    value.value = await getCacheValue(key)
+    const res = await getCacheValue(key)
+    if (!isCurrent()) return
+    value.value = res
   } catch (e) {
+    if (!isCurrent()) return
     // 已过期：从列表移除
     value.value = null
     keys.value = keys.value.filter((k) => k !== key)

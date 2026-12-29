@@ -30,6 +30,7 @@ import { qty } from '@/utils/number'
 import { useUserStore } from '@/store/user'
 import StockHistory from '@/components/wms/StockHistory.vue'
 import { seqRowKey } from '@/utils/rowKey'
+import { useLatest } from '@/composables/useLatest'
 
 /** 行没有唯一字段，按行对象分配序号 */
 const seqKey = seqRowKey()
@@ -56,15 +57,19 @@ const columns = computed(() => [
   { title: t('pricing.lookup.frozen'), key: 'frozenQty', width: 70, align: 'right' }
 ])
 
+const latestOpen = useLatest()
 async function open(m) {
+  const isCurrent = latestOpen.begin()
   material.value = m
   rows.value = []
   visible.value = true
   loading.value = true
   try {
-    rows.value = (await quickLookupStock(m.materialId)) || []
+    const res = (await quickLookupStock(m.materialId)) || []
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

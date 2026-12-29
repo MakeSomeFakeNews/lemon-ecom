@@ -146,6 +146,7 @@ import { formatMoney, moneyOrBlank } from '@/components/fin/fin'
 import { t } from '@/locales'
 import { today } from '@/components/wms/wms'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useLatest } from '@/composables/useLatest'
 
 import { FundDirection, FundSource, PlanUnit } from '@/constants/enums'
 import { symMoney } from '@/utils/number'
@@ -235,15 +236,18 @@ const entriesOpen = ref(false)
 const entriesPeriod = ref()
 const entries = ref([])
 const entriesLoading = ref(false)
+const latestOpenEntries = useLatest()
 async function openEntries(p) {
+  const isCurrent = latestOpenEntries.begin()
   entriesPeriod.value = p
   entriesOpen.value = true
   entriesLoading.value = true
   try {
     const list = await fundPlanEntries({ from: p.start || undefined, to: p.end })
+    if (!isCurrent()) return
     entries.value = list.map((e, i) => ({ ...e, key: i }))
   } finally {
-    entriesLoading.value = false
+    if (isCurrent()) entriesLoading.value = false
   }
 }
 

@@ -123,6 +123,7 @@ import { owhAccountOptions, owhFeeAllocations, owhFeeSummary, pageOwhFee, repost
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { money, symMoney } from '@/utils/number'
 import { showSyncResults } from '../owh-outbound/owh'
@@ -226,8 +227,12 @@ const allocColumns = [
   { title: t('ecomOwh.fee.basis'), dataIndex: 'basisValue', width: 90, align: 'right' },
   { title: t('ecomOwh.fee.amountBase'), key: 'amountBase', width: 110, align: 'right' }
 ]
+const latestShowAllocations = useLatest()
 async function showAllocations(record) {
-  allocations.value = (await owhFeeAllocations(record.id)) || []
+  const isCurrent = latestShowAllocations.begin()
+  const res = (await owhFeeAllocations(record.id)) || []
+  if (!isCurrent()) return
+  allocations.value = res
   allocOpen.value = true
 }
 </script>

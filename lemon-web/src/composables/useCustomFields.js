@@ -4,6 +4,7 @@ import { t } from '@/locales'
 import { batchCustomValues, customFields, customValues, saveCustomValues } from '@/api/system/customField'
 
 import { CustomFieldType } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 /** 业务类型启用的字段，同一页面共用一次请求 */
 const cache = new Map()
 function loadFields(bizType) {
@@ -33,10 +34,14 @@ export function useCustomFields(bizType) {
   const values = ref({})
   loadFields(bizType).then((list) => (fields.value = list))
 
+  const latestLoad = useLatest()
   async function load(bizId) {
+    const isCurrent = latestLoad.begin()
     values.value = {}
     if (!bizId) return
-    values.value = (await customValues(bizType, bizId).catch(() => ({}))) || {}
+    const res = (await customValues(bizType, bizId).catch(() => ({}))) || {}
+    if (!isCurrent()) return
+    values.value = res
   }
 
   async function save(bizId) {
@@ -100,12 +105,16 @@ export function useCustomColumns(bizType, list) {
   const values = ref({})
   loadFields(bizType).then((all) => (fields.value = all.filter((f) => f.showInList === 1)))
   const columns = computed(() => fields.value.map((f) => ({ title: f.label, key: `cf:${f.fieldKey}`, width: 120, ellipsis: true, custom: f })))
+  const latestLoad = useLatest()
   watch(
     () => [fields.value.length, (list.value || []).map((r) => r.id).join(',')],
     async () => {
+      const isCurrent = latestLoad.begin()
       const ids = (list.value || []).map((r) => r.id).filter(Boolean)
       if (!fields.value.length || !ids.length) return
-      values.value = (await batchCustomValues(bizType, ids).catch(() => ({}))) || {}
+      const res = (await batchCustomValues(bizType, ids).catch(() => ({}))) || {}
+      if (!isCurrent()) return
+      values.value = res
     }
   )
   const cell = (record, column) => displayValue(column.custom, values.value[record.id]?.[column.custom.fieldKey])

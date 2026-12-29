@@ -60,6 +60,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
 import { materialUnits, saveMaterialUnits } from '@/api/wms/material'
 import { rowKey } from '@/components/wms/wms'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /** 物料的辅助单位维护：整体保存 */
 const props = defineProps({
@@ -94,17 +95,21 @@ const form = reactive({ rows: [] })
 const loading = ref(false)
 const saving = ref(false)
 
+const latestLoad = useLatest()
 watch(
   () => props.open,
   async (open) => {
+    const isCurrent = latestLoad.begin()
+    loading.value = false
     if (!open || !props.material) return
     form.rows = []
     loading.value = true
     try {
       const list = await materialUnits(props.material.id)
+      if (!isCurrent()) return
       form.rows = list.map((u) => ({ key: rowKey(), unit: u.unit, ratio: Number(u.ratio), barcode: u.barcode || '' }))
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 )

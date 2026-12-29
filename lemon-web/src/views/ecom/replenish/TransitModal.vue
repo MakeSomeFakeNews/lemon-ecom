@@ -39,6 +39,7 @@ import DictTag from '@/components/DictTag.vue'
 import { replenishTransit } from '@/api/ecom/replenish'
 import { useUserStore } from '@/store/user'
 import { qty } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 在途构成：物料的采购在途（已审核、部分入库的采购订单）与头程在途（已发运未签收的货件），单号可跳转到单据。
@@ -78,15 +79,19 @@ const name = ref('')
 const data = ref({ purchases: [], shipments: [] })
 const shipments = computed(() => (data.value.shipments || []).map((s, i) => ({ ...s, key: `${s.inboundId}-${i}` })))
 
+const latestOpen = useLatest()
 async function open({ materialId, storeId, name: n }) {
+  const isCurrent = latestOpen.begin()
   name.value = n || ''
   data.value = { purchases: [], shipments: [] }
   visible.value = true
   loading.value = true
   try {
-    data.value = (await replenishTransit({ materialId, storeId: storeId || undefined })) || { purchases: [], shipments: [] }
+    const res = (await replenishTransit({ materialId, storeId: storeId || undefined })) || { purchases: [], shipments: [] }
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

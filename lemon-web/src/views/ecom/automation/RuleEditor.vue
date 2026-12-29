@@ -308,11 +308,13 @@ watch(
 /** 换触发器：去掉新触发器没有的字段条件（动作保留，不可用的会标红提示） */
 function pickTrigger(code) {
   if (form.value.trigger === code) return
+  // 名称是原触发器带出的（没有改过）时跟着更换
+  const autoName = !form.value.name || form.value.name === triggerOf(catalog.value, form.value.trigger)?.name
   form.value.trigger = code
   const keys = new Set((triggerOf(catalog.value, code)?.fields || []).map((f) => f.key))
   form.value.condition.items = form.value.condition.items.filter((c) => !c.field || keys.has(c.field))
   form.value.condition.groups = (form.value.condition.groups || []).map((g) => ({ ...g, items: g.items.filter((c) => !c.field || keys.has(c.field)) }))
-  if (!form.value.name) form.value.name = triggerOf(catalog.value, code)?.name || ''
+  if (autoName) form.value.name = triggerOf(catalog.value, code)?.name || ''
   formRef.value?.validateFields(['trigger']).catch(() => {})
 }
 

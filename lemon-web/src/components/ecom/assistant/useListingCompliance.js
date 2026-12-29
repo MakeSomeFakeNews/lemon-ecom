@@ -5,6 +5,7 @@ import { applicableBannedWords } from '@/api/ecom/assistant'
 import { useStores } from '@/components/ecom/StoreSelect.vue'
 import { BannedWordLevel } from '@/constants/enums'
 import { checkListing } from './bannedWords'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 刊登编辑页的违禁词实时检查：按店铺的平台 / 站点取适用的词（违禁词库），表单的标题、五点、描述变化时在本地重新检查。
@@ -19,16 +20,19 @@ export function useListingCompliance(form) {
   const loaded = ref(false)
   const marketplace = computed(() => stores.value.find((s) => s.id === form.value?.storeId)?.marketplace)
 
+  const latestLoad = useLatest()
   async function load() {
+    const isCurrent = latestLoad.begin()
     const f = form.value
     if (!f?.storeId) return
     loaded.value = false
     try {
-      words.value = (await applicableBannedWords(f.platform, marketplace.value)) || []
+      const res = (await applicableBannedWords(f.platform, marketplace.value)) || []
+      if (isCurrent()) words.value = res
     } catch {
-      words.value = []
+      if (isCurrent()) words.value = []
     } finally {
-      loaded.value = true
+      if (isCurrent()) loaded.value = true
     }
   }
   watch(() => [form.value?.storeId, form.value?.platform, marketplace.value], load, { immediate: true })

@@ -125,13 +125,16 @@ function clear() {
   selection.value = new Set()
 }
 
+const latestShow = useLatest()
 async function show(id, storeId) {
+  const isCurrent = latestShow.begin()
   open.value = true
   clear()
   fixedCampaign.value = !!id
   campaignId.value = id || undefined
   if (!id) {
     const res = await pageCampaigns({ current: 1, size: 500, storeId })
+    if (!isCurrent()) return
     campaignOptions.value = (res?.records || []).map((c) => ({ value: c.id, label: `${c.name} · ${c.storeName}` }))
     return
   }

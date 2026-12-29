@@ -78,6 +78,7 @@ import { useI18n } from 'vue-i18n'
 import MaterialSelect from '@/components/wms/MaterialSelect.vue'
 import PartnerSelect from '@/components/scm/PartnerSelect.vue'
 import { linkAli1688Offer, listAli1688Account, parseAli1688Offer, previewAli1688Offer, updateAli1688Offer } from '@/api/ecom/dev'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 关联 / 修改 1688 货源：粘贴 1688 商品链接解析 offerId（链接中带 specId 时一并识别）；有已授权账号时查询商品并选择规格，
@@ -98,6 +99,9 @@ const parsedText = computed(() => (parsed.value ? t('ecomDev.offer.parsed', { of
 const num = (v) => (v == null ? undefined : Number(v))
 
 async function show(record) {
+  latestQuery.cancel()
+  querying.value = false
+  offerId = undefined
   editId.value = record?.id
   product.value = undefined
   parsed.value = undefined
@@ -122,18 +126,31 @@ async function show(record) {
   }
 }
 
+const latestQuery = useLatest()
+/** 上一次查询的商品：换商品后原来的规格作废 */
+let offerId
 async function query() {
   if (!form.value.offer?.trim()) return
+  const isCurrent = latestQuery.begin()
   querying.value = true
   try {
-    parsed.value = await parseAli1688Offer(form.value.offer.trim())
+    const res = await parseAli1688Offer(form.value.offer.trim())
+    if (!isCurrent()) return
+    parsed.value = res
+    if (offerId !== undefined && offerId !== res.offerId) {
+      form.value.specId = undefined
+      product.value = undefined
+    }
+    offerId = res.offerId
     if (parsed.value.specId) form.value.specId = parsed.value.specId
     if (hasAccount.value) {
-      product.value = await previewAli1688Offer(parsed.value.offerId)
+      const detail = await previewAli1688Offer(parsed.value.offerId)
+      if (!isCurrent()) return
+      product.value = detail
       if (!form.value.specId && product.value.skus?.length) form.value.specId = product.value.skus[0].specId
     }
   } finally {
-    querying.value = false
+    if (isCurrent()) querying.value = false
   }
 }
 

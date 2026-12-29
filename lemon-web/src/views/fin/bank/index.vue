@@ -238,6 +238,7 @@ import { today } from '@/components/wms/wms'
 import { cached, formatMoney } from '@/components/fin/fin'
 import { round2 } from '@/utils/number'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 
 const { t } = useI18n()
 const accountId = ref()
@@ -262,15 +263,20 @@ async function refreshAccountName() {
   accountName.value = a ? `${a.code} ${a.name}` : ''
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!accountId.value) return
   loading.value = true
   try {
-    ;[statements.value, entries.value] = await Promise.all([bankStatements(params()), bankEntries(params())])
+    const res = await Promise.all([bankStatements(params()), bankEntries(params())])
+    if (!isCurrent()) return
+    ;[statements.value, entries.value] = res
     stmtKeys.value = []
     entryKeys.value = []
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(accountId, () => {
@@ -381,12 +387,16 @@ function openReconcile() {
   reconcileOpen.value = true
   loadReconcile()
 }
+const latestLoadReconcile = useLatest()
 async function loadReconcile() {
+  const isCurrent = latestLoadReconcile.begin()
   reconciling.value = true
   try {
-    rec.value = await bankReconcile({ accountId: accountId.value, asOf: asOf.value, bankBalance: bankBalance.value ?? undefined })
+    const res = await bankReconcile({ accountId: accountId.value, asOf: asOf.value, bankBalance: bankBalance.value ?? undefined })
+    if (!isCurrent()) return
+    rec.value = res
   } finally {
-    reconciling.value = false
+    if (isCurrent()) reconciling.value = false
   }
 }
 

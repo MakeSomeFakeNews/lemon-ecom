@@ -109,6 +109,7 @@ import DictTag from '@/components/DictTag.vue'
 import EChart from '@/components/charts/EChart.vue'
 import { fetchMonitors, getMonitor, monitorTrend } from '@/api/ecom/oper'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { money } from '@/utils/number'
 import { changeText, isOwn, rankText, signed } from './monitor'
@@ -214,18 +215,26 @@ const snapshotColumns = [
   { title: t('ecomOper.monitor.source'), key: 'source', width: 80 }
 ]
 
+const latestLoadTrend = useLatest()
 async function loadTrend() {
+  const isCurrent = latestLoadTrend.begin()
   const r = await monitorTrend(currentId, days.value)
+  if (!isCurrent()) return
   snapshots.value = r.snapshots || []
   alerts.value = r.alerts || []
 }
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getMonitor(id)
+    const res = await getMonitor(id)
+    if (!isCurrent()) return
+    detail.value = res
     await loadTrend()
+    if (!isCurrent()) return
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

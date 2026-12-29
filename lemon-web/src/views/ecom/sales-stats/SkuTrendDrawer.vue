@@ -26,6 +26,7 @@ import { skuTrend } from '@/api/ecom/analytics'
 import { money, nz, qty } from '@/utils/number'
 import { t } from '@/locales'
 import { lastDays, rangeParams, rangePresets } from '../product-analysis/analytics'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * SKU 销量走势：每天的件数（柱）与销售额，叠加每日库存快照（平台仓 / 本地仓 / 可售，右轴），断货日（可售 ≤ 0）用红点标出。
@@ -40,12 +41,16 @@ const data = ref(null)
 
 const title = computed(() => (data.value ? `${t('ecomAnalytics.sales.trendTitle')} · ${data.value.sellerSku}` : t('ecomAnalytics.sales.trendTitle')))
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    data.value = await skuTrend({ listingId: listingId.value, ...rangeParams(range.value) })
+    const res = await skuTrend({ listingId: listingId.value, ...rangeParams(range.value) })
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

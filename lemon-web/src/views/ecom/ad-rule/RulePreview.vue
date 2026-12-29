@@ -27,6 +27,7 @@
 import { ref } from 'vue'
 import { previewAdRule } from '@/api/ecom/adRule'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { t } from '@/locales'
 import { fmt } from '../ad/adMetrics'
@@ -67,15 +68,19 @@ function changeText(r) {
   return action
 }
 
+const latestShow = useLatest()
 async function show(r) {
+  const isCurrent = latestShow.begin()
   rule.value = r
   rows.value = []
   open.value = true
   loading.value = true
   try {
-    rows.value = (await previewAdRule(r.id)) || []
+    const res = (await previewAdRule(r.id)) || []
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

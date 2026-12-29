@@ -77,6 +77,7 @@ import DictTag from '@/components/DictTag.vue'
 import NoticeView from '@/components/system/NoticeView.vue'
 import { getNotice, noticeReaders } from '@/api/system/notice'
 import { expired } from './notice'
+import { useLatest } from '@/composables/useLatest'
 
 /** 管理端公告详情：内容预览与阅读情况（已读 / 未读名单）；open(id, 'readers') 直接打开阅读情况 */
 const { t } = useI18n()
@@ -96,7 +97,9 @@ const readFilter = ref(undefined)
 const keyword = ref('')
 const pagination = reactive({ current: 1, pageSize: 10, total: 0, showSizeChanger: false, showTotal: (n) => t('common.table.total', { total: n }) })
 
+const latestLoadReaders = useLatest()
 async function loadReaders() {
+  const isCurrent = latestLoadReaders.begin()
   tableLoading.value = true
   try {
     const res = await noticeReaders(notice.value.id, {
@@ -105,10 +108,11 @@ async function loadReaders() {
       current: pagination.current,
       size: pagination.pageSize
     })
+    if (!isCurrent()) return
     list.value = res.records
     pagination.total = res.total
   } finally {
-    tableLoading.value = false
+    if (isCurrent()) tableLoading.value = false
   }
 }
 
@@ -122,7 +126,9 @@ function onTableChange(p) {
   loadReaders()
 }
 
+const latestShow = useLatest()
 async function show(id, initialTab = 'content') {
+  const isCurrent = latestShow.begin()
   notice.value = null
   list.value = []
   readFilter.value = undefined
@@ -131,12 +137,15 @@ async function show(id, initialTab = 'content') {
   open.value = true
   loading.value = true
   try {
-    notice.value = await getNotice(id)
+    const res = await getNotice(id)
+    if (!isCurrent()) return
+    notice.value = res
   } catch {
+    if (!isCurrent()) return
     open.value = false
     return
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
   tab.value = initialTab === 'readers' && notice.value.totalCount ? 'readers' : 'content'
   if (notice.value.totalCount) loadReaders()

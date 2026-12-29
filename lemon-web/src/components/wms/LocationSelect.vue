@@ -17,6 +17,7 @@
 import { computed, ref, watch } from 'vue'
 import { locationOptions } from '@/api/wms/location'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 库位下拉：仓库下启用的库位，不选为「未指定」。
@@ -34,16 +35,21 @@ const list = ref([])
 const loading = ref(false)
 const options = computed(() => list.value.map((l) => ({ value: l.id, label: l.name ? `${l.code} ${l.name}` : l.code })))
 
+const latestLoad = useLatest()
 watch(
   () => props.warehouseId,
   async (id) => {
+    const isCurrent = latestLoad.begin()
+    loading.value = false
     list.value = []
     if (!id) return
     loading.value = true
     try {
-      list.value = await loadLocations(id)
+      const res = await loadLocations(id)
+      if (!isCurrent()) return
+      list.value = res
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   },
   { immediate: true }

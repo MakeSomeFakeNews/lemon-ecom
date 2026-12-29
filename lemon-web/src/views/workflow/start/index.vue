@@ -67,6 +67,7 @@ import FlowDesigner from '@/components/workflow/designer/FlowDesigner.vue'
 import FormRender from '@/components/workflow/form/FormRender.vue'
 import { getStartModel, listStartModels, startInstance } from '@/api/workflow/instance'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 
 const { t } = useI18n()
 
@@ -104,18 +105,23 @@ const formRef = ref()
 const formData = reactive({})
 const submitting = ref(false)
 
+const latestOpenStart = useLatest()
 async function openStart(m) {
+  const isCurrent = latestOpenStart.begin()
   current.value = null
   Object.keys(formData).forEach((k) => delete formData[k])
   drawerOpen.value = true
   modelLoading.value = true
   try {
-    current.value = await getStartModel(m.modelKey)
+    const res = await getStartModel(m.modelKey)
+    if (!isCurrent()) return
+    current.value = res
   } catch (e) {
+    if (!isCurrent()) return
     drawerOpen.value = false
     throw e
   } finally {
-    modelLoading.value = false
+    if (isCurrent()) modelLoading.value = false
   }
 }
 

@@ -14,6 +14,7 @@ import { trafficOverview } from '@/api/ecom/traffic'
 import { rangeParams } from '../product-analysis/analytics'
 import TrafficCharts from './TrafficCharts.vue'
 import { trafficPresets } from './traffic'
+import { useLatest } from '@/composables/useLatest'
 
 /** 单个 ASIN 的每日趋势：ref 调用 open(row, range) */
 const presets = trafficPresets()
@@ -24,12 +25,16 @@ const asin = ref('')
 const range = ref([])
 const data = ref(null)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    data.value = await trafficOverview({ storeId: storeId.value, asin: asin.value, ...rangeParams(range.value) })
+    const res = await trafficOverview({ storeId: storeId.value, asin: asin.value, ...rangeParams(range.value) })
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

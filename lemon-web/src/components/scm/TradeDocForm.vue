@@ -117,6 +117,7 @@ import { locationText, rowKey, today } from '@/components/wms/wms'
 import { ORDER_KINDS, TRADE_KINDS, formatMoney, freightForm, freightPayload, grossPrice, netQty, newTradeRow, remainingQty } from './scm'
 import { OrderSource, OrderStatus, PurchaseFreightCost } from '@/constants/enums'
 import { symMoney } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 采购入库 / 采购退货 / 销售出库 / 销售退货，保存即审核（更新库存）。
@@ -319,7 +320,10 @@ function orderRows(order, doc) {
     .map(({ i, limit }) => ({ ...base(i), limit, qty: isReturn.value ? undefined : limit }))
 }
 
+/** 上一个来源带出的仓库 */
+let sourceWarehouse
 function useOrder(order, doc) {
+  const switched = !!currentOrder.value
   currentOrder.value = order
   form.value.orderId = order.id
   form.value.partnerId = order.partnerId
@@ -329,19 +333,33 @@ function useOrder(order, doc) {
   form.value.invoiceKind = order.invoiceKind || undefined
   if (directOrder.value) form.value.replenish = false
   const warehouseId = doc?.warehouseId || order.warehouseId
-  if (warehouseId && !form.value.warehouseId) form.value.warehouseId = warehouseId
+  // 换订单 / 原单时按新的来源带出仓库，不沿用上一张的；首次选择时保留已填写的
+  if (warehouseId && (switched || !form.value.warehouseId || form.value.warehouseId === sourceWarehouse)) form.value.warehouseId = warehouseId
+  else if (!warehouseId && switched) form.value.warehouseId = undefined
+  sourceWarehouse = warehouseId
   form.value.items = orderRows(order, doc)
 }
 
+const latestSource = useLatest()
 async function selectSource(id) {
+  const isCurrent = latestSource.begin()
   if (!id) return clearSource()
+  const f = form.value
+  // 读取期间换了来源，或关闭后打开了另一张单
+  const stale = () => !isCurrent() || form.value !== f
+  // 原来源的明细不能提交到新选的来源
+  f.items = []
   if (sourceByDoc.value) {
     const doc = await getTrade(sourceKind.value, id)
+    if (stale()) return
     const order = await getOrder(conf.value.orderKind, doc.orderId)
+    if (stale()) return
     form.value.sourceDocId = id
     useOrder(order, doc)
   } else {
-    useOrder(await getOrder(conf.value.orderKind, id))
+    const order = await getOrder(conf.value.orderKind, id)
+    if (stale()) return
+    useOrder(order)
   }
   if (!form.value.items.length) message.warning(t('scm.trade.noItems', { action: conf.value.action }))
 }

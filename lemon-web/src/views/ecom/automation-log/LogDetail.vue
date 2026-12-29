@@ -68,6 +68,7 @@ import DictTag from '@/components/DictTag.vue'
 import SubPage from '@/components/SubPage.vue'
 import { getAutoLog, retryAutoLog } from '@/api/ecom/automation'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { AutoActionStatus, AutoResult } from '@/constants/enums'
 import { findDict } from '@/utils/dict'
 import { t } from '@/locales'
@@ -102,12 +103,16 @@ function go(link) {
   router.push(link)
 }
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    log.value = await getAutoLog(id)
+    const res = await getAutoLog(id)
+    if (!isCurrent()) return
+    log.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

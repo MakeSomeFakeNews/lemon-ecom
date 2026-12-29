@@ -55,6 +55,7 @@ import { LeftOutlined, RightOutlined } from '@ant-design/icons-vue'
 import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { promotionCalendar } from '@/api/ecom/oper'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { EcomPromoStatus } from '@/constants/enums'
 
@@ -111,16 +112,20 @@ function tooltip(p) {
   return `${p.name} [${typeLabel(p.promoType)}${phase ? ' · ' + phase : ''}] ${String(p.startTime).slice(0, 16)} ~ ${String(p.endTime).slice(0, 16)}`
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    rows.value = (await promotionCalendar({
+    const res = (await promotionCalendar({
       beginDate: first.value.format('YYYY-MM-DD'),
       endDate: first.value.endOf('month').format('YYYY-MM-DD'),
       storeId: storeId.value || undefined
     })) || []
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function shift(n) {

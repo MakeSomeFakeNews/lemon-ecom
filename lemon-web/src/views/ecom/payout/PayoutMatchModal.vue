@@ -40,6 +40,7 @@ import { BASE_CURRENCY } from '@/components/fin/currency'
 import { matchPayout, pagePayout } from '@/api/ecom/payout'
 import { money } from '@/utils/number'
 import { PayoutStatus } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 手工匹配：把一条没有匹配到结算单的流水并入一条未到账记录。候选为同币种（流水为本位币时不限币种）的未到账记录，
@@ -63,7 +64,9 @@ const columns = [
   { title: t('ecomProfit.payout.expectedBase'), key: 'expectedBase', width: 130, align: 'right' }
 ]
 
+const latestOpen = useLatest()
 async function open(f) {
+  const isCurrent = latestOpen.begin()
   flow.value = f
   selected.value = undefined
   candidates.value = []
@@ -71,6 +74,7 @@ async function open(f) {
   loading.value = true
   try {
     const res = await pagePayout({ current: 1, size: 500, status: PayoutStatus.PENDING, storeId: f.storeId || undefined })
+    if (!isCurrent()) return
     const currency = f.payCurrency || f.currency
     const base = currency === BASE_CURRENCY
     const expected = (r) => (r.currency === currency ? Number(r.expectedAmount) : Number(r.expectedBase))
@@ -78,7 +82,7 @@ async function open(f) {
       .filter((r) => r.settlementId && (base || r.currency === currency))
       .sort((a, b) => Math.abs(expected(a) - f.amount) - Math.abs(expected(b) - f.amount))
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

@@ -72,6 +72,7 @@ import { formatMoney, moneyOrBlank, periodText } from '@/components/fin/fin'
 import { t } from '@/locales'
 
 import { LedgerRowType } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 /**
  * 报表数字追溯：报表行的取数公式、构成科目（各列金额），点击科目查看明细账，再点凭证号查看凭证
  * - row：报表行（lineNo、name、formula、values、accounts）
@@ -108,14 +109,18 @@ const ledgerScrollX = ledgerColumns.reduce((sum, c) => sum + (c.width || 160), 0
 const ledgerAccount = ref()
 const ledgerRows = ref([])
 const ledgerLoading = ref(false)
+const latestOpenLedger = useLatest()
 async function openLedger(account) {
+  const isCurrent = latestOpenLedger.begin()
   ledgerAccount.value = account
   ledgerLoading.value = true
   try {
     // 行号作为 rowKey（a-table 的 rowKey 函数不再支持 index 参数）
-    ledgerRows.value = ((await ledger({ accountId: account.accountId, begin: props.begin, end: props.end })) || []).map((r, i) => ({ ...r, rowKey: i }))
+    const res = ((await ledger({ accountId: account.accountId, begin: props.begin, end: props.end })) || []).map((r, i) => ({ ...r, rowKey: i }))
+    if (!isCurrent()) return
+    ledgerRows.value = res
   } finally {
-    ledgerLoading.value = false
+    if (isCurrent()) ledgerLoading.value = false
   }
 }
 watch(

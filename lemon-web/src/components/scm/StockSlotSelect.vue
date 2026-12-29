@@ -19,6 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { pageStock } from '@/api/wms/stock'
 import { cached } from '@/utils/cache'
 import { availableQty, expiryStatus, formatQty, locationText } from '@/components/wms/wms'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 库存位置选择：列出仓库中某物料各库位、批次的现有库存，出库、退货时选择从哪里出；
@@ -81,7 +82,10 @@ watch(
   }
 )
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!props.warehouseId || !props.materialId) return
   const key = `${props.warehouseId}|${props.materialId}`
   if (key === loadedKey) return
@@ -89,10 +93,11 @@ async function load() {
   try {
     const params = { warehouseId: props.warehouseId, materialId: props.materialId, current: 1, size: 200 }
     const res = await cached(`stock-slots:${key}`, () => pageStock(params))
+    if (!isCurrent()) return
     slots.value = res.records
     loadedKey = key
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

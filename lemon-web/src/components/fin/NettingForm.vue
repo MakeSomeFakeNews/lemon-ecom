@@ -72,6 +72,7 @@ import { round2, symMoney } from '@/utils/number'
 import { today } from '@/components/wms/wms'
 import { formatMoney } from './fin'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 const emit = defineEmits(['saved'])
 
@@ -108,7 +109,10 @@ function open(customerId) {
   if (customerId) loadCandidates(customerId)
 }
 
+const latestLoadCandidates = useLatest()
 async function loadCandidates(customerId) {
+  const isCurrent = latestLoadCandidates.begin()
+  loading.value = false
   cand.value = null
   receivables.value = []
   payables.value = []
@@ -116,11 +120,12 @@ async function loadCandidates(customerId) {
   loading.value = true
   try {
     const res = await nettingCandidates(customerId)
+    if (!isCurrent()) return
     cand.value = res
     receivables.value = res.receivables.map((b) => ({ ...b, nettingAmount: undefined }))
     payables.value = res.payables.map((b) => ({ ...b, nettingAmount: undefined }))
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

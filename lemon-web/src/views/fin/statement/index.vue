@@ -157,6 +157,7 @@ import { formatMoney } from '@/components/fin/fin'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { useUserStore } from '@/store/user'
 
@@ -205,8 +206,12 @@ async function submitGenerate() {
 
 const detailOpen = ref(false)
 const detail = ref()
+const latestOpenDetail = useLatest()
 async function openDetail(id) {
-  detail.value = await getStatement(id)
+  const isCurrent = latestOpenDetail.begin()
+  const res = await getStatement(id)
+  if (!isCurrent()) return
+  detail.value = res
   detailOpen.value = true
 }
 async function send() {

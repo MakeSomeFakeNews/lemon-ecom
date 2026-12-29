@@ -109,6 +109,7 @@ import RemarkModal from '../dev-project/RemarkModal.vue'
 import { devBoard } from '@/api/ecom/dev'
 import { DevProjectStatus } from '@/constants/enums'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { toOptions } from '@/utils/dict'
 import { money } from '@/utils/number'
@@ -143,13 +144,17 @@ function avgMargin(col) {
   return ms.length ? Math.round((ms.reduce((a, b) => a + b, 0) / ms.length) * 10) / 10 : null
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const params = Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== ''))
-    columns.value = (await devBoard(params)).columns
+    const res = (await devBoard(params)).columns
+    if (!isCurrent()) return
+    columns.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(load)

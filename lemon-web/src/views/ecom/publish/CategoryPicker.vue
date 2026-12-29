@@ -46,6 +46,7 @@
 <script setup>
 import { ref } from 'vue'
 import { publishCategories } from '@/api/ecom/publish'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 平台类目：店铺的连接器能查询类目时（亚马逊 Product Type、虾皮、TikTok、eBay、Lazada）弹窗按关键字搜索或逐级浏览，
@@ -60,12 +61,16 @@ const list = ref([])
 const loading = ref(false)
 const path = ref([])
 
+const latestFetch = useLatest()
 async function fetch(params) {
+  const isCurrent = latestFetch.begin()
   loading.value = true
   try {
-    list.value = (await publishCategories({ storeId: props.storeId, ...params })) || []
+    const res = (await publishCategories({ storeId: props.storeId, ...params })) || []
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function openModal() {

@@ -154,6 +154,7 @@ import { useDict } from '@/composables/useDict'
 import { toOptions } from '@/utils/dict'
 import { formatMoney } from '@/components/fin/fin'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 
 import { BudgetControl } from '@/constants/enums'
 import { symMoney } from '@/utils/number'
@@ -195,13 +196,17 @@ const budgetColumns = [
   actionColumn(2)
 ]
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const params = { year: year.value, deptId: deptId.value ?? undefined }
-    ;[execution.value, budgets.value] = await Promise.all([budgetExecution(params), listBudget(params)])
+    const res = await Promise.all([budgetExecution(params), listBudget(params)])
+    if (!isCurrent()) return
+    ;[execution.value, budgets.value] = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(deptId, load)

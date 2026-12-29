@@ -91,6 +91,7 @@ import TableActions from '@/components/common/TableActions.vue'
 import { addCommissionRate, deleteCommissionRate, listCommissionRate, updateCommissionRate } from '@/api/ecom/dev'
 import { EcomPlatform } from '@/constants/enums'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { STATUS_ENABLED } from '@/utils/constants'
 import { toOptions } from '@/utils/dict'
 
@@ -119,12 +120,16 @@ const columns = [
   { title: t('common.action.operation'), key: 'action', width: 90, align: 'right', fixed: 'right' }
 ]
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    list.value = await listCommissionRate({ platform: query.platform, keyword: query.keyword || undefined })
+    const res = await listCommissionRate({ platform: query.platform, keyword: query.keyword || undefined })
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(load)

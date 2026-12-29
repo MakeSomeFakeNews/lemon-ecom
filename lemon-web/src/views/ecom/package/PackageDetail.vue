@@ -81,6 +81,7 @@ import { getEcomPackage, trackEcomPackage } from '@/api/ecom/package'
 import { useUserStore } from '@/store/user'
 import { money, qty, symMoney } from '@/utils/number'
 import { canCancelPackage, canEditPackage, canLabel, canRefetch, canShipPackage, canTrack, canTracking } from './package'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 包裹详情子页：包裹信息、明细（订单号、SKU、物料、件数、出库成本与出库单）、物流轨迹。
@@ -111,12 +112,16 @@ const tracks = ref()
 const tracking = ref(false)
 let currentId
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getEcomPackage(id)
+    const res = await getEcomPackage(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

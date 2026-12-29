@@ -87,6 +87,7 @@ import DictTag from '@/components/DictTag.vue'
 import { ioSummary, pageIoLines } from '@/api/fin'
 import { formatMoney } from '@/components/fin/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { sumBy } from '@/utils/number'
 import { FundDirection } from '@/constants/enums'
@@ -135,7 +136,9 @@ const selectedName = computed(() => (selected.value?.transferFee ? t('fin.io.tra
 const lines = ref([])
 const linesLoading = ref(false)
 const pagination = reactive({ current: 1, pageSize: 10, total: 0, showSizeChanger: true, showTotal: (n) => t('common.table.total', { total: n }) })
+const latestLoadLines = useLatest()
 async function loadLines() {
+  const isCurrent = latestLoadLines.begin()
   linesLoading.value = true
   try {
     const s = selected.value
@@ -146,10 +149,11 @@ async function loadLines() {
       current: pagination.current,
       size: pagination.pageSize
     })
+    if (!isCurrent()) return
     lines.value = res.records
     pagination.total = res.total
   } finally {
-    linesLoading.value = false
+    if (isCurrent()) linesLoading.value = false
   }
 }
 function onPage(p) {

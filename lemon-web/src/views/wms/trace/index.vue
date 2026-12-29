@@ -155,6 +155,7 @@ import { getBatch, pageBatch, pageFlow, pageSerial, pageStock, serialLogs } from
 import { expiryStatus, formatQty, locationText } from '@/components/wms/wms'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 
 import { SerialStatus } from '@/constants/enums'
@@ -233,7 +234,9 @@ const serialTitle = ref('')
 const serial = ref()
 const logs = ref([])
 
+const latestOpenTrace = useLatest()
 async function openTrace(record) {
+  const isCurrent = latestOpenTrace.begin()
   traceLoading.value = true
   try {
     if (tab.value === 'batch') {
@@ -246,6 +249,7 @@ async function openTrace(record) {
         pageStock({ ...params, size: 500 }),
         pageFlow({ ...params, size: 100 })
       ])
+      if (!isCurrent()) return
       batch.value = detail
       // 库存查询的批次号为模糊匹配，这里只保留当前批次
       distribution.value = stock.records.filter((s) => s.batchNo === record.batchNo)
@@ -254,11 +258,13 @@ async function openTrace(record) {
       serialTitle.value = t('wms.trace.serialTitle', { no: record.serialNo })
       serial.value = undefined
       serialOpen.value = true
-      logs.value = await serialLogs(record.id)
+      const res = await serialLogs(record.id)
+      if (!isCurrent()) return
+      logs.value = res
       serial.value = record
     }
   } finally {
-    traceLoading.value = false
+    if (isCurrent()) traceLoading.value = false
   }
 }
 </script>

@@ -65,6 +65,7 @@ import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { AmzNotificationStatus, EcomPlatform } from '@/constants/enums'
 import { t } from '@/locales'
@@ -99,8 +100,11 @@ function resetQuery() {
 
 const detailOpen = ref(false)
 const payload = ref('')
+const latestOpenPayload = useLatest()
 async function openPayload(record) {
+  const isCurrent = latestOpenPayload.begin()
   const d = await getNotifyLog(record.id)
+  if (!isCurrent()) return
   try {
     payload.value = JSON.stringify(JSON.parse(d.payload), null, 2)
   } catch {

@@ -71,6 +71,7 @@ import CustomsStatusModal from './CustomsStatusModal.vue'
 import { cancelCustomsDoc, deleteCustomsDoc, getCustomsDoc, rebuildCustomsDoc, updateCustomsDoc, withdrawCustomsDoc } from '@/api/ecom/customs'
 import { useAction } from '@/composables/useAction'
 import { sumWidth } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { money, price, qty } from '@/utils/number'
 import { HEADER_FIELDS, canCancel, canDelete, isDeclared, isDraft, pickHeader } from './customsDoc'
@@ -115,12 +116,16 @@ const loading = ref(false)
 const detail = ref()
 const statusRef = ref()
 let currentId
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getCustomsDoc(id)
+    const res = await getCustomsDoc(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

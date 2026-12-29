@@ -69,6 +69,7 @@ import { useStores } from '@/components/ecom/StoreSelect.vue'
 import { addPriceTemplate, getPriceTemplate, quotePrice, updatePriceTemplate } from '@/api/ecom/publish'
 import { useDict } from '@/composables/useDict'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { STATUS_DISABLED, STATUS_ENABLED } from '@/utils/constants'
 import { money, price } from '@/utils/number'
@@ -115,12 +116,16 @@ const currencyOptions = computed(() => [...new Set(['USD', ...stores.value.map((
 const calc = ref({ currency: 'USD', cost: 30, price: undefined })
 const quote = ref(null)
 const calcLoading = ref(false)
+const latestRunCalc = useLatest()
 async function runCalc() {
+  const isCurrent = latestRunCalc.begin()
   calcLoading.value = true
   try {
-    quote.value = await quotePrice({ priceTemplateId: form.value.id, currency: calc.value.currency, cost: calc.value.cost, price: calc.value.price })
+    const res = await quotePrice({ priceTemplateId: form.value.id, currency: calc.value.currency, cost: calc.value.cost, price: calc.value.price })
+    if (!isCurrent()) return
+    quote.value = res
   } finally {
-    calcLoading.value = false
+    if (isCurrent()) calcLoading.value = false
   }
 }
 

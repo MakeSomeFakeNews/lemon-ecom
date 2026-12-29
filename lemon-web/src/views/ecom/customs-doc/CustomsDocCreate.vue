@@ -99,20 +99,26 @@ const fetchInbound = async (p) => {
 const inboundsByIds = (ids) => Promise.all(ids.map((id) => getEcomInbound(id)))
 
 let seq = 0
+/** 后端带出的目的国、币种：换货件时没有改过的按新货件重新带出 */
+let auto = {}
 /** 汇总：目的国、币种为空时用后端带出的默认值 */
 async function preview() {
   if (!form.value.inboundIds.length) {
+    seq++
+    loading.value = false
     result.value = undefined
     return
   }
   const current = ++seq
+  const own = (k) => (form.value[k] && form.value[k] !== auto[k] ? form.value[k] : null)
   loading.value = true
   try {
-    const res = await previewCustomsDoc({ inboundIds: form.value.inboundIds, destCountry: form.value.destCountry || null, currency: form.value.currency || null })
+    const res = await previewCustomsDoc({ inboundIds: form.value.inboundIds, destCountry: own('destCountry'), currency: own('currency') })
     if (current !== seq) return
     result.value = res
-    form.value.destCountry ||= res.destCountry || undefined
-    form.value.currency ||= res.currency
+    if (!own('destCountry')) form.value.destCountry = res.destCountry || undefined
+    if (!own('currency')) form.value.currency = res.currency
+    auto = { destCountry: res.destCountry, currency: res.currency }
   } catch (e) {
     if (current === seq) result.value = undefined
     throw e

@@ -97,6 +97,7 @@ import { useUserStore } from '@/store/user'
 import { FbaShippingSolution, InboundStatus } from '@/constants/enums'
 import { qty } from '@/utils/number'
 import { isSmallParcel, LABEL_PAGE_TYPES } from './fbaPlan'
+import { useLatest } from '@/composables/useLatest'
 
 /** 第 5 步 完成：为各亚马逊货件生成或关联头程货件（之后在「头程货件」中发运、签收），下载箱标、回传运单号、同步接收数量 */
 const props = defineProps({ detail: { type: Object, required: true }, active: Boolean, busy: Boolean, run: { type: Function, required: true } })
@@ -120,8 +121,11 @@ const generateOpen = ref(false)
 const links = reactive({})
 const inboundOptions = ref([])
 let timer = null
+const latestLoadInbounds = useLatest()
 async function loadInbounds(keyword) {
+  const isCurrent = latestLoadInbounds.begin()
   const res = await pageEcomInbound({ storeId: props.detail.storeId, keyword: keyword || undefined, current: 1, size: 30 })
+  if (!isCurrent()) return
   inboundOptions.value = res.records
     .filter((r) => r.status !== InboundStatus.CANCELLED)
     .map((r) => ({ value: r.id, label: `${r.docNo}  ${r.shipmentId || ''}  ${qty(r.totalQty)}` }))

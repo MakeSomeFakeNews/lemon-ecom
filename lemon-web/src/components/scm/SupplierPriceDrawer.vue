@@ -149,6 +149,7 @@ import { useTable } from '@/composables/useTable'
 import { formatQty, rowKey, today } from '@/components/wms/wms'
 import { price as formatPrice } from '@/utils/number'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 import { useTaxRates } from './taxRate'
 
 /** 供应商的供货价格：可供应的物料、含税单价、提前期、默认供应商 */
@@ -274,7 +275,9 @@ function openHistory(record) {
   loadHistory()
 }
 
+const latestLoadHistory = useLatest()
 async function loadHistory() {
+  const isCurrent = latestLoadHistory.begin()
   const r = historyRecord.value
   historyLoading.value = true
   try {
@@ -282,9 +285,10 @@ async function loadHistory() {
       materialId: r.materialId,
       supplierId: historyScope.value === 'supplier' ? props.supplier?.id : undefined
     })
+    if (!isCurrent()) return
     history.value = list.map((h, i) => ({ ...h, key: i }))
   } finally {
-    historyLoading.value = false
+    if (isCurrent()) historyLoading.value = false
   }
 }
 

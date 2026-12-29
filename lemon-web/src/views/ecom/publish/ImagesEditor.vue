@@ -41,6 +41,7 @@ import { DeleteOutlined, LeftOutlined, PictureOutlined, RightOutlined } from '@a
 import { materialPublishImages } from '@/api/ecom/publish'
 import { t } from '@/locales'
 import { hasRelativeImages, usePublishSettings } from './publish'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 刊登图片：第一张为主图，可左右移动排序、删除；从物料图片（含 SPU 下各 SKU 的主图）中挑选，或填写图片地址。
@@ -76,14 +77,18 @@ const pickerOpen = ref(false)
 const loading = ref(false)
 const candidates = ref([])
 const picked = ref([])
+const latestOpenPicker = useLatest()
 async function openPicker() {
+  const isCurrent = latestOpenPicker.begin()
   pickerOpen.value = true
   picked.value = []
   loading.value = true
   try {
-    candidates.value = (await materialPublishImages(props.materialId)) || []
+    const res = (await materialPublishImages(props.materialId)) || []
+    if (!isCurrent()) return
+    candidates.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function addPicked() {

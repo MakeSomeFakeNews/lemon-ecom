@@ -137,6 +137,7 @@ import { DOC_KINDS, batchDates, canReverse, formatQty, locationText, negativeCla
 import { materialColumns, printDocs } from '@/utils/print'
 import { printName } from '@/utils/printTemplates'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { price } from '@/utils/number'
 
@@ -228,12 +229,16 @@ function print() {
 }
 const loading = ref(false)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getDoc(props.kind, props.docId)
+    const res = await getDoc(props.kind, props.docId)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

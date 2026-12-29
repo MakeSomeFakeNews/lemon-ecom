@@ -90,6 +90,7 @@ import { useUserStore } from '@/store/user'
 import { money, price, qty } from '@/utils/number'
 import { demandList, demandText } from '../replenish/replenish'
 import { amountOf, canClose, canGenerate, canUnapprove, isDraft, progressOf } from './plan'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 采购计划详情子页：审核 / 反审核、生成采购订单、关闭、删除在本组件内完成（触发 changed）；编辑交给页面打开表单（edit 事件带单据）。
@@ -121,12 +122,16 @@ const loading = ref(false)
 const detail = ref()
 let currentId
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getPurchasePlan(id)
+    const res = await getPurchasePlan(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

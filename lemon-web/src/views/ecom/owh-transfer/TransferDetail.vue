@@ -62,6 +62,7 @@ import { OwhDiffSource, OwhTransferStatus } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import { qty } from '@/utils/number'
 import { canCancelTransfer, canReceiveTransfer, canSyncTransfer, transferFlow } from '../owh-outbound/owh'
+import { useLatest } from '@/composables/useLatest'
 
 /** 海外仓调拨单详情：调出 / 调入仓、调出服务商出库单、ERP 在途调拨单、调入海外仓入库单。open(id)、reload()；操作交给页面（事件带调拨单） */
 const emit = defineEmits(['edit', 'submit', 'sync', 'receive', 'cancel'])
@@ -79,12 +80,16 @@ const itemColumns = [
 ]
 const whText = (name, code) => (code ? `${name}（${code}）` : `${name || '-'}（${t('ecomOwh.tr.local')}）`)
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getOwhTransfer(id)
+    const res = await getOwhTransfer(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

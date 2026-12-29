@@ -199,6 +199,7 @@ import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useFormDrawer } from '@/composables/useFormDrawer'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { useI18n } from 'vue-i18n'
 
@@ -288,8 +289,12 @@ const itemColumns = [
 ]
 const detailOpen = ref(false)
 const detail = ref()
+const latestOpenDetail = useLatest()
 async function openDetail(id) {
-  detail.value = await getConsumable(id)
+  const isCurrent = latestOpenDetail.begin()
+  const res = await getConsumable(id)
+  if (!isCurrent()) return
+  detail.value = res
   detailOpen.value = true
 }
 async function confirm() {

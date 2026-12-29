@@ -65,6 +65,7 @@ import { addFreightRfq, freightRfqPrefill, getFreightRfq, updateFreightRfq } fro
 import { pageShipmentPlan } from '@/api/ecom/shipmentPlan'
 import { useDict } from '@/composables/useDict'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useLatest } from '@/composables/useLatest'
 
 /** 头程询价单表单（页式）：选头程货件 / 发货计划后带出目的仓、箱数、重量、体积、货物性质。ref 调用 openCreate(source?)、openEdit(record) */
 const emit = defineEmits(['success'])
@@ -73,12 +74,13 @@ const dict = useDict('ecom_cargo_nature')
 const FIELDS = ['shipFrom', 'destCountry', 'destWarehouse', 'destPostcode', 'boxCount', 'weight', 'volume', 'volumeDivisor', 'cargoNatures', 'cargoDesc', 'expectDays', 'readyDate', 'note', 'remark',
   'deadline', 'supplierIds']
 
+const emptyForm = () => ({
+  inboundId: undefined, inboundNo: undefined, planId: undefined, planNo: undefined, shipFrom: '', destCountry: undefined, destWarehouse: '', destPostcode: '', boxCount: undefined,
+  weight: undefined, volume: undefined, volumeDivisor: 6000, cargoNatures: ['GENERAL'], cargoDesc: '', expectDays: undefined, readyDate: undefined, note: '', remark: '',
+  deadline: dayjs().add(2, 'day').hour(18).minute(0).second(0).format('YYYY-MM-DD HH:mm:ss'), supplierIds: []
+})
 const drawer = useFormDrawer({
-  emptyForm: () => ({
-    inboundId: undefined, inboundNo: undefined, planId: undefined, planNo: undefined, shipFrom: '', destCountry: undefined, destWarehouse: '', destPostcode: '', boxCount: undefined,
-    weight: undefined, volume: undefined, volumeDivisor: 6000, cargoNatures: ['GENERAL'], cargoDesc: '', expectDays: undefined, readyDate: undefined, note: '', remark: '',
-    deadline: dayjs().add(2, 'day').hour(18).minute(0).second(0).format('YYYY-MM-DD HH:mm:ss'), supplierIds: []
-  }),
+  emptyForm,
   fetch: async (record) => {
     const d = await getFreightRfq(record.id)
     return { ...d, cargoNatures: d.cargoNature ? d.cargoNature.split(',') : [], supplierIds: d.suppliers.map((s) => s.supplierId) }
@@ -99,21 +101,41 @@ const rules = {
   supplierIds: [{ required: true, type: 'array', min: 1, message: t('common.rule.requiredSelect', { name: t('ecomRfq.rfq.suppliers') }) }]
 }
 
-/** 带出货件 / 计划的货物信息，没有的项目保留已填写的内容 */
+const latestFill = useLatest()
+/** 上一个来源带出的内容 { 字段: 带出值 }：换来源时清掉没有手工改过的，不能留在新来源上 */
+let filled = {}
+/** 带出货件 / 计划的货物信息，没有的项目保留手工填写的内容 */
 async function fill(source) {
+  const isCurrent = latestFill.begin()
   const p = await freightRfqPrefill(source)
+  if (!isCurrent()) return
   const f = form.value
-  for (const k of ['shipFrom', 'destCountry', 'destWarehouse', 'boxCount', 'weight', 'volume', 'cargoNatures', 'cargoDesc']) if (p[k] != null) f[k] = p[k]
+  const empty = emptyForm()
+  for (const k of ['shipFrom', 'destCountry', 'destWarehouse', 'boxCount', 'weight', 'volume', 'cargoNatures', 'cargoDesc']) {
+    if (p[k] != null) f[k] = p[k]
+    else if (k in filled && JSON.stringify(f[k]) === filled[k]) f[k] = empty[k]
+    else continue
+    filled[k] = JSON.stringify(f[k])
+  }
   if (source.inboundId) {
     f.inboundNo = p.sourceNo
     f.planId = undefined
   } else f.planNo = p.sourceNo
 }
+function resetFill() {
+  latestFill.cancel()
+  filled = {}
+}
 async function openCreate(source) {
+  resetFill()
   await drawer.openCreate(source || {})
   if (source) await fill(source)
 }
-defineExpose({ openCreate, openEdit: drawer.openEdit })
+function openEdit(record) {
+  resetFill()
+  return drawer.openEdit(record)
+}
+defineExpose({ openCreate, openEdit })
 </script>
 
 <style scoped>

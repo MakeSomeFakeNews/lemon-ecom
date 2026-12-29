@@ -28,6 +28,7 @@ import { listingsOfMaterial, unpairListings } from '@/api/ecom/pairing'
 import { useUserStore } from '@/store/user'
 import { ListingComposeType } from '@/constants/enums'
 import { qty } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 物料展开行：该物料对应的各店铺 / 平台的平台 SKU，可解除配对。
@@ -50,12 +51,16 @@ const columns = [
 const rows = ref([])
 const loading = ref(false)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    rows.value = ((await listingsOfMaterial(props.materialId)) || []).map((l, i) => ({ ...l, key: `${l.id}-${i}` }))
+    const res = ((await listingsOfMaterial(props.materialId)) || []).map((l, i) => ({ ...l, key: `${l.id}-${i}` }))
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 async function unpair(listingId) {

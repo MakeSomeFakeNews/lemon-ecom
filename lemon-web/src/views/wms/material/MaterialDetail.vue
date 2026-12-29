@@ -25,6 +25,7 @@ import MaterialImages from '@/components/wms/MaterialImages.vue'
 import { getMaterial } from '@/api/wms/material'
 import { formatQty } from '@/components/wms/wms'
 import { useUserStore } from '@/store/user'
+import { useLatest } from '@/composables/useLatest'
 
 /** 物料详情（子页）：图片、规格单位、分类、条码、安全库存。open(id) / reload()；edit(id) 编辑，images-changed 图片有变化 */
 const emit = defineEmits(['edit', 'images-changed'])
@@ -34,13 +35,17 @@ const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref()
 
+const latestOpen = useLatest()
 async function open(id) {
+  const isCurrent = latestOpen.begin()
   detailOpen.value = true
   detailLoading.value = true
   try {
-    detail.value = await getMaterial(id)
+    const res = await getMaterial(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
 }
 /** 打开着时重新加载（编辑保存后） */

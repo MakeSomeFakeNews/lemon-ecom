@@ -64,6 +64,7 @@ import LineItemsTable from '@/components/common/LineItemsTable.vue'
 import MaterialSelect from '@/components/wms/MaterialSelect.vue'
 import { customerPrices, importCustomerPrices, saveCustomerPrices } from '@/api/scm/pricing'
 import { useLineItems } from '@/composables/useLineItems'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { price } from '@/utils/number'
 
@@ -103,12 +104,15 @@ const importRows = (data) =>
 const exportRows = () =>
   exportCustomerPriceRows({ customerId: customer.value.id }, t('pricing.customerPrice.exportOneName', { name: customer.value.name }))
 
+const latestReload = useLatest()
 async function reload() {
+  const isCurrent = latestReload.begin()
   form.value = { items: [] }
   loaded.value = false
   loading.value = true
   try {
     const list = await customerPrices(customer.value.id)
+    if (!isCurrent()) return
     form.value.items = list.map((p) => lines.withKey({
       ...p,
       materialLabel: `${p.materialCode} ${p.materialName}`,
@@ -117,7 +121,7 @@ async function reload() {
     }))
     loaded.value = true
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

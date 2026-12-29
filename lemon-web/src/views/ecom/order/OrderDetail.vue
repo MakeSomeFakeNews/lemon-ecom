@@ -211,6 +211,7 @@ import {
   isOverdue,
   showBatchResult
 } from './order'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 平台订单详情子页：订单信息（含挂起原因、命中规则、计划发货）、金额（原币 + 本位币、平台费用、成本与利润）、商品明细（映射物料、已分配包裹的件数）、
@@ -260,12 +261,16 @@ const shownRate = computed(() => {
 })
 const totalQty = computed(() => (detail.value?.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0))
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getEcomOrder(id)
+    const res = await getEcomOrder(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

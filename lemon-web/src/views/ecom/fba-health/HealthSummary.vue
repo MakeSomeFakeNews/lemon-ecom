@@ -78,6 +78,7 @@ import { money, nz, symMoney } from '@/utils/number'
 import { FbaHealthAdvice } from '@/constants/enums'
 import { t } from '@/locales'
 import { n0, useCan } from './fba'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 库存健康汇总：可售、超龄（181 天以上）、冗余、预估仓储费（本位币）四张卡，库龄分布柱图与处理建议。
@@ -133,12 +134,16 @@ const ageOption = computed(() => ({
   ]
 }))
 
+const latestLoad = useLatest()
 async function load(params) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    data.value = (await fbaHealthSummary(params)) || {}
+    const res = (await fbaHealthSummary(params)) || {}
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

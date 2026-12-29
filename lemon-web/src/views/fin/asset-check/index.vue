@@ -208,6 +208,7 @@ import { today } from '@/components/wms/wms'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { useI18n } from 'vue-i18n'
 
@@ -292,8 +293,12 @@ const finishTip = computed(() => {
   if (!d) return ''
   return d.lossCount ? t('fin.assetCheck.finishLossTip', { n: d.lossCount }) : t('fin.assetCheck.finishTip')
 })
+const latestOpenDetail = useLatest()
 async function openDetail(id) {
-  detail.value = await getAssetCheck(id)
+  const isCurrent = latestOpenDetail.begin()
+  const res = await getAssetCheck(id)
+  if (!isCurrent()) return
+  detail.value = res
   detailOpen.value = true
 }
 async function refresh() {

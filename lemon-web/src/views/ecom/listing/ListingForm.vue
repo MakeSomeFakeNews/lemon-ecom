@@ -202,9 +202,12 @@ const drawer = useFormDrawer({
 })
 const { formRef, form } = drawer
 
-/** 选择店铺后币种默认为店铺币种 */
+/** 店铺带出的币种 */
+let storeCurrency
+/** 选择店铺后币种默认为店铺币种；换店铺时没有改过的跟着更换 */
 function onStoreSelect(store) {
-  if (!form.value.currency && store.currency) form.value.currency = store.currency
+  if (store.currency && (!form.value.currency || form.value.currency === storeCurrency)) form.value.currency = store.currency
+  storeCurrency = store.currency
 }
 
 defineExpose({ openCreate: drawer.openCreate, openEdit: drawer.openEdit })

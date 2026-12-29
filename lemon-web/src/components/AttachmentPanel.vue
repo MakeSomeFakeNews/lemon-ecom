@@ -44,6 +44,7 @@ import { DeleteOutlined, DownloadOutlined, PaperClipOutlined, UploadOutlined } f
 import { deleteAttachment, downloadAttachment, listAttachment, uploadAttachment } from '@/api/system/attachment'
 import { useConfigStore } from '@/store/config'
 import { saveBlob } from '@/utils/excel'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 单据附件：bizType 为后端 AttachmentType.code（如 scm_purchase），editable 控制上传、删除
@@ -60,16 +61,21 @@ const list = ref([])
 const loading = ref(false)
 const uploading = ref(0)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!props.bizId) {
     list.value = []
     return
   }
   loading.value = true
   try {
-    list.value = await listAttachment(props.bizType, props.bizId)
+    const res = await listAttachment(props.bizType, props.bizId)
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(() => [props.bizType, props.bizId], load, { immediate: true })

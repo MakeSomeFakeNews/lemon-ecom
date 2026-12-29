@@ -153,6 +153,7 @@ import {
 } from '@ant-design/icons-vue'
 import DictTag from '@/components/DictTag.vue'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import AttachmentPanel from '@/components/AttachmentPanel.vue'
 import ChangeLogPanel from '@/components/ChangeLogPanel.vue'
@@ -279,17 +280,22 @@ async function saveSalesman() {
   load()
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getOrder(props.kind, props.orderId)
+    const res = await getOrder(props.kind, props.orderId)
+    if (!isCurrent()) return
+    detail.value = res
     await Promise.all(
       conf.value.trades.map(async (t) => {
         trades[t] = can(`${t}:list`) ? (await pageTrade(t, { orderId: props.orderId, current: 1, size: 100 })).records : []
       })
     )
+    if (!isCurrent()) return
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

@@ -53,6 +53,7 @@ import IdentityUserSelect from '@/components/common/IdentityUserSelect.vue'
 import { useStores } from '@/components/ecom/StoreSelect.vue'
 import { saveUserStores, userStores } from '@/api/ecom/oper'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict, optionsWithCurrent } from '@/utils/dict'
 
 /** 按用户：查看用户负责与被授权的店铺，勾选店铺批量授权（取消勾选的收回，只处理当前用户能看到的店铺） */
@@ -65,16 +66,21 @@ const platformLabel = (p) => findDict(dict.ecom_platform, p)?.label || p
 const userId = ref()
 const info = ref()
 const loading = ref(false)
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!userId.value) {
     info.value = undefined
     return
   }
   loading.value = true
   try {
-    info.value = await userStores(userId.value)
+    const res = await userStores(userId.value)
+    if (!isCurrent()) return
+    info.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(userId, load)

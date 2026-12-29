@@ -91,6 +91,7 @@ import EChart from '@/components/charts/EChart.vue'
 import { percent } from '@/components/charts/charts'
 import { fixForecastMethod, getForecast } from '@/api/ecom/analytics'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { nz, qty } from '@/utils/number'
 import { t } from '@/locales'
@@ -130,12 +131,16 @@ const methodColumns = [
   { title: t('common.action.operation'), key: 'action', width: 110, align: 'right' }
 ]
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getForecast(listingId.value)
+    const res = await getForecast(listingId.value)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

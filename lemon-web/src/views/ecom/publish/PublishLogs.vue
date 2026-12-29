@@ -20,6 +20,7 @@
 import { ref } from 'vue'
 import DictTag from '@/components/DictTag.vue'
 import { publishLogs } from '@/api/ecom/publish'
+import { useLatest } from '@/composables/useLatest'
 
 /** 刊登日志：提交、发布、查询异步结果、下架，失败时显示平台返回的错误。open(record) */
 const visible = ref(false)
@@ -27,14 +28,18 @@ const loading = ref(false)
 const logs = ref([])
 const name = ref('')
 
+const latestOpen = useLatest()
 async function open(record) {
+  const isCurrent = latestOpen.begin()
   visible.value = true
   name.value = `${record.storeName} · ${record.title}`
   loading.value = true
   try {
-    logs.value = (await publishLogs(record.id)) || []
+    const res = (await publishLogs(record.id)) || []
+    if (!isCurrent()) return
+    logs.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

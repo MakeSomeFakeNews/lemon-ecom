@@ -56,6 +56,7 @@ import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { addForecastEvent, deleteForecastEvent, listForecastEvents, updateForecastEvent } from '@/api/ecom/analytics'
 import { useAction } from '@/composables/useAction'
 import { useFormDrawer } from '@/composables/useFormDrawer'
+import { useLatest } from '@/composables/useLatest'
 import { qty } from '@/utils/number'
 import { t } from '@/locales'
 
@@ -78,12 +79,16 @@ const columns = [
   { title: t('common.action.operation'), key: 'action', width: 100, align: 'right' }
 ]
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    rows.value = await listForecastEvents({ storeId: storeId.value || undefined, from: upcoming.value ? dayjs().format('YYYY-MM-DD') : undefined })
+    const res = await listForecastEvents({ storeId: storeId.value || undefined, from: upcoming.value ? dayjs().format('YYYY-MM-DD') : undefined })
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

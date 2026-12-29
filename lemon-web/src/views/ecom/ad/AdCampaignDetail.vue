@@ -98,6 +98,7 @@ import { adsHierarchy, changeAdStatus, changeBid, deleteGroup, deleteTargets, pa
 import { useAction } from '@/composables/useAction'
 import { sumWidth } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { EcomAdLevel, EcomAdStatus, EcomAdTargetType, EcomAdType } from '@/constants/enums'
 import { findDict } from '@/utils/dict'
 import { useUserStore } from '@/store/user'
@@ -171,18 +172,24 @@ function close() {
   if (changed) emit('changed')
 }
 
+const latestLoadGroups = useLatest()
 async function loadGroups() {
+  const isCurrent = latestLoadGroups.begin()
   loadingGroups.value = true
   try {
     const res = await adsHierarchy({ ...props.params, level: EcomAdLevel.AD_GROUP, campaignId: campaign.value.id })
+    if (!isCurrent()) return
     groups.value = res?.rows || []
     if (group.value) group.value = groups.value.find((g) => g.id === group.value.id) || null
   } finally {
-    loadingGroups.value = false
+    if (isCurrent()) loadingGroups.value = false
   }
 }
 
+const latestLoadTargets = useLatest()
 async function loadTargets() {
+  const isCurrent = latestLoadTargets.begin()
+  loadingTargets.value = false
   if (!group.value) return
   loadingTargets.value = true
   try {
@@ -190,10 +197,11 @@ async function loadTargets() {
       adsHierarchy({ ...props.params, level: EcomAdLevel.TARGET, adGroupId: group.value.id }),
       pageTargets({ current: 1, size: 200, adGroupId: group.value.id, targetType: EcomAdTargetType.NEGATIVE })
     ])
+    if (!isCurrent()) return
     targets.value = res?.rows || []
     negatives.value = neg?.records || []
   } finally {
-    loadingTargets.value = false
+    if (isCurrent()) loadingTargets.value = false
   }
 }
 

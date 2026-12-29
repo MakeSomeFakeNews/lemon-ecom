@@ -105,6 +105,7 @@ import TrackTimeline from './TrackTimeline.vue'
 import { getPackageTracks, pullPackageTracks } from '@/api/ecom/orderEnhance'
 import { useUserStore } from '@/store/user'
 import { EcomTrackStatus } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 包裹轨迹详情（子页）：顶部包裹号 + 轨迹状态 / 预警，左侧轨迹时间线，右侧包裹、订单、收件信息。
@@ -130,15 +131,19 @@ const titleText = computed(() => (row.value ? t('ecomOrder.pkg.detailTitle', { n
 const days = computed(() => (pkg.value?.shipTime ? dayjs(pkg.value.trackDeliveredTime || undefined).diff(dayjs(pkg.value.shipTime), 'day') : '-'))
 const short = (v) => (v ? String(v).slice(0, 16) : '-')
 
+const latestShow = useLatest()
 async function show(record) {
+  const isCurrent = latestShow.begin()
   row.value = record
   data.value = undefined
   open.value = true
   loading.value = true
   try {
-    data.value = await getPackageTracks(record.id)
+    const res = await getPackageTracks(record.id)
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

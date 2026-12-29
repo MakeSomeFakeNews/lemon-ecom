@@ -113,6 +113,7 @@ import EChart from '@/components/charts/EChart.vue'
 import { cancelPromotion, confirmPromotion, deletePromotion, getPromotion, promotionEffect, pushPromotion } from '@/api/ecom/oper'
 import { useAction } from '@/composables/useAction'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { findDict } from '@/utils/dict'
 import { money, qty } from '@/utils/number'
@@ -190,13 +191,19 @@ const dailyOption = computed(() => {
   }
 })
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getPromotion(id)
-    effect.value = isDraft(detail.value) ? null : await promotionEffect(id)
+    const res = await getPromotion(id)
+    if (!isCurrent()) return
+    detail.value = res
+    const res2 = isDraft(detail.value) ? null : await promotionEffect(id)
+    if (!isCurrent()) return
+    effect.value = res2
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

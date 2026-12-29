@@ -64,6 +64,7 @@ import { OwhDiffSource } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import { qty } from '@/utils/number'
 import { canSyncReturn, isReturnDraft, isReturnPushed, returnFlow, useOwhCaps } from '../owh-outbound/owh'
+import { useLatest } from '@/composables/useLatest'
 
 /** 海外仓退件单详情：ERP 退货单、服务商单号、退件运单、质检结果（良品 / 不良品）与不良品处理单。open(id)、reload() */
 const emit = defineEmits(['push', 'sync', 'cancel', 'void'])
@@ -85,12 +86,16 @@ const itemColumns = [
   { title: t('ecomOwh.ret.badQty'), key: 'badQty', width: 90, align: 'right' }
 ]
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getOwhReturn(id)
+    const res = await getOwhReturn(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

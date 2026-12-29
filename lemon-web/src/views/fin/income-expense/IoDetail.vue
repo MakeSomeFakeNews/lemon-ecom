@@ -66,6 +66,7 @@ import SourceDocLink from '@/components/common/SourceDocLink.vue'
 import { deleteIo, getIo } from '@/api/fin'
 import { formatMoney } from '@/components/fin/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { FundDirection, IoStatus, VoucherStatus } from '@/constants/enums'
 import { useIoActions } from './useIoActions'
 import { symMoney } from '@/utils/number'
@@ -85,8 +86,12 @@ const columns = [
 const open = ref(false)
 const detail = ref()
 const voucherOpen = ref(false)
+const latestShow = useLatest()
 async function show(id) {
-  detail.value = await getIo(id)
+  const isCurrent = latestShow.begin()
+  const res = await getIo(id)
+  if (!isCurrent()) return
+  detail.value = res
   open.value = true
 }
 const reload = () => {

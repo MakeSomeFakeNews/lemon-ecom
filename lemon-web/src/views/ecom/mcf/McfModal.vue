@@ -69,6 +69,7 @@ import { createMcf, getMcf, mcfStores, planMcf, previewMcf } from '@/api/ecom/mc
 import { McfStatus } from '@/constants/enums'
 import { money, qty, symMoney } from '@/utils/number'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 提交多渠道配送：open({ packageId } 或 { orderId })。选店铺 → 核对 SKU → 预览各时效费用 → 选择并二次确认后提交（产生真实费用），完成后触发 done
@@ -100,13 +101,21 @@ const skuOptions = (line) =>
     label: t('ecomMcf.create.skuOption', { sku: o.sellerSku, pack: qty(o.packQty || 1), stock: o.fulfillableQty == null ? '-' : qty(o.fulfillableQty) })
   }))
 
+const latestOpen = useLatest()
+const latestPlan = useLatest()
+const latestPreview = useLatest()
 async function open(source) {
+  const isCurrent = latestOpen.begin()
+  latestPlan.cancel()
+  planning.value = false
   target.value = source
   form.value = { amzStoreId: undefined, skus: {}, blankBox: false, blockAmzl: false, comment: '', remark: '' }
   plan.value = null
   clearPreview()
   visible.value = true
-  stores.value = ((await mcfStores()) || []).map((s) => ({ value: s.id, label: `${s.name} (${s.marketplace})` }))
+  const res = ((await mcfStores()) || []).map((s) => ({ value: s.id, label: `${s.name} (${s.marketplace})` }))
+  if (!isCurrent()) return
+  stores.value = res
   if (stores.value.length === 1) {
     form.value.amzStoreId = stores.value[0].value
     onStore()
@@ -118,6 +127,8 @@ const source = () => {
   return { ...target.value, amzStoreId, skus, blankBox, blockAmzl }
 }
 function clearPreview() {
+  latestPreview.cancel()
+  previewing.value = false
   options.value = []
   speed.value = undefined
 }
@@ -130,24 +141,31 @@ function chooseSku(line, sku) {
   loadPlan()
 }
 async function loadPlan() {
+  const isCurrent = latestPlan.begin()
   clearPreview()
   planning.value = true
   try {
-    plan.value = await planMcf(source())
+    const res = await planMcf(source())
+    if (!isCurrent()) return
+    plan.value = res
   } catch {
+    if (!isCurrent()) return
     plan.value = null // 原因已由请求拦截器提示
   } finally {
-    planning.value = false
+    if (isCurrent()) planning.value = false
   }
 }
 async function preview() {
+  clearPreview()
+  const isCurrent = latestPreview.begin()
   previewing.value = true
   try {
-    clearPreview()
-    options.value = (await previewMcf(source())) || []
+    const res = (await previewMcf(source())) || []
+    if (!isCurrent()) return
+    options.value = res
     speed.value = options.value.find((o) => o.fulfillable && o.fee != null)?.speed
   } finally {
-    previewing.value = false
+    if (isCurrent()) previewing.value = false
   }
 }
 

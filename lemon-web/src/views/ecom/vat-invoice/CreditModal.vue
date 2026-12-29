@@ -26,6 +26,7 @@ import { EcomPlatform } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import { money, round2 } from '@/utils/number'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /** 开贷项发票：open(发票)，@success 后刷新列表 */
 const emit = defineEmits(['success'])
@@ -39,13 +40,16 @@ const returns = ref([])
 const rest = computed(() => (invoice.value ? round2(Number(invoice.value.grossAmount) - Number(invoice.value.creditedAmount || 0)) : 0))
 const rules = { amount: [{ required: true, message: t('common.rule.required', { name: t('ecomVat.common.gross') }) }] }
 
+const latestOpen = useLatest()
 async function open(record) {
+  const isCurrent = latestOpen.begin()
   invoice.value = record
   form.value = { returnId: undefined, amount: undefined, reason: undefined, transactionId: undefined }
   returns.value = []
   visible.value = true
   if (userStore.hasPerm('ecom:return:list')) {
     const res = await pageEcomReturn({ current: 1, size: 20, storeId: record.storeId, keyword: record.platformOrderNo })
+    if (!isCurrent()) return
     returns.value = (res?.records || []).filter((r) => r.orderId === record.orderId).map((r) => ({ value: r.id, label: `${r.docNo} · ${r.currency} ${money(r.refundAmount)}`, amount: r.refundAmount }))
   }
 }

@@ -109,6 +109,7 @@ import { baseMoney } from '../order/order'
 import { canCancel, canDelete, canEditCosts, canReceive, isDraft, totalCost, unitLandedOf } from './inbound'
 import InboundBoxes from './InboundBoxes.vue'
 import InboundProgress from './InboundProgress.vue'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 头程货件详情子页：提交发运、取消、删除在本组件内完成（触发 changed）；编辑、补录费用、签收交给页面打开表单 / 日期弹窗（事件带单据）。
@@ -144,12 +145,16 @@ const unitLanded = computed(() => {
   return saved ? Number(saved.unitLanded) : unitLandedOf(d, d.totalQty)
 })
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getEcomInbound(id)
+    const res = await getEcomInbound(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

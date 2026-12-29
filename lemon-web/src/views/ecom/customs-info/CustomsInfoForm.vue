@@ -185,9 +185,11 @@ const destRules = [
 
 /** 选物料：带出单位作为报关单位 */
 function onMaterial(m) {
+  // 报关单位是原物料带出的（没有改过）时跟着更换
+  const auto = !form.value.customsUnit || form.value.customsUnit === form.value.materialUnit
   form.value.materialLabel = m.label
   form.value.materialUnit = m.unit
-  if (!form.value.customsUnit) form.value.customsUnit = m.unit || ''
+  if (auto) form.value.customsUnit = m.unit || ''
 }
 defineExpose({ openCreate: drawer.openCreate, openEdit: drawer.openEdit })
 </script>

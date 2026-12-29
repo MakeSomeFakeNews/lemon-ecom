@@ -90,6 +90,7 @@ import { useI18n } from 'vue-i18n'
 import { QuestionCircleOutlined, RobotOutlined } from '@ant-design/icons-vue'
 import { generateListingCopy, listingKeywords } from '@/api/ecom/assistant'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import CompliancePanel from './CompliancePanel.vue'
 import HighlightText from './HighlightText.vue'
@@ -137,18 +138,22 @@ function onPick(keys) {
 }
 const syncKeywords = () => (opts.keywords = [...new Set([...picked.value, ...custom.value.map((s) => s.trim()).filter(Boolean)])].slice(0, 30))
 
+const latestLoadKeywords = useLatest()
 async function loadKeywords() {
+  const isCurrent = latestLoadKeywords.begin()
+  kwLoading.value = false
   if (!props.itemId) return
   kwLoading.value = true
   try {
     const r = await listingKeywords({ itemId: props.itemId, sameCategory: sameCategory.value })
+    if (!isCurrent()) return
     keywords.value = r?.rows || []
     sameCategory.value = !!r?.sameCategory
     // 默认勾选出单最多的前 5 个
     if (!picked.value.length) picked.value = keywords.value.slice(0, 5).map((k) => k.searchTerm)
     syncKeywords()
   } finally {
-    kwLoading.value = false
+    if (isCurrent()) kwLoading.value = false
   }
 }
 

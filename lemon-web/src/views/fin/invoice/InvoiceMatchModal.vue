@@ -69,7 +69,7 @@ async function open(record) {
   resetBills()
   visible.value = true
   const left = unmatchedAmount(record)
-  await fetchBills(() => invoiceOpenBills(record.kind, record.partnerId))
+  if (!(await fetchBills(() => invoiceOpenBills(record.kind, record.partnerId)))) return
   // 金额相等的单据默认勾选
   const exact = bills.value.find((b) => billRemaining(b) === left)
   if (exact) checkedBills.value = [exact.id]

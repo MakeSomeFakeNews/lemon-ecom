@@ -35,6 +35,7 @@ import { Modal } from 'ant-design-vue'
 import DictTag from '@/components/DictTag.vue'
 import { previewRepriceRule, runRepriceRule } from '@/api/ecom/publish'
 import { price } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /** 规则预览（只计算，不拉取竞品价格、不保存）与立即执行的结果。preview(rule) / run(rule)，执行后 done */
 const emit = defineEmits(['done'])
@@ -51,15 +52,19 @@ const columns = [
   { title: t('common.field.status'), key: 'status', width: 160 }
 ]
 
+const latestShow = useLatest()
 async function show(rule, fn, key) {
+  const isCurrent = latestShow.begin()
   visible.value = true
   title.value = t(key, { name: rule.name })
   result.value = null
   loading.value = true
   try {
-    result.value = await fn(rule.id)
+    const res = await fn(rule.id)
+    if (!isCurrent()) return
+    result.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 const preview = (rule) => show(rule, previewRepriceRule, 'ecomPublish.repricer.previewTitle')

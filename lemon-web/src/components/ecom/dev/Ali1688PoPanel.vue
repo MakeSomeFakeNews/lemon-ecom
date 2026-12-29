@@ -45,6 +45,7 @@ import { ali1688OrdersByPo, syncAli1688Orders } from '@/api/ecom/dev'
 import { Ali1688OrderStatus, OrderStatus } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import { money, symMoney } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 采购订单详情中的「1688 采购」页签：本订单生成的 1688 采购单（状态、实付含运费、物流），一键下单到 1688（已审核 / 部分入库的订单）、同步
@@ -73,13 +74,18 @@ const columns = [
   { title: t('ecomDev.order.syncTime'), dataIndex: 'syncTime', width: 160 }
 ]
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!props.orderId) return
   loading.value = true
   try {
-    list.value = await ali1688OrdersByPo(props.orderId)
+    const res = await ali1688OrdersByPo(props.orderId)
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 async function sync() {

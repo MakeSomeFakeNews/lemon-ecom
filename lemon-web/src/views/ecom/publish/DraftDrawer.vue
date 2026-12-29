@@ -103,6 +103,7 @@ import { PublishBarcodeType } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import ImagesEditor from './ImagesEditor.vue'
 import { EDITABLE } from './publish'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 刊登草稿（子页）：来源物料、各店铺的刊登记录（可继续增加店铺），以及主内容（标题、五点、描述、图片、品牌、条码）——
@@ -136,13 +137,16 @@ const storeOptions = computed(() => {
   return stores.value.filter((s) => !used.has(s.id)).map((s) => ({ value: s.id, label: s.name }))
 })
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const d = await getPublishDraft(id)
+    if (!isCurrent()) return
     draft.value = { ...d, bullets: d.bullets || [], images: d.images || [], upcExempt: d.upcExempt || 0 }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function openDrawer(id) {

@@ -78,6 +78,7 @@ import TableToolbar from '@/components/TableToolbar.vue'
 import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { auditClaims, feeAudit } from '@/api/ecom/fba'
 import { useColumns } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import { useTable } from '@/composables/useTable'
 import { money, symMoney, qty } from '@/utils/number'
 import { EcomPlatform } from '@/constants/enums'
@@ -115,10 +116,12 @@ const query = reactive({ storeId: undefined, range: undefined, overOnly: false }
 const result = ref({})
 
 /** 核查结果一次返回，前端分页 */
+const latestAudit = useLatest()
 async function fetcher({ current, size: pageSize }) {
   const q = { storeId: query.storeId || undefined, beginDate: query.range?.[0], endDate: query.range?.[1], overOnly: query.overOnly || undefined }
+  const isCurrent = latestAudit.begin()
   const res = (await feeAudit(q)) || { rows: [] }
-  result.value = res
+  if (isCurrent()) result.value = res
   const rows = res.rows || []
   return { records: rows.slice((current - 1) * pageSize, current * pageSize), total: rows.length }
 }

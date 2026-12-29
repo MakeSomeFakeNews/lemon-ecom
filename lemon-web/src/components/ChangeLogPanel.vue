@@ -24,6 +24,7 @@ import { ref, watch } from 'vue'
 import { ArrowRightOutlined } from '@ant-design/icons-vue'
 import { pageChangeLog } from '@/api/system/changeLog'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 字段变更历史：bizType 为后端 RecordType.code（如 wms_material）
@@ -45,7 +46,10 @@ const current = ref(1)
 const size = 20
 const total = ref(0)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!props.bizId) {
     list.value = []
     return
@@ -53,10 +57,11 @@ async function load() {
   loading.value = true
   try {
     const res = await pageChangeLog({ bizType: props.bizType, bizId: props.bizId, current: current.value, size })
+    if (!isCurrent()) return
     list.value = res.records
     total.value = res.total
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(

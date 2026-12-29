@@ -42,6 +42,7 @@ import dayjs from 'dayjs'
 import { ClockCircleOutlined } from '@ant-design/icons-vue'
 import DictTag from '@/components/DictTag.vue'
 import { pageCsThread } from '@/api/ecom/cs'
+import { useLatest } from '@/composables/useLatest'
 import { CsThreadStatus } from '@/constants/enums'
 
 /**
@@ -62,19 +63,23 @@ const total = ref(0)
 const loading = ref(false)
 let current = 1
 
+const latestFetch = useLatest()
+/** 等待期间换了条件或重新加载时返回 null，结果作废 */
 async function fetch(page, size) {
+  const isCurrent = latestFetch.begin()
   loading.value = true
   try {
     const res = await pageCsThread({ ...props.query, current: page, size })
-    return res
+    return isCurrent() ? res : null
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
 async function reload(keep = false) {
   const size = keep ? Math.min(Math.max(list.value.length, PAGE), 300) : PAGE
   const res = await fetch(1, size)
+  if (!res) return
   list.value = res.records || []
   total.value = res.total || 0
   current = Math.ceil(list.value.length / PAGE) || 1
@@ -82,7 +87,9 @@ async function reload(keep = false) {
 }
 
 async function loadMore() {
+  if (loading.value) return
   const res = await fetch(current + 1, PAGE)
+  if (!res) return
   current++
   const ids = new Set(list.value.map((t) => t.id))
   list.value.push(...(res.records || []).filter((t) => !ids.has(t.id)))

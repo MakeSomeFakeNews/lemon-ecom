@@ -58,13 +58,18 @@ const templateOptions = (p) => templates.value.filter((x) => x.platform === p).m
 const priceOptions = computed(() => priceTemplates.value.map((x) => ({ value: x.id, label: x.name })))
 
 async function open(defaults = {}) {
+  autoTitle = ''
   form.value = { materialId: undefined, title: '', storeIds: [], templateIds: {}, priceTemplateId: undefined, ...defaults }
   visible.value = true
   ;[templates.value, priceTemplates.value] = await Promise.all([publishTemplateOptions(), priceTemplateOptions()])
 }
 
+/** 由物料名称带出的标题：换物料时没有改过的跟着更换 */
+let autoTitle = ''
 function onMaterial(m) {
-  if (!form.value.title && m?.name) form.value.title = m.name
+  if (form.value.title && form.value.title !== autoTitle) return
+  autoTitle = m?.name || ''
+  form.value.title = autoTitle
 }
 
 async function submit() {

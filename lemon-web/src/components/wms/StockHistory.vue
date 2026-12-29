@@ -77,6 +77,7 @@ import { stockHistory } from '@/api/wms/stock'
 import { formatQty } from './wms'
 import { money, price } from '@/utils/number'
 import { StockBizType } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 经营历史：物料的期初余额与每条库存流水（业务单价、成本价、入库 / 出库数量、结余数量与金额、往来单位），
@@ -128,17 +129,21 @@ const rows = computed(() => {
   return [opening, ...d.rows.map((r) => ({ ...r, key: r.id, qty: Number(r.qty), costAmount: r.costAmount == null ? null : Number(r.costAmount) }))]
 })
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    data.value = await stockHistory({
+    const res = await stockHistory({
       materialId: material.value.materialId,
       warehouseId: query.warehouseId || undefined,
       beginDate: query.range?.[0],
       endDate: query.range?.[1]
     })
+    if (!isCurrent()) return
+    data.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

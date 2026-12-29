@@ -103,6 +103,7 @@ import DictTag from '@/components/DictTag.vue'
 import { accountOptions } from '@/api/fin'
 import { cached } from '@/utils/cache'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { useUserStore } from '@/store/user'
 import { round2, symMoney } from '@/utils/number'
@@ -215,19 +216,26 @@ function print() {
 }
 const loading = ref(false)
 
+const latestLoad = useLatest()
 watch(
   () => props.open && props.docId,
   async (v) => {
+    const isCurrent = latestLoad.begin()
+    loading.value = false
     detail.value = undefined
     if (!v) return
     loading.value = true
     try {
-      detail.value = await getTrade(props.kind, props.docId)
+      const res = await getTrade(props.kind, props.docId)
+      if (!isCurrent()) return
+      detail.value = res
       if (detail.value.freightAccountId && !accounts.value.length) {
-        accounts.value = await cached('accounts-leaf', accountOptions)
+        const res2 = await cached('accounts-leaf', accountOptions)
+        if (!isCurrent()) return
+        accounts.value = res2
       }
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 )

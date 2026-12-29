@@ -81,6 +81,7 @@ import { ali1688PayUrl, cancelAli1688Order, getAli1688Order, syncAli1688Order } 
 import { Ali1688OrderStatus } from '@/constants/enums'
 import { useUserStore } from '@/store/user'
 import { money, price, qty, symMoney } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /** 1688 采购单详情：金额（货款、运费、实付）、明细、物流轨迹；同步、付款（打开 1688 收银台）、取消。ref 调用 open(id) */
 const emit = defineEmits(['changed'])
@@ -106,14 +107,17 @@ const itemColumns = [
   { title: t('ecomDev.order.amount'), key: 'amount', width: 100, align: 'right' }
 ]
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const d = await getAli1688Order(id)
+    if (!isCurrent()) return
     order.value = d.order
     trace.value = d.trace || []
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

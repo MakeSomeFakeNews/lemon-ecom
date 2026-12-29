@@ -110,6 +110,7 @@ import { ackAli1688Offer, ali1688PriceLogs, deleteAli1688Offer, pageAli1688Offer
 import { useAction } from '@/composables/useAction'
 import { useColumns } from '@/composables/useColumns'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { price } from '@/utils/number'
 
 /**
@@ -166,8 +167,12 @@ const logColumns = [
   { title: t('ecomDev.offer.newPrice'), dataIndex: 'newPrice', align: 'right' },
   { title: t('ecomDev.offer.changeRate'), key: 'changeRate', align: 'right' }
 ]
+const latestShowLogs = useLatest()
 async function showLogs(r) {
-  logs.value = await ali1688PriceLogs(r.id)
+  const isCurrent = latestShowLogs.begin()
+  const res = await ali1688PriceLogs(r.id)
+  if (!isCurrent()) return
+  logs.value = res
   logOpen.value = true
 }
 

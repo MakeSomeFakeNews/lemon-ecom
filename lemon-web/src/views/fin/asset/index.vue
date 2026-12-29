@@ -289,6 +289,7 @@ import { useRouteOpen } from '@/composables/useRouteOpen'
 
 import { AssetMoveType, AssetStatus } from '@/constants/enums'
 import { useColumns } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn, subTextWidth } from '@/components/common/tableActions'
 import TableToolbar from '@/components/TableToolbar.vue'
@@ -434,9 +435,13 @@ const historyColumns = [
 const historyOpen = ref(false)
 const historyTarget = ref()
 const history = ref([])
+const latestOpenHistory = useLatest()
 async function openHistory(record) {
+  const isCurrent = latestOpenHistory.begin()
   historyTarget.value = record
-  history.value = await assetMoves(record.id)
+  const res = await assetMoves(record.id)
+  if (!isCurrent()) return
+  history.value = res
   historyOpen.value = true
 }
 const arrow = (from, to) => (from === to ? from || '-' : `${from || '-'} → ${to || '-'}`)

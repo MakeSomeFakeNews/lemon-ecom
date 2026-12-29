@@ -81,6 +81,7 @@ import GenerateModal from './GenerateModal.vue'
 import { cancelShipmentPlan, confirmShipmentPlan, deleteShipmentPlan, getShipmentPlan, unconfirmShipmentPlan } from '@/api/ecom/shipmentPlan'
 import { useAction } from '@/composables/useAction'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { qty } from '@/utils/number'
 import { ShipmentPlanStatus } from '@/constants/enums'
@@ -134,12 +135,16 @@ const detail = ref()
 const generateRef = ref()
 let currentId
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getShipmentPlan(id)
+    const res = await getShipmentPlan(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 function show(id) {

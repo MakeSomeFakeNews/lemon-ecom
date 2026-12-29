@@ -73,6 +73,7 @@ import { EcomReturnStatus, ReturnType } from '@/constants/enums'
 import { qty } from '@/utils/number'
 import { fcMoney } from '../order/order'
 import { canClose, canDelete, canReceive, canRefund } from './return'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 退货退款详情子页：登记退款、关闭、删除在本组件内完成（触发 changed）；退货入库需要选择日期，交给页面（事件 receive 带单据）。
@@ -115,12 +116,16 @@ const loading = ref(false)
 const detail = ref()
 let currentId
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getEcomReturn(id)
+    const res = await getEcomReturn(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

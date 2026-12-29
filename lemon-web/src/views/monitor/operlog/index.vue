@@ -156,6 +156,7 @@ import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { prettyJson } from '@/utils/format'
 
@@ -215,14 +216,18 @@ const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 
+const latestOpenDetail = useLatest()
 async function openDetail(record) {
+  const isCurrent = latestOpenDetail.begin()
   detail.value = record
   detailOpen.value = true
   detailLoading.value = true
   try {
-    detail.value = await getOperLog(record.id)
+    const res = await getOperLog(record.id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    detailLoading.value = false
+    if (isCurrent()) detailLoading.value = false
   }
 }
 </script>

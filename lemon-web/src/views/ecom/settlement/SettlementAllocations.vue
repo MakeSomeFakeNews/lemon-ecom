@@ -46,6 +46,7 @@ import { applyPageChange, localPagination } from '@/components/ecom/ecomReport'
 import { allocateSettlement, settlementAllocations } from '@/api/ecom/settlement'
 import { sumWidth } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { findDict } from '@/utils/dict'
 import { money, nz, qty } from '@/utils/number'
@@ -79,13 +80,17 @@ const loading = ref(false)
 const saving = ref(false)
 const method = ref()
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    rows.value = (await settlementAllocations(props.settlement.id)) || []
+    const res = (await settlementAllocations(props.settlement.id)) || []
+    if (!isCurrent()) return
+    rows.value = res
     pagination.current = 1
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

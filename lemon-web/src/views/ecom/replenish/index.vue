@@ -113,6 +113,7 @@ import SearchForm from '@/components/SearchForm.vue'
 import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { purchaseSuggestions, replenishRows, shipmentPlanFromReplenish } from '@/api/ecom/replenish'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { findDict, toOptions } from '@/utils/dict'
 import { num } from '@/utils/number'
@@ -159,8 +160,11 @@ if (route.query.level) query.level = String(route.query.level)
 const all = ref([])
 const loading = ref(false)
 
+const latestLoad = useLatest()
 /** 取全部行，紧急程度在前端筛选，统计数量始终是全部行的 */
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!validWeights(query.weights)) {
     message.warning(t('ecomPurchase.replenish.weightInvalid'))
     return
@@ -168,9 +172,11 @@ async function load() {
   loading.value = true
   try {
     const params = { keyword: query.keyword || undefined, ...weightParams(query.weights) }
-    all.value = (isPlatform.value ? await replenishRows({ ...params, storeId: query.storeId || undefined }) : await purchaseSuggestions(params)) || []
+    const res = (isPlatform.value ? await replenishRows({ ...params, storeId: query.storeId || undefined }) : await purchaseSuggestions(params)) || []
+    if (!isCurrent()) return
+    all.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(load)

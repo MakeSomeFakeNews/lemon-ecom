@@ -104,6 +104,7 @@ import { money, price, round2 } from '@/utils/number'
 import { formatQty, locationText } from './wms'
 
 import { DocStatus } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 const props = defineProps({
   open: Boolean,
   checkId: Number
@@ -152,12 +153,16 @@ const rows = computed(() => {
   return items
 })
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getCheck(props.checkId)
+    const res = await getCheck(props.checkId)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

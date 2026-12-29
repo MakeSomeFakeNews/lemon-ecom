@@ -171,6 +171,7 @@ import { useUserStore } from '@/store/user'
 import { money, symMoney } from '@/utils/number'
 import { canDelete, canGenerateMaterial, canManualApprove, canSubmit, imagesOf, isEditable, isPending, marginClass, MOVES, sizeText } from './dev'
 import { useDevActions } from './useDevActions'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 开发项目详情子页：资料与图片、样品记录、利润试算（保存方案回写试算利润率）、流转记录、附件；
@@ -195,12 +196,16 @@ const materialModal = ref()
 const publishDraft = ref()
 let currentId
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getDevProject(id)
+    const res = await getDevProject(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

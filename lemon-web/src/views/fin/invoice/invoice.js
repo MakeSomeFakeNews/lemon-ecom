@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { t } from '@/locales'
 import { round2 } from '@/utils/number'
 import { InvoiceKind, InvoiceSource, InvoiceStatus, InvoiceType } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 
 const kindConf = (k, partner) => ({
   label: t(`fin.invoice.kinds.${k}.label`),
@@ -61,18 +62,25 @@ export function useInvoiceBills() {
   const selectedBills = computed(() => bills.value.filter((b) => checkedBills.value.includes(b.id)))
   const itemTotal = computed(() => round2(selectedBills.value.reduce((s, b) => s + (Number(b.apply) || 0), 0)))
 
+  const latestFetchBills = useLatest()
   function resetBills() {
+    latestFetchBills.cancel()
+    billLoading.value = false
     bills.value = []
     checkedBills.value = []
   }
 
-  /** 查询往来单位未全部开票的单据，本次勾稽金额默认为未开票金额 */
+  /** 查询往来单位未全部开票的单据，本次勾稽金额默认为未开票金额；返回 false 为已换了往来单位，结果作废 */
   async function fetchBills(loader) {
+    const isCurrent = latestFetchBills.begin()
     billLoading.value = true
     try {
-      bills.value = (await loader()).map((b) => ({ ...b, apply: billRemaining(b) }))
+      const res = (await loader()).map((b) => ({ ...b, apply: billRemaining(b) }))
+      if (!isCurrent()) return false
+      bills.value = res
+      return true
     } finally {
-      billLoading.value = false
+      if (isCurrent()) billLoading.value = false
     }
   }
 

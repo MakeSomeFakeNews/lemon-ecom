@@ -82,6 +82,7 @@ import { formatQty } from '@/components/wms/wms'
 import { t } from '@/locales'
 import { useUserStore } from '@/store/user'
 import { STATUS_DISABLED } from '@/utils/constants'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 多规格：为物料选择规格属性和属性值生成 SKU；已是款式时可补充属性值生成新的 SKU，并查看各 SKU 的库存矩阵
@@ -137,23 +138,33 @@ function checkAll(a) {
   checked[a.id] = a.values.map((v) => v.id)
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   matrix.value = null
   stock.value = null
   try {
-    allAttrs.value = await attributes()
+    const res = await attributes()
+    if (!isCurrent()) return
+    allAttrs.value = res
     if (isTemplate.value) {
-      matrix.value = await materialVariants(props.material.id)
+      const res2 = await materialVariants(props.material.id)
+      if (!isCurrent()) return
+      matrix.value = res2
       selectedAttrs.value = matrix.value.attributes.map((a) => a.id)
       matrix.value.attributes.forEach((a) => (checked[a.id] = a.values.map((v) => v.id)))
-      if (userStore.hasPerm('wms:stock:list')) stock.value = await variantStock(props.material.id)
+      if (userStore.hasPerm('wms:stock:list')) {
+        const res3 = await variantStock(props.material.id)
+        if (!isCurrent()) return
+        stock.value = res3
+      }
     } else {
       selectedAttrs.value = []
       Object.keys(checked).forEach((k) => delete checked[k])
     }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

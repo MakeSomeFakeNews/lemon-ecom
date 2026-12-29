@@ -136,6 +136,7 @@ import OwhDocActions from '@/components/ecom/owh/OwhDocActions.vue'
 import OwhFlowSteps from '@/components/ecom/owh/OwhFlowSteps.vue'
 import { OwhDiffSource } from '@/constants/enums'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { optionsWithCurrent } from '@/utils/dict'
 import { qty } from '@/utils/number'
@@ -186,12 +187,16 @@ const materialOptions = computed(() => {
   return [...seen].map(([value, label]) => ({ value, label }))
 })
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getOwhInbound(id)
+    const res = await getOwhInbound(id)
+    if (!isCurrent()) return
+    detail.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

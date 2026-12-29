@@ -206,6 +206,7 @@ import { calcProfit, listCommissionRate, profitDefaults, saveProfitScheme } from
 import { logisticsOptions } from '@/api/ecom/logistics'
 import { DevHeadPricing, EcomPlatform } from '@/constants/enums'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 import { findDict, toOptions } from '@/utils/dict'
 
@@ -325,19 +326,25 @@ function params() {
 const ready = () => form.platform && form.purchasePrice != null && (form.salePrice != null || form.targetMargin != null)
   && (form.headPricing !== DevHeadPricing.CHANNEL || form.logisticsChannelId)
 
+const latestCalculate = useLatest()
 async function calculate(silent = false) {
+  const isCurrent = latestCalculate.begin()
+  loading.value = false
   if (!ready()) {
     if (!silent) message.warning(t('ecomDev.calc.needInput'))
     return
   }
   loading.value = true
   try {
-    result.value = await calcProfit(params())
+    const res = await calcProfit(params())
+    if (!isCurrent()) return
+    result.value = res
     emit('result', result.value)
   } catch {
+    if (!isCurrent()) return
     if (silent) result.value = undefined
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

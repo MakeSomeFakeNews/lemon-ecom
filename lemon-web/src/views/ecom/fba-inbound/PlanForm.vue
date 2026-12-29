@@ -159,10 +159,12 @@ const itemRules = [
 ]
 
 function onStore(store) {
+  // 换店铺时原店铺的仓库、发货地址不能沿用；首次选择时保留已填写的
+  const kept = form.value.storeName ? {} : form.value
   form.value.storeName = store.name
-  form.value.fromWarehouseId = store.warehouseId ?? form.value.fromWarehouseId
-  form.value.toWarehouseId = store.platformWarehouseId ?? form.value.toWarehouseId
-  form.value.shipFromId = defaultAddress(form.value.fromWarehouseId) ?? form.value.shipFromId
+  form.value.fromWarehouseId = store.warehouseId ?? kept.fromWarehouseId
+  form.value.toWarehouseId = store.platformWarehouseId ?? kept.toWarehouseId
+  form.value.shipFromId = defaultAddress(form.value.fromWarehouseId) ?? kept.shipFromId
   form.value.items = [lines.withKey(newRow())]
 }
 

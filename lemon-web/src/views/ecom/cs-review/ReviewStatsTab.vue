@@ -49,6 +49,7 @@ import EChart from '@/components/charts/EChart.vue'
 import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { applyPageChange, lastDays, localPagination, rangeParams, rangePresets } from '@/components/ecom/ecomReport'
 import { csReviewSkuStats, csReviewSummary, csReviewTrend } from '@/api/ecom/cs'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 评价统计（默认最近 30 天）：概况（评价数、平均分、差评数与差评率、待处理、已回复）、按天的评价数与平均分趋势、按 SKU 的平均分与差评率（差评率 ≥ 20% 标红）
@@ -98,17 +99,20 @@ const trendOption = computed(() => ({
   ]
 }))
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   const params = { storeId: query.storeId || undefined, sellerSku: query.sellerSku?.trim() || undefined, ...rangeParams(query.range) }
   loading.value = true
   try {
     const [s, tr, sku] = await Promise.all([csReviewSummary(params), csReviewTrend(params), csReviewSkuStats(params)])
+    if (!isCurrent()) return
     summary.value = s || {}
     trend.value = tr || []
     skuRows.value = (sku || []).map((r) => ({ ...r, key: `${r.storeId}-${r.sellerSku}` }))
     skuPagination.current = 1
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

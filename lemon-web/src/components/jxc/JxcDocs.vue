@@ -75,6 +75,7 @@ import TradeDocDetail from '@/components/scm/TradeDocDetail.vue'
 import JxcDetail from './JxcDetail.vue'
 import { jxcDocs, jxcDocsExport } from '@/api/ecom/jxc'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { money, qty } from '@/utils/number'
 import { writeExcel } from '@/utils/excel'
 import { findDict } from '@/utils/dict'
@@ -140,15 +141,18 @@ const scrollX = computed(() => columns.value.reduce((s, c) => s + c.width, 0))
 /** 去掉空值，避免把空字符串当作筛选条件 */
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''))
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const res = await jxcDocs(props.report, clean({ ...params.value, current: pagination.current, size: pagination.pageSize }))
+    if (!isCurrent()) return
     rows.value = res.records
     summary.value = res.summary || {}
     pagination.total = res.total
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

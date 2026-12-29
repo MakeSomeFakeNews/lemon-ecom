@@ -24,6 +24,7 @@ import { computed, ref, watch } from 'vue'
 import { availableSerials } from '@/api/wms/stock'
 import { joinSerials, splitSerials } from './wms'
 import { t } from '@/locales'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 序列号录入：支持扫码枪逐个录入、粘贴多个（逗号 / 空格 / 换行分隔）。
@@ -57,16 +58,21 @@ watch(
   }
 )
 
+const latestLoadOptions = useLatest()
 async function loadOptions() {
+  const isCurrent = latestLoadOptions.begin()
+  loading.value = false
   if (!props.source?.materialId || !props.source?.warehouseId) return
   const key = JSON.stringify(props.source)
   if (key === loadedKey) return
   loading.value = true
   try {
-    available.value = await availableSerials(props.source)
+    const res = await availableSerials(props.source)
+    if (!isCurrent()) return
+    available.value = res
     loadedKey = key
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

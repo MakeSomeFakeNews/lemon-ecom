@@ -91,6 +91,7 @@ import { useI18n } from 'vue-i18n'
 import WarehouseSelect from '@/components/wms/WarehouseSelect.vue'
 import { addOwhMapping, owhRemoteWarehouses, updateOwhMapping } from '@/api/ecom/owh'
 import { STATUS_DISABLED, STATUS_ENABLED } from '@/utils/constants'
+import { useLatest } from '@/composables/useLatest'
 
 /** 新增 / 修改仓库映射：系统仓库 → 服务商仓库代码（可从服务商拉取仓库列表选择）、默认物流产品、自动推送。open(account, mapping, products) */
 const emit = defineEmits(['done'])
@@ -122,13 +123,17 @@ function open(account, mapping, productList) {
   visible.value = true
 }
 
+const latestFetchRemote = useLatest()
 async function fetchRemote() {
+  const isCurrent = latestFetchRemote.begin()
   fetching.value = true
   try {
-    remote.value = (await owhRemoteWarehouses(accountId.value)) || []
+    const res = (await owhRemoteWarehouses(accountId.value)) || []
+    if (!isCurrent()) return
+    remote.value = res
     message.success(t('ecomOwh.panel.remoteFetched', { n: remote.value.length }))
   } finally {
-    fetching.value = false
+    if (isCurrent()) fetching.value = false
   }
 }
 function onPick(code) {

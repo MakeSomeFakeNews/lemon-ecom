@@ -47,6 +47,7 @@ import { computed, ref, watch } from 'vue'
 import DictTag from '@/components/DictTag.vue'
 import { unsettledBills } from '@/api/fin'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { allocateSettle, formatMoney } from './fin'
 import { isForeign } from './currency'
 import { t } from '@/locales'
@@ -83,19 +84,24 @@ function emitItems() {
   emit('update:modelValue', bills.value.filter((b) => Number(b.settle)).map((b) => ({ billId: b.id, amount: Number(b.settle) })))
 }
 
+const latestLoad = useLatest()
 watch(
   () => props.partnerId,
   async (id) => {
+    const isCurrent = latestLoad.begin()
+    loading.value = false
     bills.value = []
     emitItems()
     if (!id) return
     loading.value = true
     try {
-      bills.value = (await unsettledBills(props.kind, id))
+      const res = (await unsettledBills(props.kind, id))
         .filter((b) => !isForeign(b.currency))
         .map((b) => ({ ...b, settle: undefined }))
+      if (!isCurrent()) return
+      bills.value = res
     } finally {
-      loading.value = false
+      if (isCurrent()) loading.value = false
     }
   },
   { immediate: true }

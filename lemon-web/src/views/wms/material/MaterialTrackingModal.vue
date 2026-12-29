@@ -67,6 +67,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { changeMaterialTracking, materialTracking } from '@/api/wms/material'
 import { formatQty } from '@/components/wms/wms'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 批次 / 序列号管理切换（物料发生过库存业务后）：
@@ -90,13 +91,17 @@ const hasNoBatchStock = computed(() => Number(view.value?.noBatchQty || 0) !== 0
 const serialLocked = computed(() => Number(view.value?.stockQty || 0) !== 0)
 const changed = computed(() => !!view.value && (form.value.batchEnabled !== view.value.batchEnabled || form.value.serialEnabled !== view.value.serialEnabled))
 
+const latestShow = useLatest()
 async function show(record) {
+  const isCurrent = latestShow.begin()
   material.value = record
   view.value = undefined
   open.value = true
   loading.value = true
   try {
-    view.value = await materialTracking(record.id)
+    const res = await materialTracking(record.id)
+    if (!isCurrent()) return
+    view.value = res
     form.value = {
       batchEnabled: view.value.batchEnabled,
       serialEnabled: view.value.serialEnabled,
@@ -105,10 +110,11 @@ async function show(record) {
       expiryDate: null
     }
   } catch (e) {
+    if (!isCurrent()) return
     open.value = false
     throw e
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

@@ -52,6 +52,7 @@ import StoreSelect from '@/components/ecom/StoreSelect.vue'
 import { mapListingBatch, previewStyleMap } from '@/api/ecom/listing'
 import { templateOptions } from '@/api/wms/material'
 import { StyleMatchRule } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 按款式批量映射：选一个多规格款式，按变体属性或 SKU 编码规则把店铺（或某个父商品）下的在线商品配对到款式的 SKU 物料，
@@ -79,18 +80,25 @@ const columns = [
   { title: t('ecomCatalog.style.matched'), key: 'match', width: 200 }
 ]
 
+const latestSearchTemplates = useLatest()
 async function searchTemplates(keyword) {
+  const isCurrent = latestSearchTemplates.begin()
   const list = (await templateOptions(keyword || undefined)) || []
+  if (!isCurrent()) return
   templates.value = list.map((m) => ({ value: m.id, label: `${m.code} ${m.name}` }))
 }
 
+const latestPreview = useLatest()
 async function preview() {
+  const isCurrent = latestPreview.begin()
   loading.value = true
   try {
-    rows.value = (await previewStyleMap({ ...form, parentItemId: form.parentItemId || null, prefix: form.prefix || null, suffix: form.suffix || null })) || []
+    const res = (await previewStyleMap({ ...form, parentItemId: form.parentItemId || null, prefix: form.prefix || null, suffix: form.suffix || null })) || []
+    if (!isCurrent()) return
+    rows.value = res
     selected.value = rows.value.filter((r) => r.materialId).map((r) => r.listingId)
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -109,6 +117,8 @@ async function apply() {
 
 function show({ storeId, parentItemId } = {}) {
   Object.assign(form, { storeId, parentItemId, templateId: undefined, prefix: '', suffix: '', includeMapped: false })
+  latestPreview.cancel()
+  loading.value = false
   rows.value = []
   selected.value = []
   open.value = true

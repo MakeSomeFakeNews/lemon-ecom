@@ -37,6 +37,7 @@ import DictTag from '@/components/DictTag.vue'
 import { adsHierarchy } from '@/api/ecom/ads'
 import { useDict } from '@/composables/useDict'
 import { sumWidth } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import { EcomAdLevel } from '@/constants/enums'
 import { findDict } from '@/utils/dict'
 import { money } from '@/utils/number'
@@ -68,14 +69,17 @@ const columns = computed(() => [
 
 const rows = ref([])
 const loading = ref(false)
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const parent = props.level === EcomAdLevel.AD_GROUP ? { campaignId: props.parentId } : { adGroupId: props.parentId }
     const res = await adsHierarchy({ ...props.params, level: props.level, ...parent })
+    if (!isCurrent()) return
     rows.value = res?.rows || []
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(() => [props.params, props.parentId], load, { immediate: true })

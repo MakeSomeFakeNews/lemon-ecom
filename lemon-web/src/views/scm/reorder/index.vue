@@ -76,6 +76,7 @@ import { listReorder } from '@/api/scm/planning'
 import { formatMoney } from '@/components/scm/scm'
 import { formatQty } from '@/components/wms/wms'
 import { useColumns } from '@/composables/useColumns'
+import { useLatest } from '@/composables/useLatest'
 import { writeExcel } from '@/utils/excel'
 
 const { t } = useI18n()
@@ -112,13 +113,17 @@ const pagination = reactive({
   showTotal: (total) => t('common.table.total', { total })
 })
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    list.value = await listReorder({ keyword: query.keyword || undefined, onlyNeeded: query.onlyNeeded })
+    const res = await listReorder({ keyword: query.keyword || undefined, onlyNeeded: query.onlyNeeded })
+    if (!isCurrent()) return
+    list.value = res
     pagination.current = 1
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(load)

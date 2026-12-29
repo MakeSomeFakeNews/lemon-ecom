@@ -31,6 +31,7 @@ import { computed, ref, watch } from 'vue'
 import { QuestionCircleOutlined } from '@ant-design/icons-vue'
 import { publishAttributes } from '@/api/ecom/publish'
 import KeyValueEditor from './KeyValueEditor.vue'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 平台属性：能查询类目属性的平台加载类目的属性定义（必填标 *，下拉 / 多选按可选值），其余属性以键值对填写；
@@ -51,12 +52,16 @@ watch(
   () => (defs.value = [])
 )
 
+const latestLoadDefs = useLatest()
 async function loadDefs() {
+  const isCurrent = latestLoadDefs.begin()
   loading.value = true
   try {
-    defs.value = (await publishAttributes(props.storeId, props.categoryId)) || []
+    const res = (await publishAttributes(props.storeId, props.categoryId)) || []
+    if (!isCurrent()) return
+    defs.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 const selectValue = (d) => {

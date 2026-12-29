@@ -21,6 +21,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { csTemplateOptions, renderCsTemplate } from '@/api/ecom/cs'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 
 /**
@@ -43,14 +44,19 @@ const list = ref([])
 const loading = ref(false)
 let loadedFor = null
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (loadedFor === (props.platform || '*')) return
   loading.value = true
   try {
-    list.value = (await csTemplateOptions(props.platform || undefined)) || []
+    const res = (await csTemplateOptions(props.platform || undefined)) || []
+    if (!isCurrent()) return
+    list.value = res
     loadedFor = props.platform || '*'
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

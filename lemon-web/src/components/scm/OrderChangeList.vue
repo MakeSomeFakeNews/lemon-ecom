@@ -58,6 +58,7 @@ import { currencySymbol } from '@/components/fin/currency'
 import { formatMoney } from './scm'
 
 import { OrderChangeStatus } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 /** 订单变更记录：每次变更的原因、状态、金额及明细的新旧值 */
 const props = defineProps({
   kind: { type: String, required: true },
@@ -94,12 +95,16 @@ const list = ref([])
 const loading = ref(false)
 const rows = (c) => (c.items || []).map((i, n) => ({ ...i, key: n }))
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    list.value = await orderChanges(props.kind, props.orderId)
+    const res = await orderChanges(props.kind, props.orderId)
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 onMounted(load)

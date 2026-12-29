@@ -88,6 +88,7 @@ import { useI18n } from 'vue-i18n'
 import { isZh } from '@/locales'
 
 import { VoucherSource, VoucherStatus } from '@/constants/enums'
+import { useLatest } from '@/composables/useLatest'
 /** 凭证详情（凭证样式），按状态提供编辑、审核、记账等操作；触发 edit(voucher)、changed */
 const props = defineProps({
   open: Boolean,
@@ -129,12 +130,16 @@ function print() {
   }, t('fin.voucherDetail.printTitle', { no: d.voucherNo }), 'fin.voucher')
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    v.value = await getVoucher(props.voucherId)
+    const res = await getVoucher(props.voucherId)
+    if (!isCurrent()) return
+    v.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

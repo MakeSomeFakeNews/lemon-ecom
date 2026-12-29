@@ -89,6 +89,7 @@ import { getSettlement } from '@/api/ecom/settlement'
 import { sumWidth } from '@/composables/useColumns'
 import { money, nz, qty } from '@/utils/number'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { SettlementStatus } from '@/constants/enums'
 import { t } from '@/locales'
@@ -126,14 +127,18 @@ const typeGroups = computed(() => {
 const shownItems = computed(() => (typeFilter.value ? items.value.filter((r) => r.itemType === typeFilter.value) : items.value))
 const pagination = reactive(localPagination(20))
 
+const latestLoad = useLatest()
 async function load(id) {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    detail.value = await getSettlement(id)
+    const res = await getSettlement(id)
+    if (!isCurrent()) return
+    detail.value = res
     pagination.current = 1
     typeFilter.value = ''
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

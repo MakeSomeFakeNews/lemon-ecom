@@ -56,6 +56,7 @@ import { percent, shortMoney } from '@/components/charts/charts'
 import { yuan } from '@/components/ecom/ecomReport'
 import { dashboardPlatformShare, dashboardStoreRank, dashboardTopSku } from '@/api/ecom/dashboard'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { findDict } from '@/utils/dict'
 import { nz, qty } from '@/utils/number'
 import { useAppStore } from '@/store/app'
@@ -84,19 +85,25 @@ const skuColumns = [
   { title: t('ecomFix.dash.profit'), key: 'profit', width: 92, align: 'right' }
 ]
 
+const latestLoadSku = useLatest()
 async function loadSku() {
+  const isCurrent = latestLoadSku.begin()
   loadingSku.value = true
   try {
     const rows = (await dashboardTopSku({ ...props.params, by: skuBy.value, limit: 10 })) || []
+    if (!isCurrent()) return
     skuRows.value = rows.map((r) => ({ ...r, key: `${r.storeId}|${r.sellerSku}` }))
   } finally {
-    loadingSku.value = false
+    if (isCurrent()) loadingSku.value = false
   }
 }
 
+const latestLoadRanks = useLatest()
 async function loadRanks() {
+  const isCurrent = latestLoadRanks.begin()
   const p = { beginDate: props.params.beginDate, endDate: props.params.endDate }
   const [stores, platforms] = await Promise.all([dashboardStoreRank(p), dashboardPlatformShare(p)])
+  if (!isCurrent()) return
   storeRows.value = stores || []
   platformRows.value = (platforms || []).filter((r) => nz(r.sales) > 0)
 }

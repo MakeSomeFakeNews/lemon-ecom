@@ -129,6 +129,7 @@ import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
+import { useLatest } from '@/composables/useLatest'
 import { toOptions } from '@/utils/dict'
 import { money, price } from '@/utils/number'
 import { useUserStore } from '@/store/user'
@@ -252,20 +253,24 @@ const serialOpen = ref(false)
 const serialLoading = ref(false)
 const serialTitle = ref('')
 const serials = ref([])
+const latestShowSerials = useLatest()
 async function showSerials(record) {
+  const isCurrent = latestShowSerials.begin()
   serialTitle.value = t('wms.stock.serialTitle', { name: record.materialName, slot: `${record.warehouseName} / ${locationText(record.locationCode)}` })
   serials.value = []
   serialOpen.value = true
   serialLoading.value = true
   try {
-    serials.value = await availableSerials({
+    const res = await availableSerials({
       warehouseId: record.warehouseId,
       locationId: record.locationId || undefined,
       materialId: record.materialId,
       batchNo: record.batchNo || undefined
     })
+    if (!isCurrent()) return
+    serials.value = res
   } finally {
-    serialLoading.value = false
+    if (isCurrent()) serialLoading.value = false
   }
 }
 </script>

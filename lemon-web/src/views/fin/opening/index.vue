@@ -263,6 +263,7 @@ import { materialOptions } from '@/api/wms/material'
 import { formatMoney, periodText } from '@/components/fin/fin'
 import { formatQty, rowKey } from '@/components/wms/wms'
 import { useDict } from '@/composables/useDict'
+import { useLatest } from '@/composables/useLatest'
 import { useUserStore } from '@/store/user'
 
 import { AccountDirection, BillKind } from '@/constants/enums'
@@ -409,15 +410,19 @@ const startPeriod = ref()
 const loadingStock = ref(false)
 const savingStock = ref(false)
 
+const latestLoadStock = useLatest()
 async function loadStock(period) {
+  const isCurrent = latestLoadStock.begin()
   loadingStock.value = true
   try {
-    stock.value = await stockOpening(period)
+    const res = await stockOpening(period)
+    if (!isCurrent()) return
+    stock.value = res
     startPeriod.value = stock.value.startPeriod ?? period
     guideStart.value ??= startPeriod.value
     stockRows.value = stock.value.rows.map((r) => ({ ...r, key: rowKey(), qty: Number(r.qty), amount: Number(r.amount) }))
   } finally {
-    loadingStock.value = false
+    if (isCurrent()) loadingStock.value = false
   }
 }
 

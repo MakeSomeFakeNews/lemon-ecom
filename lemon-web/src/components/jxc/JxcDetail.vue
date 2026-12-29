@@ -93,6 +93,7 @@ import TradeDocDetail from '@/components/scm/TradeDocDetail.vue'
 import { jxcDetail, jxcExport } from '@/api/ecom/jxc'
 import { useDict } from '@/composables/useDict'
 import { useAdjustMode } from '@/composables/useAdjustMode'
+import { useLatest } from '@/composables/useLatest'
 import { money, price, qty } from '@/utils/number'
 import { writeExcel } from '@/utils/excel'
 import { findDict } from '@/utils/dict'
@@ -175,16 +176,19 @@ function query() {
   return clean({ ...params.value, adjustMode: mode.value, current: pagination.current, size: pagination.pageSize })
 }
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
     const res = await jxcDetail(props.report, query())
+    if (!isCurrent()) return
     rows.value = res.records.map((r, i) => ({ ...r, key: `${r.docId}-${i}-${pagination.current}` }))
     adjustments.value = res.adjustments || []
     summary.value = res.summary || {}
     pagination.total = res.total
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 

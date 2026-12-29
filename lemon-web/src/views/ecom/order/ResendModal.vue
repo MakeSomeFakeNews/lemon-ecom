@@ -36,6 +36,7 @@ import AddressFields from './AddressFields.vue'
 import { createResendOrder } from '@/api/ecom/orderEnhance'
 import { pageEcomReturn } from '@/api/ecom/return'
 import { qty } from '@/utils/number'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 从原订单创建补发 / 重发单：选择补发的行与件数（不超过原件数）、原因，可关联本订单的退货退款单，可改寄新地址；
@@ -58,13 +59,17 @@ const columns = [
 ]
 const returnOptions = computed(() => returns.value.map((r) => ({ value: r.id, label: `${r.docNo}${r.reason ? ` · ${r.reason}` : ''}` })))
 
+const latestShow = useLatest()
 async function show(o) {
+  const isCurrent = latestShow.begin()
   order.value = o
   lines.value = (o.items || []).map((i) => ({ ...i, resendQty: 0 }))
   Object.assign(form, { reason: '', returnId: undefined, newAddress: false, shipName: o.shipName, shipPhone: o.shipPhone, shipCountry: o.shipCountry,
     shipState: o.shipState, shipCity: o.shipCity, shipPostcode: o.shipPostcode, shipAddress: o.shipAddress })
+  returns.value = []
   open.value = true
   const res = await pageEcomReturn({ keyword: o.platformOrderNo, current: 1, size: 50 })
+  if (!isCurrent()) return
   returns.value = (res?.records || []).filter((r) => r.orderId === o.id)
 }
 

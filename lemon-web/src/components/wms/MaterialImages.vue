@@ -50,6 +50,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { DeleteOutlined, LeftOutlined, LoadingOutlined, PlusOutlined, RightOutlined, StarOutlined } from '@ant-design/icons-vue'
 import { deleteMaterialImage, materialImages, reorderMaterialImages, setMainMaterialImage, uploadMaterialImage } from '@/api/wms/material'
+import { useLatest } from '@/composables/useLatest'
 
 /**
  * 物料（商品）图片：第一张为主图（列表、下拉、小程序显示的缩略图），点击查看大图；
@@ -74,16 +75,21 @@ const loading = ref(false)
 const busy = ref(false)
 const uploading = ref(0)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
+  loading.value = false
   if (!props.materialId) {
     list.value = []
     return
   }
   loading.value = true
   try {
-    list.value = await materialImages(props.materialId)
+    const res = await materialImages(props.materialId)
+    if (!isCurrent()) return
+    list.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(() => props.materialId, load, { immediate: true })

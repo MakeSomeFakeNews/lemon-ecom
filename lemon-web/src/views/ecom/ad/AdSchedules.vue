@@ -30,6 +30,7 @@ import TableActions from '@/components/common/TableActions.vue'
 import { actionColumn } from '@/components/common/tableActions'
 import { applySchedule, deleteSchedule, listSchedules } from '@/api/ecom/ads'
 import { useAction } from '@/composables/useAction'
+import { useLatest } from '@/composables/useLatest'
 import { STATUS_ENABLED } from '@/utils/constants'
 import { t } from '@/locales'
 import ScheduleEditor from './ScheduleEditor.vue'
@@ -50,12 +51,16 @@ const columns = [
 ]
 const range = (r) => (r.minBid == null && r.maxBid == null ? '-' : `${r.minBid ?? ''} ~ ${r.maxBid ?? ''}`)
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   try {
-    rows.value = (await listSchedules({ storeId: props.storeId })) || []
+    const res = (await listSchedules({ storeId: props.storeId })) || []
+    if (!isCurrent()) return
+    rows.value = res
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 watch(() => props.storeId, load, { immediate: true })

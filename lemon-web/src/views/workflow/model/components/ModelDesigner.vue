@@ -75,6 +75,7 @@ import { NODE_TYPES, createNode, createStartNode, validateFlow } from '@/compone
 import { normalizeFields, validateFields } from '@/components/workflow/form/form'
 import { deployModel, getModel, saveModelDesign } from '@/api/workflow/model'
 import { useDictStore } from '@/store/dict'
+import { useLatest } from '@/composables/useLatest'
 
 const { t } = useI18n()
 
@@ -127,12 +128,15 @@ const conditionFields = computed(() => [
   }))
 ])
 
+const latestLoad = useLatest()
 async function load() {
+  const isCurrent = latestLoad.begin()
   loading.value = true
   errors.value = []
   showValidation.value = false
   try {
     const data = await getModel(props.modelId)
+    if (!isCurrent()) return
     model.value = data
     data.business?.variables?.forEach((v) => v.dictType && dictStore.load(v.dictType).catch(() => {}))
     form.value = (data.form || []).map((f) => ({ ...f, options: f.options || [] }))
@@ -140,10 +144,11 @@ async function load() {
     tab.value = 'flow'
     snapshot.value = serialize()
   } catch (e) {
+    if (!isCurrent()) return
     emit('update:open', false)
     throw e
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
