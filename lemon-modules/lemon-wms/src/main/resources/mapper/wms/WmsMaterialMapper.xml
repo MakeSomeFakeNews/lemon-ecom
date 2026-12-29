@@ -13,4 +13,13 @@
         FOR UPDATE
     </select>
 
+    <!-- 编码、条码分两条查询，各自走索引，不用 OR，避免加锁范围扩大 -->
+    <select id="lockByCode" resultType="java.lang.Long">
+        SELECT id FROM wms_material WHERE code = #{code} FOR UPDATE
+    </select>
+
+    <select id="lockByBarcode" resultType="java.lang.Long">
+        SELECT id FROM wms_material WHERE barcode = #{barcode} FOR UPDATE
+    </select>
+
 </mapper>

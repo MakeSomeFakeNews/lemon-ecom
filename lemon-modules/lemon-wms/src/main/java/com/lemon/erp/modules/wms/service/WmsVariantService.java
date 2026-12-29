@@ -188,6 +188,8 @@ public class WmsVariantService {
      */
     @Transactional
     public int generate(Long templateId, Map<Long, List<Long>> valueIds) {
+        materialService.lockScanCodes();
+        materialService.lockMaterial(templateId);
         WmsMaterial template = requireTemplate(templateId, true);
         if (valueIds == null || valueIds.isEmpty() || valueIds.values().stream().anyMatch(l -> l == null || l.isEmpty())) {
             throw new BizException("wms.error.selectLeastOneValueEachAttribute");

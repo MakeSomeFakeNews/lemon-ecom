@@ -223,6 +223,7 @@ public class ScmTradeDraftService {
 
         List<ScmTradeDraftItem> items = new ArrayList<>(req.items().size());
         BigDecimal amount = BigDecimal.ZERO;
+        ReturnEstimator returns = new ReturnEstimator(Boolean.TRUE.equals(req.replenish()));
         for (int i = 0; i < req.items().size(); i++) {
             TradeDocItemRequest r = req.items().get(i);
             ScmTradeDraftItem item = new ScmTradeDraftItem();
@@ -244,9 +245,9 @@ public class ScmTradeDraftService {
                 item.setOrderItemId(orderItem.getId());
                 item.setMaterialId(orderItem.getMaterialId());
                 item.setGift(0);
-                // 入库时修改过订单优惠的，退货按实际入库净额估算
-                amount = amount.add(kind.isReturns() && Decimals.nz(orderItem.getReceiptAdjust()).signum() != 0
-                        ? OrderLineAmounts.estimateReturn(orderItem, r.qty()) : Decimals.money(r.qty().multiply(orderItem.getPrice())));
+                // 退货按审核时的规则估算（入库时修改过订单优惠、多次部分退货时不等于 数量 × 单价）
+                amount = amount.add(kind.isReturns() ? returns.add(orderItem, r.qty())
+                        : Decimals.money(r.qty().multiply(orderItem.getPrice())));
             }
             item.setWarehouseId(kind == TradeKind.SALES_OUT ? r.warehouseId() : null);
             item.setLocationId(r.locationId());

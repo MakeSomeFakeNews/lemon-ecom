@@ -14,6 +14,8 @@ import com.lemon.erp.framework.security.datascope.DataPermission;
 import com.lemon.erp.framework.security.datascope.DataScopes;
 import com.lemon.erp.modules.scm.dto.OrderItemRequest;
 import com.lemon.erp.modules.scm.dto.OrderRequest;
+import com.lemon.erp.modules.scm.dto.ReturnEstimate;
+import com.lemon.erp.modules.scm.dto.ReturnEstimateRequest;
 import com.lemon.erp.modules.scm.dto.TradeDocItemRequest;
 import com.lemon.erp.modules.scm.dto.TradeDocQuery;
 import com.lemon.erp.modules.scm.dto.TradeDocRequest;
@@ -131,6 +133,33 @@ public class ScmTradeDocService {
      * 审核草稿时沿用草稿的单据号、制单人和制单部门（审核人为当前用户）
      */
     record Origin(String docNo, Long createBy, Long deptId) {
+    }
+
+    /**
+     * 退货金额试算：按订单行当前的实际入库 / 出库净额计算，规则与保存时相同，不写库
+     */
+    public ReturnEstimate estimateReturn(TradeKind kind, ReturnEstimateRequest req) {
+        if (!kind.isReturns()) {
+            throw new BizException("scm.error.returnEstimateOnlyReturns");
+        }
+        ScmOrder order = orderService.getAccessible(kind.getOrderKind(), req.orderId());
+        Map<Long, ScmOrderItem> orderItems = orderItemMapper.selectByOrderId(order.getId()).stream()
+                .collect(Collectors.toMap(ScmOrderItem::getId, Function.identity()));
+        BigDecimal rate = rate(order);
+        BigDecimal amount = BigDecimal.ZERO;
+        BigDecimal discount = BigDecimal.ZERO;
+        ReturnEstimator estimator = new ReturnEstimator(Boolean.TRUE.equals(req.replenish()));
+        for (int i = 0; i < req.items().size(); i++) {
+            ReturnEstimateRequest.Line line = req.items().get(i);
+            ScmOrderItem item = orderItems.get(line.orderItemId());
+            if (item == null) {
+                throw new BizException("scm.error.rowOrderLineDoesNotBelong", i + 1, order.getOrderNo());
+            }
+            BigDecimal amountFc = estimator.add(item, line.qty());
+            amount = amount.add(toBase(amountFc, rate));
+            discount = discount.add(toBase(OrderLineAmounts.returnShare(item, line.qty(), amountFc), rate));
+        }
+        return new ReturnEstimate(amount, discount);
     }
 
     /**

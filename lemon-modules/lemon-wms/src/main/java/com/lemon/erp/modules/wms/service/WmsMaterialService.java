@@ -29,6 +29,7 @@ import com.lemon.erp.modules.wms.model.CostMethod;
 import com.lemon.erp.modules.wms.entity.WmsMaterialUnit;
 import com.lemon.erp.modules.wms.entity.WmsStockDocItem;
 import com.lemon.erp.modules.wms.mapper.WmsCheckItemMapper;
+import com.lemon.erp.modules.wms.mapper.WmsDocSequenceMapper;
 import com.lemon.erp.modules.wms.mapper.WmsLocationMapper;
 import com.lemon.erp.modules.wms.mapper.WmsMaterialMapper;
 import com.lemon.erp.modules.wms.mapper.WmsMaterialUnitMapper;
@@ -65,6 +66,9 @@ public class WmsMaterialService {
     /** 品牌字典（业务字典） */
     public static final String BRAND_DICT = "wms_material_brand";
 
+    /** 扫码值（编码、条码、包装条码）互斥的键，见 {@link #lockScanCodes} */
+    private static final String SCAN_CODE_LOCK = "LOCK:SCAN_CODE";
+
     /** 下拉搜索每页最多返回的条数 */
     public static final int OPTION_LIMIT = 50;
 
@@ -80,6 +84,7 @@ public class WmsMaterialService {
     private final WmsMaterialUnitMapper unitMapper;
     private final WmsLocationMapper locationMapper;
     private final DocNoService docNoService;
+    private final WmsDocSequenceMapper sequenceMapper;
     private final DictLookup dictLookup;
     private final WmsPriceLevelService priceLevelService;
     private final WmsMaterialCategoryService categoryService;
@@ -258,6 +263,7 @@ public class WmsMaterialService {
      */
     @Transactional
     public void create(WmsMaterial material, Long copyFrom) {
+        lockScanCodes();
         WmsMaterial source = copyFrom == null ? null : get(copyFrom);
         if (!StringUtils.hasText(material.getCode())) {
             material.setCode(docNoService.next(WmsDocNos.MATERIAL));
@@ -303,6 +309,8 @@ public class WmsMaterialService {
      */
     @Transactional
     public void update(Long id, WmsMaterial material) {
+        lockScanCodes();
+        lockMaterial(id);
         Object before = materialMapper.selectById(id);
         WmsMaterial old = get(id);
         checkCodeUnique(material.getCode(), id);
@@ -368,6 +376,11 @@ public class WmsMaterialService {
     /** 已发生库存业务或被单据引用的物料不能删除，可以停用 */
     @Transactional
     public void delete(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        lockScanCodes();
+        materialMapper.lockByIds(ids);
         for (WmsMaterial material : materialMapper.selectByIds(ids)) {
             Long id = material.getId();
             boolean used = flowMapper.existsByMaterialId(id)
@@ -427,7 +440,8 @@ public class WmsMaterialService {
     /** 保存辅助单位（整体替换）。库存、成本都按基本单位，辅助单位只用于单据录入换算 */
     @org.springframework.transaction.annotation.Transactional
     public void saveUnits(Long materialId, List<WmsMaterialUnit> units) {
-        WmsMaterial material = get(materialId);
+        lockScanCodes();
+        WmsMaterial material = lockMaterial(materialId);
         java.util.Set<String> names = new java.util.HashSet<>();
         for (WmsMaterialUnit u : units) {
             if (!StringUtils.hasText(u.getUnit()) || u.getUnit().trim().length() > 16) {
@@ -442,10 +456,9 @@ public class WmsMaterialService {
             }
             u.setBarcode(StringUtils.hasText(u.getBarcode()) ? u.getBarcode().trim() : null);
             if (u.getBarcode() != null) {
-                boolean used = materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery()
-                        .and(w -> w.eq(WmsMaterial::getBarcode, u.getBarcode()).or().eq(WmsMaterial::getCode, u.getBarcode())))
-                        || unitMapper.exists(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, u.getBarcode())
-                        .ne(WmsMaterialUnit::getMaterialId, materialId));
+                boolean used = !materialMapper.lockByCode(u.getBarcode()).isEmpty()
+                        || !materialMapper.lockByBarcode(u.getBarcode()).isEmpty()
+                        || unitMapper.lockMaterialsByBarcode(u.getBarcode()).stream().anyMatch(m -> !m.equals(materialId));
                 if (used || units.stream().filter(o -> u.getBarcode().equals(o.getBarcode())).count() > 1) {
                     throw new BizException("wms.error.barcodeAlreadyUse", u.getBarcode());
                 }
@@ -487,12 +500,29 @@ public class WmsMaterialService {
         return matches.isEmpty() ? null : matches.get(0);
     }
 
-    /** 物料编码、条码、包装条码都能扫码，不能相互重复（同一物料的编码与条码可以相同） */
+    /**
+     * 登记或释放扫码值（新增、修改、删除物料，生成 SKU，保存辅助单位）前调用：同一租户内串行执行到事务结束，
+     * 编码、条码、包装条码分在两张表中，无法用唯一约束保证互不重复。
+     * 加锁顺序固定为 本锁 → 物料行，避免相互等待
+     */
+    void lockScanCodes() {
+        sequenceMapper.lock(SCAN_CODE_LOCK);
+    }
+
+    /** 锁定物料行并返回最新数据，已被删除时报错 */
+    WmsMaterial lockMaterial(Long id) {
+        WmsMaterial material = id == null ? null : materialMapper.selectForUpdate(id);
+        if (material == null) {
+            throw new BizException("wms.error.materialNotFound");
+        }
+        return material;
+    }
+
+    /** 物料编码、条码、包装条码都能扫码，不能相互重复（同一物料的编码与条码可以相同）；先调用 {@link #lockScanCodes} */
     void checkScanCodeFree(String code, Long id) {
-        boolean used = materialMapper.exists(Wrappers.<WmsMaterial>lambdaQuery()
-                .and(w -> w.eq(WmsMaterial::getBarcode, code).or().eq(WmsMaterial::getCode, code))
-                .ne(id != null, WmsMaterial::getId, id))
-                || unitMapper.exists(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getBarcode, code));
+        boolean used = materialMapper.lockByCode(code).stream().anyMatch(m -> !m.equals(id))
+                || materialMapper.lockByBarcode(code).stream().anyMatch(m -> !m.equals(id))
+                || !unitMapper.lockMaterialsByBarcode(code).isEmpty();
         if (used) {
             throw new BizException("wms.error.barcodeAlreadyUsedAnotherMaterialPackaging", code);
         }

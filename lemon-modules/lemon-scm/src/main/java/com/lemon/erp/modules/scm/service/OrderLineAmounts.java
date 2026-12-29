@@ -57,16 +57,8 @@ public final class OrderLineAmounts {
      * @param qty  本次退货数量
      */
     public static BigDecimal returned(ScmOrderItem item, BigDecimal qty) {
-        return returned(item, qty, item.getDoneQty().subtract(item.getReturnQty()).add(qty));
-    }
-
-    /** 退货草稿的估算金额：尚未回写退货数量的订单行，规则同 {@link #returned(ScmOrderItem, BigDecimal)} */
-    public static BigDecimal estimateReturn(ScmOrderItem item, BigDecimal qty) {
-        return returned(item, qty, item.netQty());
-    }
-
-    /** @param netBefore 本次退货前的实际完成数量 */
-    private static BigDecimal returned(ScmOrderItem item, BigDecimal qty, BigDecimal netBefore) {
+        // 本次退货前的实际完成数量
+        BigDecimal netBefore = item.getDoneQty().subtract(item.getReturnQty()).add(qty);
         BigDecimal adjust = Decimals.nz(item.getReceiptAdjust());
         BigDecimal net = Decimals.nz(item.getDoneAmount()).add(adjust).subtract(Decimals.nz(item.getReturnAmount()));
         if (adjust.signum() != 0) {

@@ -10,6 +10,11 @@
         INSERT INTO wms_doc_sequence (seq_key, seq_value) VALUES (#{key}, 1)
     </insert>
 
+    <insert id="lock">
+        INSERT INTO wms_doc_sequence (seq_key, seq_value) VALUES (#{key}, 1)
+        ON DUPLICATE KEY UPDATE seq_value = seq_value + 1
+    </insert>
+
     <select id="selectValue" resultType="long">
         SELECT seq_value FROM wms_doc_sequence WHERE seq_key = #{key}
     </select>

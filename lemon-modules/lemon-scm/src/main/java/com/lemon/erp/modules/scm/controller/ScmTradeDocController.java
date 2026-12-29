@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.lemon.erp.modules.scm.dto.ReturnEstimate;
+import com.lemon.erp.modules.scm.dto.ReturnEstimateRequest;
 import com.lemon.erp.modules.scm.dto.TradeDocQuery;
 import com.lemon.erp.modules.scm.dto.TradeDocRequest;
 import com.lemon.erp.modules.scm.entity.ScmTradeDoc;
@@ -52,6 +54,13 @@ public class ScmTradeDocController {
     @PreAuthorize("@ss.hasPerm('scm:' + #kind + ':list')")
     public R<ScmTradeDoc> detail(@PathVariable String kind, @PathVariable Long id) {
         return R.ok(docService.detail(TradeKind.ofPath(kind), id));
+    }
+
+    /** 退货金额试算（引用订单 / 原单的退货表单显示用），不写库 */
+    @PostMapping("/estimate")
+    @PreAuthorize("@ss.hasPerm('scm:' + #kind + ':add') or @ss.hasPerm('scm:' + #kind + ':post')")
+    public R<ReturnEstimate> estimate(@PathVariable String kind, @Valid @RequestBody ReturnEstimateRequest req) {
+        return R.ok(docService.estimateReturn(TradeKind.ofPath(kind), req));
     }
 
     /** @return 新单据 ID */
