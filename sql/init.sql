@@ -1636,7 +1636,8 @@ CREATE TABLE scm_trade_draft (
     freight_settle VARCHAR(16)           DEFAULT NULL COMMENT '付给承运商的方式(字典 scm_freight_settle) CASH现付 MONTHLY月结',
     freight_account_id BIGINT            DEFAULT NULL COMMENT '现付运费的付款账户',
     total_qty    DECIMAL(18, 4) NOT NULL DEFAULT 0 COMMENT '合计数量',
-    total_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '价税合计（按录入单价估算，审核后以出入库单为准）',
+    total_amount DECIMAL(18, 2) NOT NULL DEFAULT 0 COMMENT '价税合计（本位币，按审核时的规则估算，审核后以出入库单为准）',
+    exchange_rate DECIMAL(18, 6)         DEFAULT NULL COMMENT '合计折算本位币使用的订单汇率，为空是升级前保存、合计还是订单币种的',
     remark       VARCHAR(255)            DEFAULT NULL COMMENT '备注',
     dept_id      BIGINT                  DEFAULT NULL COMMENT '制单人部门（数据权限）',
     create_by    BIGINT                  DEFAULT NULL COMMENT '制单人',
@@ -10350,3 +10351,4 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platf
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_02_ecom_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_06_ecom_recheck_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_05_fin_fx_revaluation.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_07_scm_receipt_adjust.sql', NOW());

@@ -307,6 +307,7 @@ export default {
       salesReturn: '录入入库的库位、批次（序列号）。保存后立即生成仓库入库单并更新库存，同时生成应收单，单据不能修改，错误时请重新入库 / 出库冲回。'
     },
     returnableQty: '可退数量',
+    returnQtyExceeds: '超过可退数量，本行最多退 {qty}',
     openQty: '未完成数量',
     locationBatch: '库位 / 批次',
     selectOrder: '请选择订单',

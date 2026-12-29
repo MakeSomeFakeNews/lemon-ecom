@@ -81,7 +81,7 @@
           </template>
         </template>
         <template v-else-if="column.key === 'qty'">
-          <a-form-item :name="lines.itemName(record, 'qty')" :rules="requiredRule($t('scm.trade.inputQty'))" class="cell-item">
+          <a-form-item :name="lines.itemName(record, 'qty')" :rules="[...requiredRule($t('scm.trade.inputQty')), returnQtyRule(record)]" class="cell-item">
             <a-input-number
               v-model:value="record.qty"
               :min="0"
@@ -91,6 +91,7 @@
               @change="direct && !record.gift && fillPrices([record])"
             />
           </a-form-item>
+          <div v-if="exceededBy(record) != null" class="error-text">{{ $t('scm.trade.returnQtyExceeds', { qty: formatQty(exceededBy(record)) }) }}</div>
         </template>
         <template v-else-if="column.key === 'price' && record.gift">
           <div class="promo-text">{{ $t('scm.trade.giftPrice') }}<span v-if="record.promotionName">（{{ record.promotionName }}）</span></div>
@@ -165,7 +166,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import { DeleteOutlined, PlusOutlined, SplitCellsOutlined } from '@ant-design/icons-vue'
@@ -184,7 +185,7 @@ import { estimateReturn } from '@/api/scm/trade'
 import { useLatest } from '@/composables/useLatest'
 import { useLineItems } from '@/composables/useLineItems'
 import { fillPutaway, formatQty } from '@/components/wms/wms'
-import { TRADE_KINDS, formatMoney, lineAmount, newTradeRow } from './scm'
+import { TRADE_KINDS, formatMoney, lineAmount, newTradeRow, qty4 } from './scm'
 import { round2, symMoney } from '@/utils/number'
 
 /**
@@ -247,6 +248,23 @@ const totalQty = computed(() => props.form.items.reduce((sum, i) => sum + (Numbe
 
 /** 引用订单 / 原单的退货：金额由后端试算（入库改过优惠、多次部分退货时不等于 数量 × 单价），与保存后的单据一致 */
 const estimated = computed(() => conf.value.returns && !props.direct)
+/** 超过可退数量的行 → 该行还能退的数量：同一订单行拆成多行时扣除前面各行，与保存时的校验一致 */
+const exceeded = computed(() => {
+  const result = new Map()
+  if (!estimated.value) return result
+  const used = new Map()
+  props.form.items.forEach((i) => {
+    if (!i.orderItemId || i.limit == null) return
+    const before = used.get(i.orderItemId) || 0
+    const rest = Math.max(0, qty4(Number(i.limit) - before))
+    if (Number(i.qty) > rest) result.set(toRaw(i), rest)
+    used.set(i.orderItemId, qty4(before + (Number(i.qty) || 0)))
+  })
+  return result
+})
+const exceededBy = (record) => exceeded.value.get(toRaw(record))
+/** 提交时拦截超过可退数量的行；提示显示在输入框下方，不重复显示 */
+const returnQtyRule = (record) => ({ validator: () => (exceededBy(record) != null ? Promise.reject('') : Promise.resolve()) })
 /** 试算结果 { amount, discount }，明细变化后重新取得之前为空，不显示过期的金额 */
 const estimate = ref()
 const latest = useLatest()
@@ -255,7 +273,7 @@ const estimateLines = computed(() =>
   props.form.items.filter((i) => i.orderItemId && Number(i.qty) > 0).map((i) => ({ orderItemId: i.orderItemId, qty: i.qty }))
 )
 watch(
-  () => (estimated.value && props.form.orderId ? JSON.stringify([props.form.orderId, !!props.form.replenish, estimateLines.value]) : null),
+  () => (estimated.value && props.form.orderId && !exceeded.value.size ? JSON.stringify([props.form.orderId, !!props.form.replenish, estimateLines.value]) : null),
   (key) => {
     clearTimeout(estimateTimer)
     latest.cancel()
@@ -454,6 +472,10 @@ defineExpose({ addRow, fillPrices, pricing })
 }
 .sub-text {
   color: var(--app-text-3);
+  font-size: 12px;
+}
+.error-text {
+  color: var(--ant-color-error, #ff4d4f);
   font-size: 12px;
 }
 .price-links {

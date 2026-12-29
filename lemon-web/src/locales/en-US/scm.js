@@ -307,6 +307,7 @@ export default {
       salesReturn: 'Enter inbound locations and batches (serial nos.). On save, a warehouse inbound document and a receivable are generated immediately and stock is updated. The document cannot be modified; to correct errors, receive / ship again.'
     },
     returnableQty: 'Returnable Qty',
+    returnQtyExceeds: 'Exceeds the returnable quantity, at most {qty} on this line',
     openQty: 'Open Qty',
     locationBatch: 'Location / Batch',
     selectOrder: 'Select an order',

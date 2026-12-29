@@ -167,6 +167,7 @@ public class ScmTradeDraftService {
                 .set(ScmTradeDraft::getFreightAccountId, draft.getFreightAccountId())
                 .set(ScmTradeDraft::getTotalQty, draft.getTotalQty())
                 .set(ScmTradeDraft::getTotalAmount, draft.getTotalAmount())
+                .set(ScmTradeDraft::getExchangeRate, draft.getExchangeRate())
                 .set(ScmTradeDraft::getRemark, draft.getRemark())
                 .set(ScmTradeDraft::getUpdateTime, java.time.LocalDateTime.now())
                 .eq(ScmTradeDraft::getId, draft.getId()));
@@ -184,7 +185,7 @@ public class ScmTradeDraftService {
 
     /**
      * 按请求填写草稿表头，返回明细。只校验结构：引用订单时订单可见、明细属于该订单（物料取订单明细）；直接开单有往来单位、每行有物料；
-     * 运费的承担方式须符合单据种类，赠品只用于销售出库，直接开单的退货不能补发。合计金额按订单单价 / 录入单价估算（直接开单扣除整单优惠）
+     * 运费的承担方式须符合单据种类，赠品只用于销售出库，直接开单的退货不能补发。合计金额为本位币：引用订单的按审核时的规则逐行估算、折算，直接开单的按录入单价（扣除整单优惠）
      */
     private List<ScmTradeDraftItem> fill(TradeKind kind, ScmTradeDraft draft, TradeDocRequest req) {
         boolean direct = req.direct();
@@ -223,7 +224,8 @@ public class ScmTradeDraftService {
 
         List<ScmTradeDraftItem> items = new ArrayList<>(req.items().size());
         BigDecimal amount = BigDecimal.ZERO;
-        ReturnEstimator returns = new ReturnEstimator(Boolean.TRUE.equals(req.replenish()));
+        TradeAmountEstimator estimator = new TradeAmountEstimator(kind.isReturns() && Boolean.TRUE.equals(req.replenish()));
+        List<TradeAmountEstimator.Done> lines = new ArrayList<>();
         for (int i = 0; i < req.items().size(); i++) {
             TradeDocItemRequest r = req.items().get(i);
             ScmTradeDraftItem item = new ScmTradeDraftItem();
@@ -245,9 +247,9 @@ public class ScmTradeDraftService {
                 item.setOrderItemId(orderItem.getId());
                 item.setMaterialId(orderItem.getMaterialId());
                 item.setGift(0);
-                // 退货按审核时的规则估算（入库时修改过订单优惠、多次部分退货时不等于 数量 × 单价）
-                amount = amount.add(kind.isReturns() ? returns.add(orderItem, r.qty())
-                        : Decimals.money(r.qty().multiply(orderItem.getPrice())));
+                // 按审核时的规则估算（订单币种）：最后一批取剩余金额，退货按实际出入库净额，不一定等于 数量 × 单价
+                lines.add(kind.isReturns() ? new TradeAmountEstimator.Done(estimator.returned(orderItem, r.qty()), BigDecimal.ZERO)
+                        : estimator.done(orderItem, r.qty()));
             }
             item.setWarehouseId(kind == TradeKind.SALES_OUT ? r.warehouseId() : null);
             item.setLocationId(r.locationId());
@@ -281,18 +283,21 @@ public class ScmTradeDraftService {
         draft.setFreightSettle(freight == null ? null : freight.settle());
         draft.setFreightAccountId(freight == null ? null : freight.accountId());
         draft.setTotalQty(Decimals.sum(items, ScmTradeDraftItem::getQty));
-        BigDecimal total = wholeDiscount != null ? amount.subtract(wholeDiscount) : draft.getOrderDiscount() != null ? estimateWithOrderDiscount(items, orderItems, draft.getOrderDiscount()) : amount;
+        BigDecimal rate = direct ? BigDecimal.ONE : ScmTradeDocService.rate(order);
+        BigDecimal total = !direct ? toBaseTotal(lines, draft.getOrderDiscount(), rate) : wholeDiscount != null ? amount.subtract(wholeDiscount) : amount;
+        draft.setExchangeRate(rate);
         draft.setTotalAmount(total.signum() < 0 ? BigDecimal.ZERO : total);
         return items;
     }
 
-    /** 修改了订单优惠时的估算金额：优惠前金额（订单行优惠前单价 × 数量）− 本单订单优惠 */
-    private static BigDecimal estimateWithOrderDiscount(List<ScmTradeDraftItem> items, Map<Long, ScmOrderItem> orderItems, BigDecimal discount) {
-        BigDecimal gross = BigDecimal.ZERO;
-        for (ScmTradeDraftItem i : items) {
-            gross = gross.add(Decimals.money(i.getQty().multiply(OrderLineAmounts.grossPrice(orderItems.get(i.getOrderItemId())))));
+    /** 按审核时的规则逐行折算为本位币后合计；修改了本单的订单优惠时先按优惠前金额重新分摊（超过合计的在审核时提示，这里按全额） */
+    private static BigDecimal toBaseTotal(List<TradeAmountEstimator.Done> lines, BigDecimal orderDiscount, BigDecimal rate) {
+        List<BigDecimal> net = lines.stream().map(TradeAmountEstimator.Done::amount).toList();
+        if (orderDiscount != null) {
+            List<BigDecimal> gross = lines.stream().map(l -> l.amount().add(l.share())).toList();
+            net = WholeDiscounts.allocate(gross, orderDiscount.min(Decimals.sum(gross, a -> a)).max(BigDecimal.ZERO));
         }
-        return gross.subtract(discount);
+        return Decimals.sum(net, a -> ScmTradeDocService.toBase(a, rate));
     }
 
     /** 退货引用的原出入库单（只用于回显）：须为同一订单的入库 / 出库单，否则不记录 */

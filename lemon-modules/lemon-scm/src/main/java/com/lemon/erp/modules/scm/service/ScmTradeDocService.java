@@ -136,7 +136,7 @@ public class ScmTradeDocService {
     }
 
     /**
-     * 退货金额试算：按订单行当前的实际入库 / 出库净额计算，规则与保存时相同，不写库
+     * 退货金额试算：按订单行当前的实际入库 / 出库净额计算，数量、金额规则与保存时相同，不写库
      */
     public ReturnEstimate estimateReturn(TradeKind kind, ReturnEstimateRequest req) {
         if (!kind.isReturns()) {
@@ -148,14 +148,18 @@ public class ScmTradeDocService {
         BigDecimal rate = rate(order);
         BigDecimal amount = BigDecimal.ZERO;
         BigDecimal discount = BigDecimal.ZERO;
-        ReturnEstimator estimator = new ReturnEstimator(Boolean.TRUE.equals(req.replenish()));
+        TradeAmountEstimator estimator = new TradeAmountEstimator(Boolean.TRUE.equals(req.replenish()));
         for (int i = 0; i < req.items().size(); i++) {
             ReturnEstimateRequest.Line line = req.items().get(i);
             ScmOrderItem item = orderItems.get(line.orderItemId());
             if (item == null) {
                 throw new BizException("scm.error.rowOrderLineDoesNotBelong", i + 1, order.getOrderNo());
             }
-            BigDecimal amountFc = estimator.add(item, line.qty());
+            BigDecimal max = estimator.returnable(item);
+            if (line.qty().compareTo(max) > 0) {
+                throw quantityExceeds(i + 1, item, "scm.label.returnableQuantity", max);
+            }
+            BigDecimal amountFc = estimator.returned(item, line.qty());
             amount = amount.add(toBase(amountFc, rate));
             discount = discount.add(toBase(OrderLineAmounts.returnShare(item, line.qty(), amountFc), rate));
         }
@@ -289,8 +293,8 @@ public class ScmTradeDocService {
                     max = latest.getQty().multiply(Decimals.HUNDRED.add(overRate)).divide(Decimals.HUNDRED, 4, RoundingMode.DOWN)
                             .subtract(latest.getDoneQty()).add(latest.getReplenishQty());
                 }
-                throw new BizException("scm.error.rowQuantityExceeds", i + 1, orderItem.getMaterialCode(), orderItem.getMaterialName(),
-                        Messages.get(kind.isReturns() ? "scm.label.returnableQuantity" : overRate.signum() > 0 ? "scm.label.quantityAllowedOverReceiptOverDelivery" : "scm.label.openQuantity"), plain(max));
+                throw quantityExceeds(i + 1, orderItem, kind.isReturns() ? "scm.label.returnableQuantity"
+                        : overRate.signum() > 0 ? "scm.label.quantityAllowedOverReceiptOverDelivery" : "scm.label.openQuantity", max);
             }
             // 本行金额（订单币种）：最后一批取 订单行金额 − 已出入库金额，累计金额精确等于订单行金额
             ScmOrderItem current = orderItemMapper.selectById(orderItem.getId());
@@ -544,13 +548,18 @@ public class ScmTradeDocService {
         return Decimals.sum(items, ScmTradeDocItem::getDiscountShare).subtract(before);
     }
 
+    /** 第 row 行超过可退 / 可出入库数量 max */
+    private static BizException quantityExceeds(int row, ScmOrderItem item, String labelKey, BigDecimal max) {
+        return new BizException("scm.error.rowQuantityExceeds", row, item.getMaterialCode(), item.getMaterialName(), Messages.get(labelKey), plain(max));
+    }
+
     /** 订单币种金额折算为本位币（2 位小数），本位币原样返回 */
-    private static BigDecimal toBase(BigDecimal amountFc, BigDecimal rate) {
+    static BigDecimal toBase(BigDecimal amountFc, BigDecimal rate) {
         return rate.compareTo(BigDecimal.ONE) == 0 ? amountFc : amountFc.multiply(rate).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** 订单汇率，本位币为 1 */
-    private static BigDecimal rate(ScmOrder order) {
+    static BigDecimal rate(ScmOrder order) {
         return order.getExchangeRate() == null ? BigDecimal.ONE : order.getExchangeRate();
     }
 

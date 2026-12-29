@@ -268,6 +268,7 @@ public class WmsMaterialService {
         if (!StringUtils.hasText(material.getCode())) {
             material.setCode(docNoService.next(WmsDocNos.MATERIAL));
         }
+        material.setCode(material.getCode().trim());
         checkCodeUnique(material.getCode(), null);
         checkScanCodeFree(material.getCode(), null);
         material.setId(null);
@@ -313,6 +314,9 @@ public class WmsMaterialService {
         lockMaterial(id);
         Object before = materialMapper.selectById(id);
         WmsMaterial old = get(id);
+        if (material.getCode() != null) {
+            material.setCode(material.getCode().trim());
+        }
         checkCodeUnique(material.getCode(), id);
         if (!Objects.equals(old.getCode(), material.getCode())) {
             checkScanCodeFree(material.getCode(), id);
@@ -455,20 +459,22 @@ public class WmsMaterialService {
                 throw new BizException("wms.error.conversionRatioMustGreater", u.getUnit());
             }
             u.setBarcode(StringUtils.hasText(u.getBarcode()) ? u.getBarcode().trim() : null);
-            if (u.getBarcode() != null) {
-                boolean used = !materialMapper.lockByCode(u.getBarcode()).isEmpty()
-                        || !materialMapper.lockByBarcode(u.getBarcode()).isEmpty()
-                        || unitMapper.lockMaterialsByBarcode(u.getBarcode()).stream().anyMatch(m -> !m.equals(materialId));
-                if (used || units.stream().filter(o -> u.getBarcode().equals(o.getBarcode())).count() > 1) {
-                    throw new BizException("wms.error.barcodeAlreadyUse", u.getBarcode());
-                }
-            }
         }
+        // 逐个写入、写入前在数据库中查重（含本次已写入的）：是否重复按数据库的比较规则（MySQL 不区分大小写、重音），与扫码一致
         unitMapper.delete(Wrappers.<WmsMaterialUnit>lambdaQuery().eq(WmsMaterialUnit::getMaterialId, materialId));
         for (WmsMaterialUnit u : units) {
+            if (u.getBarcode() != null && (!materialMapper.lockByCode(u.getBarcode()).isEmpty()
+                    || !materialMapper.lockByBarcode(u.getBarcode()).isEmpty()
+                    || !unitMapper.lockMaterialsByBarcode(u.getBarcode()).isEmpty())) {
+                throw new BizException("wms.error.barcodeAlreadyUse", u.getBarcode());
+            }
             u.setId(null);
             u.setMaterialId(materialId);
-            unitMapper.insert(u);
+            try {
+                unitMapper.insert(u);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new BizException("wms.error.duplicateAlternateUnit", u.getUnit());
+            }
         }
     }
 

@@ -65,8 +65,11 @@ public class ScmTradeDraft extends BaseEntity {
 
     private BigDecimal totalQty;
 
-    /** 价税合计（按录入的单价 / 订单单价估算，审核后以出入库单为准） */
+    /** 价税合计（本位币，按审核时的规则估算，审核后以出入库单为准） */
     private BigDecimal totalAmount;
+
+    /** 合计折算本位币使用的订单汇率；为空是升级前保存、合计还是订单币种的 */
+    private BigDecimal exchangeRate;
 
     private String remark;
 
