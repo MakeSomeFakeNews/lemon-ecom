@@ -20,6 +20,11 @@ final class ForeignAmounts {
         return currency != null && !FinConstants.BASE_CURRENCY.equals(currency);
     }
 
+    /** 单据的正负（红字为负）：外币看原币，小额外币折算的本位币可能为 0 */
+    static int signum(FinBill bill) {
+        return isForeign(bill.getCurrency()) && bill.getAmountFc() != null ? bill.getAmountFc().signum() : bill.getAmount().signum();
+    }
+
     /**
      * 原币核销金额、原币折让对应的记账本位币
      *

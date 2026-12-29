@@ -11,5 +11,8 @@ public interface FinSettlementAdvanceMapper extends BaseMapper<FinSettlementAdva
     /** 收付款单选用的预收预付（带单号、原币金额与已冲抵） */
     List<FinSettlementAdvance> selectBySettlement(@Param("settlementId") Long settlementId);
 
+    /** 选用该预收预付的草稿、审批中单据的登记 ID：加锁读取最新提交的数据，在锁定预收预付之后调用 */
+    List<Long> lockByAdvance(@Param("advanceId") Long advanceId);
+
     void insertBatch(@Param("list") List<FinSettlementAdvance> list);
 }

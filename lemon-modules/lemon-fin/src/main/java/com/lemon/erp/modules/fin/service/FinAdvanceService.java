@@ -18,7 +18,6 @@ import com.lemon.erp.modules.fin.mapper.FinAdvanceApplyMapper;
 import com.lemon.erp.modules.fin.mapper.FinAdvanceMapper;
 import com.lemon.erp.modules.fin.mapper.FinBillMapper;
 import com.lemon.erp.modules.fin.mapper.FinSettlementAdvanceMapper;
-import com.lemon.erp.modules.fin.entity.FinSettlementAdvance;
 import com.lemon.erp.modules.fin.model.VoucherLine;
 import com.lemon.erp.modules.fin.model.VoucherSource;
 import com.lemon.erp.modules.wms.service.DocNoService;
@@ -41,7 +40,8 @@ import java.util.stream.Collectors;
  * 预收预付：收到客户预付款记 借 银行 / 贷 预收账款，预付供应商记 借 预付账款 / 贷 银行（立即生成凭证）；
  * 发货、收货形成应收应付单后冲抵：借 预收账款 / 贷 应收账款，借 应付账款 / 贷 预付账款，并核销应收应付单。
  * 外币预收预付按原币登记（本位币 = 原币 × 收付日汇率），只能冲抵同币种的单据：冲抵金额为原币，预收预付按其汇率、
- * 单据按记账汇率折算本位币，差额计入财务费用（汇兑损益）
+ * 单据按记账汇率折算本位币，差额计入财务费用（汇兑损益）。
+ * 加锁顺序（收付款、冲抵、删除一致）：收付款单 → 应收应付单（按 ID）→ 预收预付单（按 ID），避免相互等待
  */
 @Service
 @RequiredArgsConstructor
@@ -214,7 +214,7 @@ public class FinAdvanceService {
             if (!currency.equals(billCurrency)) {
                 throw new BizException("fin.error.advanceCurrencyMismatch", bill.getBillNo(), billCurrency, currency);
             }
-            if (!seen.add(bill.getId()) || item.amount().signum() <= 0 || bill.getAmount().signum() <= 0) {
+            if (!seen.add(bill.getId()) || item.amount().signum() <= 0 || ForeignAmounts.signum(bill) <= 0) {
                 throw new BizException("fin.error.offsetAmountMustGreaterDocumentsCannot", bill.getBillNo());
             }
             BigDecimal base = ForeignAmounts.toBase(bill, item.amount(), BigDecimal.ZERO)[0];
@@ -283,12 +283,14 @@ public class FinAdvanceService {
         if (a == null) {
             throw new BizException("fin.error.advanceDocumentDoesNotExist");
         }
+        // 折算为 0 的没有凭证，不能依赖删除凭证时的期间检查
+        periodGuard.checkOpen(a.getAdvanceDate(), a.getKind() == SettleKind.RECEIPT ? "fin.label.advanceReceipt" : "fin.label.advancePayment");
         if (Decimals.nz(a.getUsedAmount()).signum() != 0 || Decimals.nz(a.getUsedFc()).signum() != 0
                 || applyMapper.exists(Wrappers.<FinAdvanceApply>lambdaQuery().eq(FinAdvanceApply::getAdvanceId, id))) {
             throw new BizException("fin.error.advanceHasOffsetCannotDeleted");
         }
         // 被收付款草稿、审批中的付款单选用的不能删除（确认时要冲抵）
-        if (settlementAdvanceMapper.exists(Wrappers.<FinSettlementAdvance>lambdaQuery().eq(FinSettlementAdvance::getAdvanceId, id))) {
+        if (!settlementAdvanceMapper.lockByAdvance(id).isEmpty()) {
             throw new BizException("fin.error.advanceSelectedBySettlement", a.getAdvanceNo());
         }
         if (a.getVoucherId() != null) {

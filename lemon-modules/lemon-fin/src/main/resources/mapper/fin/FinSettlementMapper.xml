@@ -43,6 +43,12 @@
         ORDER BY t.settle_date, t.id
     </select>
 
+    <select id="countUnvouchered" resultType="long">
+        SELECT COUNT(*) FROM fin_settlement t
+        WHERE t.settle_date BETWEEN #{begin} AND #{end} AND t.voucher_id IS NULL AND t.status = 'APPROVED'
+          AND <include refid="voucherNeeded"/>
+    </select>
+
     <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinSettlement" flushCache="true">
         SELECT t.* FROM fin_settlement t
         WHERE t.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>

@@ -32,6 +32,12 @@
         SELECT a.* FROM fin_advance a WHERE a.id = #{id} FOR UPDATE
     </select>
 
+    <select id="selectByIdsForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinAdvance" flushCache="true">
+        SELECT a.* FROM fin_advance a
+        WHERE a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY a.id FOR UPDATE
+    </select>
+
     <select id="selectApplies" resultType="com.lemon.erp.modules.fin.entity.FinAdvanceApply">
         SELECT p.*, b.bill_no, v.voucher_no, st.settle_no
         FROM fin_advance_apply p

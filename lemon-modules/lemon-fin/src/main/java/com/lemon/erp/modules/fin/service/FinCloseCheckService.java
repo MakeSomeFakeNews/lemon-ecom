@@ -3,7 +3,6 @@ package com.lemon.erp.modules.fin.service;
 import com.lemon.erp.modules.fin.model.BillSource;
 import com.lemon.erp.framework.data.Queries;
 import com.lemon.erp.modules.fin.model.CheckLevel;
-import com.lemon.erp.framework.workflow.ApproveStatus;
 import com.lemon.erp.modules.fin.model.PeriodStatus;
 import com.lemon.erp.common.i18n.Messages;
 import com.lemon.erp.modules.fin.model.AccountRole;
@@ -15,7 +14,6 @@ import com.lemon.erp.modules.fin.entity.FinBill;
 import com.lemon.erp.modules.fin.entity.FinCostRun;
 import com.lemon.erp.modules.fin.entity.FinDepreciation;
 import com.lemon.erp.modules.fin.entity.FinPeriod;
-import com.lemon.erp.modules.fin.entity.FinSettlement;
 import com.lemon.erp.modules.fin.entity.FinVoucher;
 import com.lemon.erp.modules.fin.mapper.FinAssetMapper;
 import com.lemon.erp.modules.fin.mapper.FinBankStatementMapper;
@@ -82,8 +80,7 @@ public class FinCloseCheckService {
         long bills = billMapper.selectCount(Wrappers.<FinBill>lambdaQuery().between(FinBill::getBillDate, begin, end)
                 .isNull(FinBill::getVoucherId).ne(FinBill::getSourceType, BillSource.MANUAL).ne(FinBill::getAmount, BigDecimal.ZERO));
         items.add(bills == 0 ? ok("fin.label.vouchersGeneratedReceivablesPayables") : warn("fin.label.vouchersGeneratedReceivablesPayables", Messages.get("fin.text.receivablePayableDocumentSWithoutVouchers", bills)));
-        long settles = settlementMapper.selectCount(Wrappers.<FinSettlement>lambdaQuery().between(FinSettlement::getSettleDate, begin, end)
-                .isNull(FinSettlement::getVoucherId).eq(FinSettlement::getStatus, ApproveStatus.APPROVED));
+        long settles = settlementMapper.countUnvouchered(begin, end);
         items.add(settles == 0 ? ok("fin.label.vouchersGeneratedReceiptsPayments") : warn("fin.label.vouchersGeneratedReceiptsPayments", Messages.get("fin.text.receiptPaymentDocumentSWithoutVouchers", settles)));
 
         FinCostRun run = Queries.first(costRunMapper, Wrappers.<FinCostRun>lambdaQuery().eq(FinCostRun::getPeriod, period));

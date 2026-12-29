@@ -213,8 +213,9 @@ public class FinSettlementService {
         periodGuard.checkOpen(req.settleDate(), req.kind() == SettleKind.RECEIPT ? "fin.label.receipt" : "fin.label.payment");
         BillKind billKind = req.kind().billKind();
         Set<Long> seen = new HashSet<>();
-        Map<Long, FinBill> bills = billMapper.selectByIds(req.items().stream().map(SettlementItemRequest::billId).toList())
-                .stream().collect(Collectors.toMap(FinBill::getId, Function.identity()));
+        // 先锁单据、再锁选用的预收预付（checkAdvances），与确认、冲抵、删除的加锁顺序一致
+        List<Long> billIds = req.items().stream().map(SettlementItemRequest::billId).toList();
+        Map<Long, FinBill> bills = (billIds.isEmpty() ? List.<FinBill>of() : billMapper.selectForUpdate(billIds)).stream().collect(Collectors.toMap(FinBill::getId, Function.identity()));
         // 外币：同一张收付款单只能核销同一币种的单据，核销金额为原币
         Set<String> currencies = bills.values().stream().map(FinSettlementService::currencyOf).collect(Collectors.toSet());
         if (currencies.size() > 1) {
@@ -237,10 +238,10 @@ public class FinSettlementService {
             }
             BigDecimal discount = item.discountOrZero();
             // 折让与单据同号（外币为原币）；有折让时核销金额可以为 0（整笔抹去）
-            if (discount.signum() != 0 && discount.signum() != bill.getAmount().signum()) {
+            if (discount.signum() != 0 && discount.signum() != ForeignAmounts.signum(bill)) {
                 throw new BizException("fin.error.settlementDiscountInvalid", bill.getBillNo());
             }
-            if (item.amount().signum() != 0 ? item.amount().signum() != bill.getAmount().signum() : discount.signum() == 0) {
+            if (item.amount().signum() != 0 ? item.amount().signum() != ForeignAmounts.signum(bill) : discount.signum() == 0) {
                 throw new BizException("fin.error.settledAmountMustNonZeroHave", bill.getBillNo());
             }
             // 草稿、审批中不核销，这里校验当前的未核销金额（生效时按最新余额再次校验）
@@ -333,7 +334,7 @@ public class FinSettlementService {
     }
 
     /**
-     * 校验冲抵的预收预付：属于该往来单位、与核销单据同币种、金额不超过未冲抵余额（原币），不能重复选择
+     * 锁定并校验冲抵的预收预付（与删除互斥，保存后被本单选用的不能再删除）：属于该往来单位、与核销单据同币种、金额不超过未冲抵余额（原币），不能重复选择
      *
      * @return 冲抵合计（原币）
      */
@@ -342,7 +343,7 @@ public class FinSettlementService {
         if (list.isEmpty()) {
             return BigDecimal.ZERO;
         }
-        Map<Long, FinAdvance> advances = advanceMapper.selectByIds(list.stream().map(SettlementAdvanceRequest::advanceId).toList())
+        Map<Long, FinAdvance> advances = advanceMapper.selectByIdsForUpdate(list.stream().map(SettlementAdvanceRequest::advanceId).toList())
                 .stream().collect(Collectors.toMap(FinAdvance::getId, Function.identity()));
         Set<Long> seen = new HashSet<>();
         BigDecimal total = BigDecimal.ZERO;
@@ -460,6 +461,9 @@ public class FinSettlementService {
         billMapper.selectForUpdate(billIds);
         List<FinSettlementAdvance> advances = settlementAdvanceMapper.selectList(Wrappers.<FinSettlementAdvance>lambdaQuery()
                 .eq(FinSettlementAdvance::getSettlementId, s.getId()).orderByAsc(FinSettlementAdvance::getId));
+        if (!advances.isEmpty()) {
+            advanceMapper.selectByIdsForUpdate(advances.stream().map(FinSettlementAdvance::getAdvanceId).toList());
+        }
         applyAdvances(s, items, advances);
         Map<Long, FinBill> bills = new HashMap<>();
         billMapper.selectForUpdate(billIds).forEach(b -> bills.put(b.getId(), b));
@@ -628,6 +632,7 @@ public class FinSettlementService {
             periodGuard.checkOpen(s.getSettleDate(), "fin.label.receiptPayment");
             // 草稿、已拒绝的没有核销过，不需要恢复
             if (s.getStatus() == ApproveStatus.APPROVED) {
+                lockForRevoke(s);
                 // 多收转的预收预付一并删除（已冲抵或凭证已审核时不能删除）
                 if (s.getAdvanceId() != null) {
                     advanceService.delete(s.getAdvanceId());
@@ -653,6 +658,28 @@ public class FinSettlementService {
             settlementMapper.deleteById(id);
             // 其他模块生成的收付款单（如电商平台结算的收款）：通知来源单据解除关联
             eventPublisher.publishEvent(new FinSettlementDeletedEvent(id, s.getSettleNo()));
+        }
+    }
+
+    /** 撤销前按 单据 → 预收预付 的顺序锁定涉及的全部单据：多收转的预收预付先于核销恢复删除，不先锁单据会与冲抵相互等待 */
+    private void lockForRevoke(FinSettlement s) {
+        List<FinAdvanceApply> applies = applyMapper.selectList(Wrappers.<FinAdvanceApply>lambdaQuery()
+                .eq(FinAdvanceApply::getSettlementId, s.getId()));
+        Set<Long> billIds = new java.util.TreeSet<>();
+        itemsOf(s.getId()).forEach(i -> billIds.add(i.getBillId()));
+        Set<Long> advanceIds = new java.util.TreeSet<>();
+        applies.forEach(p -> {
+            billIds.add(p.getBillId());
+            advanceIds.add(p.getAdvanceId());
+        });
+        if (s.getAdvanceId() != null) {
+            advanceIds.add(s.getAdvanceId());
+        }
+        if (!billIds.isEmpty()) {
+            billMapper.selectForUpdate(billIds);
+        }
+        if (!advanceIds.isEmpty()) {
+            advanceMapper.selectByIdsForUpdate(advanceIds);
         }
     }
 

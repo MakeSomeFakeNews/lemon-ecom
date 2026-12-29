@@ -18,6 +18,9 @@ public interface FinAdvanceMapper extends BaseMapper<FinAdvance> {
     /** 锁定（行锁）并返回最新数据 */
     FinAdvance selectForUpdate(@Param("id") Long id);
 
+    /** 按 ID 顺序锁定多张并返回最新数据，ids 不能为空 */
+    List<FinAdvance> selectByIdsForUpdate(@Param("ids") java.util.Collection<Long> ids);
+
     FinAdvance selectDetail(@Param("id") Long id);
 
     List<FinAdvanceApply> selectApplies(@Param("advanceId") Long advanceId);
