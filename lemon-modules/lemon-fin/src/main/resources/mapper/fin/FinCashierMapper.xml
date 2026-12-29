@@ -68,10 +68,11 @@
     </select>
 
     <select id="selectUnvouchered" resultType="com.lemon.erp.modules.fin.dto.CashierViews$KindTotal">
-        SELECT kind AS "kind", COUNT(*) AS "count", COALESCE(SUM(amount), 0) AS "amount"
-        FROM fin_settlement
-        WHERE voucher_id IS NULL AND status = 'APPROVED'
-        GROUP BY kind
+        SELECT t.kind AS "kind", COUNT(*) AS "count", COALESCE(SUM(t.amount), 0) AS "amount"
+        FROM fin_settlement t
+        WHERE t.voucher_id IS NULL AND t.status = 'APPROVED'
+          AND <include refid="com.lemon.erp.modules.fin.mapper.FinSettlementMapper.voucherNeeded"/>
+        GROUP BY t.kind
     </select>
 
 </mapper>

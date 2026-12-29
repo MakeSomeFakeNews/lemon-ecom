@@ -11,15 +11,16 @@ import com.lemon.erp.framework.finance.ExchangeRateProvider;
 import com.lemon.erp.modules.fin.dto.FxRevaluation;
 import com.lemon.erp.modules.fin.entity.FinCurrency;
 import com.lemon.erp.modules.fin.entity.FinExchangeRate;
-import com.lemon.erp.modules.fin.entity.FinVoucher;
+import com.lemon.erp.modules.fin.entity.FinFxRevaluation;
 import com.lemon.erp.modules.fin.mapper.FinBillMapper;
 import com.lemon.erp.modules.fin.mapper.FinCurrencyMapper;
 import com.lemon.erp.modules.fin.mapper.FinExchangeRateMapper;
-import com.lemon.erp.modules.fin.mapper.FinVoucherMapper;
+import com.lemon.erp.modules.fin.mapper.FinFxRevaluationMapper;
 import com.lemon.erp.modules.fin.model.FinConstants;
 import com.lemon.erp.modules.fin.model.VoucherLine;
 import com.lemon.erp.modules.fin.model.VoucherSource;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,12 +40,12 @@ import java.util.Map;
 public class FinCurrencyService implements ExchangeRateProvider {
 
     /** 冲回凭证来源单号的后缀 */
-    static final String REVERSE_SUFFIX = "-R";
+    private static final String REVERSE_SUFFIX = "-R";
 
     private final FinCurrencyMapper currencyMapper;
     private final FinExchangeRateMapper rateMapper;
     private final FinBillMapper billMapper;
-    private final FinVoucherMapper voucherMapper;
+    private final FinFxRevaluationMapper revaluationMapper;
     private final FinVoucherService voucherService;
     private final FinAccountService accountService;
     private final FinAccountRuleService accountRules;
@@ -121,8 +122,7 @@ public class FinCurrencyService implements ExchangeRateProvider {
     public FxRevaluation revalue(int period) {
         periodService.checkOpen(period);
         String sourceNo = "FX-" + period;
-        if (voucherMapper.exists(Wrappers.<FinVoucher>lambdaQuery().eq(FinVoucher::getSourceType, VoucherSource.FX)
-                .in(FinVoucher::getSourceNo, sourceNo, sourceNo + REVERSE_SUFFIX))) {
+        if (revaluationMapper.exists(Wrappers.<FinFxRevaluation>lambdaQuery().eq(FinFxRevaluation::getPeriod, period))) {
             throw new BizException("fin.error.hasAlreadyRevaluedDeleteRevaluationVoucher", period);
         }
         LocalDate end = FinConstants.toYearMonth(period).atEndOfMonth();
@@ -171,11 +171,22 @@ public class FinCurrencyService implements ExchangeRateProvider {
         if (lines.isEmpty()) {
             return new FxRevaluation(result, null, null);
         }
+        // 先占用期间（唯一约束）再生成凭证：同时调汇的请求只有一个成功
+        FinFxRevaluation batch = new FinFxRevaluation();
+        batch.setPeriod(period);
+        try {
+            revaluationMapper.insert(batch);
+        } catch (DuplicateKeyException e) {
+            throw new BizException("fin.error.hasAlreadyRevaluedDeleteRevaluationVoucher", period);
+        }
         Long voucherId = voucherService.createGenerated(end, VoucherSource.FX, sourceNo, lines);
         List<VoucherLine> reverse = lines.stream()
                 .map(l -> l.withSummary("冲回 " + l.summary()) // i18n-ignore
                        .withAmounts(l.credit(), l.debit())).toList();
         Long reverseId = voucherService.createGenerated(end.plusDays(1), VoucherSource.FX, sourceNo + REVERSE_SUFFIX, reverse);
+        batch.setVoucherId(voucherId);
+        batch.setReverseVoucherId(reverseId);
+        revaluationMapper.updateById(batch);
         return new FxRevaluation(result, voucherId, reverseId);
     }
 

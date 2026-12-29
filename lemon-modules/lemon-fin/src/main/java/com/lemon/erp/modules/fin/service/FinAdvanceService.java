@@ -112,7 +112,7 @@ public class FinAdvanceService {
                 : List.of(VoucherLine.debit(summary, accountRules.accountId(AccountRole.PREPAYMENT), null, base)
                         .withSupplier(req.partnerId()),
                 VoucherLine.credit(summary, req.accountId(), null, base));
-        Long voucherId = voucherService.createGenerated(req.advanceDate(), VoucherSource.ADVANCE, a.getAdvanceNo(), lines);
+        Long voucherId = generateVoucher(req.advanceDate(), a.getAdvanceNo(), lines);
         advanceMapper.update(Wrappers.<FinAdvance>lambdaUpdate().set(FinAdvance::getVoucherId, voucherId).eq(FinAdvance::getId, a.getId()));
         return a.getId();
     }
@@ -146,8 +146,14 @@ public class FinAdvanceService {
         if (diff.signum() != 0) {
             lines.add(VoucherLine.credit(summary + " 汇兑损益", accountRules.accountId(AccountRole.FINANCE_EXPENSE), null, diff)); // i18n-ignore
         }
-        Long voucherId = voucherService.createGenerated(d, VoucherSource.ADVANCE, a.getAdvanceNo(), lines);
+        Long voucherId = generateVoucher(d, a.getAdvanceNo(), lines);
         insertApplies(id, items, r, d, voucherId, null);
+    }
+
+    /** 生成凭证；外币小额折算的本位币全部为 0 时没有可记的分录，无需凭证，返回 null */
+    private Long generateVoucher(LocalDate date, String advanceNo, List<VoucherLine> lines) {
+        return lines.stream().allMatch(VoucherLine::isZero) ? null
+                : voucherService.createGenerated(date, VoucherSource.ADVANCE, advanceNo, lines);
     }
 
     /**
@@ -272,8 +278,13 @@ public class FinAdvanceService {
     /** 删除：未冲抵且凭证未审核的预收预付单，同时删除其凭证 */
     @Transactional
     public void delete(Long id) {
-        FinAdvance a = detail(id);
-        if (a.getUsedAmount().signum() != 0) {
+        // 先锁定再判断：与冲抵互斥；外币小额冲抵的本位币可能为 0，按原币用量和冲抵记录判断
+        FinAdvance a = advanceMapper.selectForUpdate(id);
+        if (a == null) {
+            throw new BizException("fin.error.advanceDocumentDoesNotExist");
+        }
+        if (Decimals.nz(a.getUsedAmount()).signum() != 0 || Decimals.nz(a.getUsedFc()).signum() != 0
+                || applyMapper.exists(Wrappers.<FinAdvanceApply>lambdaQuery().eq(FinAdvanceApply::getAdvanceId, id))) {
             throw new BizException("fin.error.advanceHasOffsetCannotDeleted");
         }
         // 被收付款草稿、审批中的付款单选用的不能删除（确认时要冲抵）

@@ -339,10 +339,11 @@
     <!-- 截至日已生效、还没有生成凭证的收付款：资金余额取自凭证，不含这些收付款 -->
     <select id="selectUnvouchered" resultType="com.lemon.erp.modules.ecom.jxc.dto.JxcViews$Unvouchered">
         SELECT COUNT(*) AS "count",
-               COALESCE(SUM(CASE WHEN s.kind = 'RECEIPT' THEN s.amount ELSE 0 END), 0) AS "receipt",
-               COALESCE(SUM(CASE WHEN s.kind = 'PAYMENT' THEN s.amount ELSE 0 END), 0) AS "payment"
-        FROM fin_settlement s
-        WHERE s.status = 'APPROVED' AND s.voucher_id IS NULL AND s.settle_date &lt;= #{asOf}
+               COALESCE(SUM(CASE WHEN t.kind = 'RECEIPT' THEN t.amount ELSE 0 END), 0) AS "receipt",
+               COALESCE(SUM(CASE WHEN t.kind = 'PAYMENT' THEN t.amount ELSE 0 END), 0) AS "payment"
+        FROM fin_settlement t
+        WHERE t.status = 'APPROVED' AND t.voucher_id IS NULL AND t.settle_date &lt;= #{asOf}
+          AND <include refid="com.lemon.erp.modules.fin.mapper.FinSettlementMapper.voucherNeeded"/>
     </select>
 
     <select id="selectTopBalances" resultType="com.lemon.erp.modules.ecom.jxc.dto.JxcViews$PartnerBalance">

@@ -148,7 +148,7 @@ public class FinSettlementService {
      */
     @Transactional
     public void update(Long id, SettlementRequest req) {
-        FinSettlement old = settlementMapper.selectById(id);
+        FinSettlement old = lock(id);
         if (old == null || old.getKind() != req.kind()) {
             throw new BizException("fin.error.receiptPaymentDocumentNotFound");
         }
@@ -166,7 +166,7 @@ public class FinSettlementService {
     /** 确认草稿：核销单据、冲抵预收预付、多收转预收预付；付款发布了审批流程时提交审批（审批通过后才核销） */
     @Transactional
     public void confirm(Long id) {
-        FinSettlement s = settlementMapper.selectById(id);
+        FinSettlement s = lock(id);
         if (s == null) {
             throw new BizException("fin.error.receiptPaymentDocumentNotFound");
         }
@@ -174,6 +174,11 @@ public class FinSettlementService {
             throw new BizException("fin.error.settlementNotDraft", s.getSettleNo());
         }
         doConfirm(s);
+    }
+
+    /** 锁定单据并返回最新数据（不存在时为 null）：修改、确认、审批结束、删除互斥 */
+    private FinSettlement lock(Long id) {
+        return settlementMapper.selectForUpdate(List.of(id)).stream().findFirst().orElse(null);
     }
 
     /** 是否启用了「收付款先存草稿」（当前租户的业务参数） */
@@ -533,7 +538,7 @@ public class FinSettlementService {
     }
 
     private void onPaymentFinished(Long id, boolean approved) {
-        FinSettlement s = settlementMapper.selectById(id);
+        FinSettlement s = lock(id);
         if (s == null || s.getStatus() != ApproveStatus.APPROVING) {
             return;
         }
@@ -651,18 +656,20 @@ public class FinSettlementService {
         }
     }
 
-    /** 日期范围内已生效、还没有生成凭证的收付款 ID，按日期先后，供批量生成凭证（如演示数据） */
+    /** 日期范围内已生效、还没有生成凭证的收付款 ID（不含本位币金额为 0、无需凭证的），按日期先后，供批量生成凭证（如演示数据） */
     public List<Long> unvoucheredIds(LocalDate begin, LocalDate end) {
-        return settlementMapper.selectList(Wrappers.<FinSettlement>lambdaQuery().select(FinSettlement::getId)
-                        .between(FinSettlement::getSettleDate, begin, end).isNull(FinSettlement::getVoucherId)
-                        .eq(FinSettlement::getStatus, ApproveStatus.APPROVED).orderByAsc(FinSettlement::getSettleDate).orderByAsc(FinSettlement::getId))
-                .stream().map(FinSettlement::getId).toList();
+        return settlementMapper.selectUnvoucheredIds(begin, end);
     }
 
-    /** @return 生成的凭证数 */
+    /**
+     * 生成凭证。外币尾款折算的本位币全部为 0 时没有可记的分录，无需凭证：原币仍记在核销明细中，批量生成时跳过，只选了这类单据时提示
+     *
+     * @return 生成的凭证数
+     */
     @Transactional
     public int generateVouchers(List<Long> ids) {
         int count = 0;
+        String exempt = null;
         for (FinSettlement s : settlementMapper.selectByIds(ids)) {
             // 审批中、已拒绝的付款不生成凭证
             if (s.getVoucherId() != null || s.getStatus() != ApproveStatus.APPROVED) {
@@ -711,6 +718,10 @@ public class FinSettlementService {
                 lines.add(VoucherLine.credit(summary + " 汇兑损益", // i18n-ignore
                         accountRules.accountId(AccountRole.FINANCE_EXPENSE), null, diff));
             }
+            if (lines.stream().allMatch(VoucherLine::isZero)) {
+                exempt = s.getSettleNo();
+                continue;
+            }
             Long voucherId = voucherService.createGenerated(s.getSettleDate(), receipt ? VoucherSource.RECEIPT : VoucherSource.PAYMENT,
                     s.getSettleNo(), lines);
             if (settlementMapper.update(Wrappers.<FinSettlement>lambdaUpdate().set(FinSettlement::getVoucherId, voucherId)
@@ -723,6 +734,9 @@ public class FinSettlementService {
                         .eq(FinAdvanceApply::getSettlementId, s.getId()));
             }
             count++;
+        }
+        if (count == 0 && exempt != null) {
+            throw new BizException("fin.error.settlementZeroNoVoucher", exempt);
         }
         return count;
     }

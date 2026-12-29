@@ -86,6 +86,10 @@ public class FinSettlement extends BaseEntity {
     @TableField(exist = false)
     private String createByName;
 
+    /** 已生效且本位币金额全部为 0（外币尾款折算为 0），无需生成凭证 */
+    @TableField(exist = false)
+    private Boolean voucherExempt;
+
     /** 核销明细，仅详情返回 */
     @TableField(exist = false)
     private List<FinSettlementItem> items;

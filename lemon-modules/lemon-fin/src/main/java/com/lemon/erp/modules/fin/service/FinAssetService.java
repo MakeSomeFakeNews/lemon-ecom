@@ -171,8 +171,16 @@ public class FinAssetService {
         }
     }
 
+    @Transactional
     public void delete(List<Long> ids) {
-        for (FinAsset a : assetMapper.selectByIds(ids)) {
+        if (ids.isEmpty()) {
+            return;
+        }
+        // 先锁定再检查：与计提折旧、处置互斥
+        for (FinAsset a : assetMapper.selectForUpdate(ids)) {
+            if (a.getDisposeVoucherId() != null) {
+                throw new BizException("fin.error.assetDisposedCannotDeleted", a.getName());
+            }
             if (depreciationMapper.exists(Wrappers.<FinDepreciation>lambdaQuery().eq(FinDepreciation::getAssetId, a.getId()))) {
                 throw new BizException("fin.error.depreciationHasAccruedAssetCannotDeleted", a.getName());
             }

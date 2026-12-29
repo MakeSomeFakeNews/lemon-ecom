@@ -15,7 +15,7 @@
         <include refid="viewSelect"/>
         WHERE a.kind = #{kind}
         <if test="partnerId != null">AND a.partner_id = #{partnerId}</if>
-        <if test="onlyOpen">AND a.used_amount &lt; a.amount</if>
+        <if test="onlyOpen">AND a.used_fc &lt; a.amount_fc</if>
         <if test="keyword != null and keyword != ''">
             AND (a.advance_no LIKE CONCAT('%', #{keyword}, '%') OR c.name LIKE CONCAT('%', #{keyword}, '%')
                  OR s.name LIKE CONCAT('%', #{keyword}, '%'))

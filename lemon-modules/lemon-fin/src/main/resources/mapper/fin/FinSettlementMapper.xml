@@ -2,9 +2,17 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lemon.erp.modules.fin.mapper.FinSettlementMapper">
 
+    <!-- 需要凭证（别名 t）：实收实付、折让、核销或冲抵的本位币有不为 0 的；外币尾款折算后全部为 0 的没有可记的分录 -->
+    <sql id="voucherNeeded">
+        (t.amount &lt;&gt; 0 OR t.discount_amount &lt;&gt; 0
+         OR EXISTS (SELECT 1 FROM fin_settlement_item i WHERE i.settlement_id = t.id AND i.amount &lt;&gt; 0)
+         OR EXISTS (SELECT 1 FROM fin_advance_apply p WHERE p.settlement_id = t.id AND (p.amount &lt;&gt; 0 OR p.bill_amount &lt;&gt; 0)))
+    </sql>
+
     <sql id="viewSelect">
         SELECT t.*, COALESCE(c.name, s.name) AS partner_name, a.name AS account_name, v.voucher_no, u.nickname AS create_by_name,
-               ad.advance_no
+               ad.advance_no,
+               CASE WHEN t.status = 'APPROVED' AND NOT <include refid="voucherNeeded"/> THEN 1 ELSE 0 END AS voucher_exempt
         FROM fin_settlement t
         LEFT JOIN scm_customer c ON t.kind = 'RECEIPT' AND c.id = t.partner_id
         LEFT JOIN scm_supplier s ON t.kind = 'PAYMENT' AND s.id = t.partner_id
@@ -26,6 +34,13 @@
     <select id="selectDetail" resultType="com.lemon.erp.modules.fin.entity.FinSettlement">
         <include refid="viewSelect"/>
         WHERE t.id = #{id}
+    </select>
+
+    <select id="selectUnvoucheredIds" resultType="java.lang.Long">
+        SELECT t.id FROM fin_settlement t
+        WHERE t.settle_date BETWEEN #{begin} AND #{end} AND t.voucher_id IS NULL AND t.status = 'APPROVED'
+          AND <include refid="voucherNeeded"/>
+        ORDER BY t.settle_date, t.id
     </select>
 
     <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinSettlement" flushCache="true">

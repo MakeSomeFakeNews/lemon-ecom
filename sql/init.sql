@@ -1755,6 +1755,18 @@ CREATE TABLE fin_exchange_rate (
     UNIQUE KEY uk_exchange_rate (currency, period, tenant_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '汇率（按月）';
 
+CREATE TABLE fin_fx_revaluation (
+    id                 BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键',
+    tenant_id          BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
+    period             INT    NOT NULL COMMENT '调汇的期间 yyyyMM',
+    voucher_id         BIGINT          DEFAULT NULL COMMENT '期末调汇凭证',
+    reverse_voucher_id BIGINT          DEFAULT NULL COMMENT '次月冲回凭证',
+    create_time        DATETIME        DEFAULT NULL COMMENT '创建时间',
+    update_time        DATETIME        DEFAULT NULL COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_fx_revaluation (period, tenant_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '期末调汇批次';
+
 CREATE TABLE fin_account_opening (
     id          BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
     tenant_id   BIGINT NOT NULL DEFAULT 1 COMMENT '租户ID',
@@ -10332,3 +10344,4 @@ INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_01_fin_r
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_04_fulfillment_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_03_platform_review_fixes.sql', NOW());
 INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_02_ecom_review_fixes.sql', NOW());
+INSERT INTO sys_schema_upgrade (script, execute_time) VALUES ('20261228_05_fin_fx_revaluation.sql', NOW());

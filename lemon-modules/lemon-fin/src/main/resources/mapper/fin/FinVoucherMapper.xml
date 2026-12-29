@@ -34,4 +34,8 @@
         WHERE v.id = #{id}
     </select>
 
+    <select id="selectForUpdate" resultType="com.lemon.erp.modules.fin.entity.FinVoucher" flushCache="true">
+        SELECT v.* FROM fin_voucher v WHERE v.id = #{id} FOR UPDATE
+    </select>
+
 </mapper>

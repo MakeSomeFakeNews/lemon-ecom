@@ -23,6 +23,9 @@ public interface FinSettlementMapper extends BaseMapper<FinSettlement> {
     /** 锁定（行锁）并返回最新数据，不存在的不返回 */
     List<FinSettlement> selectForUpdate(@Param("ids") java.util.Collection<Long> ids);
 
+    /** 日期范围内已生效、需要凭证但还没有生成的收付款 ID，按日期先后 */
+    List<Long> selectUnvoucheredIds(@Param("begin") LocalDate begin, @Param("end") LocalDate end);
+
     FinSettlement selectDetail(@Param("id") Long id);
 
     /** 已生效的收款 / 付款按往来单位汇总（日期范围），金额降序；keyword 匹配往来单位编码或名称 */
